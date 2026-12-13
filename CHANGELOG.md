@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.2 — Unreleased
+## 2.1.2 — Stable
 
 ### New Features
 
