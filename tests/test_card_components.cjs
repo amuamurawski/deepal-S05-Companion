@@ -5,7 +5,7 @@ let checks = 0; const ok = (value, message) => { assert.ok(value, message); chec
 
 ok(!/prototype\._render\s*=/.test(bundle), "no module may wrap DeepalS05Card.prototype._render");
 const order = JSON.parse(bundle.match(/const CARD_COMPONENT_ORDER = (\[[^\]]*\]);/)[1]);
-assert.deepStrictEqual(order, ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost"]); checks++;
+assert.deepStrictEqual(order, ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location"]); checks++;
 const registered = [...bundle.matchAll(/registerCardComponent\(\{\s*id:\s*"([^"]+)"/g)].map((m) => m[1]);
 assert.deepStrictEqual([...registered].sort(), [...order].sort(), "each component is registered exactly once"); checks++;
 
@@ -14,12 +14,12 @@ const start = bundle.indexOf("const CARD_COMPONENT_ORDER"), end = bundle.indexOf
 const ctx = {}; vm.createContext(ctx);
 vm.runInContext(bundle.slice(start, end) + ";this.register=registerCardComponent;this.run=runCardComponents;", ctx);
 const log = [];
-for (const id of ["charge-cost", "design", "refuel", "charge-curve"]) ctx.register({ id, update: (card) => log.push("u:" + id + ":" + card.n), destroy: () => log.push("d:" + id) });
+for (const id of ["charge-cost", "design", "refuel", "charge-curve", "location"]) ctx.register({ id, update: (card) => log.push("u:" + id + ":" + card.n), destroy: () => log.push("d:" + id) });
 ctx.register({ id: "charge-prompt", update: () => log.push("u:charge-prompt:1") });
 assert.throws(() => ctx.register({ id: "design", update() {} }), /registered twice/); checks++;
 assert.throws(() => ctx.register({ id: "other", update() {} }), /Unknown card component/); checks++;
 ctx.run({ n: 1 }, "update"); ctx.run({ n: 1 }, "mount"); ctx.run({ n: 1 }, "destroy");
-assert.deepStrictEqual(log, ["u:design:1", "u:charge-prompt:1", "u:refuel:1", "u:charge-curve:1", "u:charge-cost:1", "d:charge-cost", "d:charge-curve", "d:refuel", "d:design"]); checks++;
+assert.deepStrictEqual(log, ["u:design:1", "u:charge-prompt:1", "u:refuel:1", "u:charge-curve:1", "u:charge-cost:1", "u:location:1", "d:location", "d:charge-cost", "d:charge-curve", "d:refuel", "d:design"]); checks++;
 
 /* Cleanup order: component destroys run first in the card's own disconnectedCallback, while _el and the DOM are intact; the
    bridge teardown (save, unsubscribe) wraps it and runs before. Destroys use only their own state, so that order is safe. */

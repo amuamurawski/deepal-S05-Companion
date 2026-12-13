@@ -9,18 +9,18 @@ import tempfile
 import types
 import unittest
 
+from ha_fixtures import install_defaults, stub  # the shared Home Assistant doubles (DR-11)
+
 ROOT = Path(__file__).resolve().parents[1]
+install_defaults()
 pkg = types.ModuleType("companion_api_test")
 pkg.__path__ = [str(ROOT / "custom_components" / "deepal_companion")]
 sys.modules[pkg.__name__] = pkg
 
 
 def module(name, **values):
-    obj = types.ModuleType(name)
-    obj.__dict__.update(values)
-    obj.__path__ = []
-    sys.modules[name] = obj
-    return obj
+    """A Home Assistant double from the shared set. An attribute an earlier module set stays (DR-11)."""
+    return stub(name, **values)
 
 
 identity = lambda fn: fn
@@ -148,7 +148,11 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("days", result)
         self.assertEqual(result["previous"]["total"]["amount"], 1.72 + 0, "the previous period uses the same model (the double returns the same charges)")
         self.assertNotIn("days", result["previous"])
-        self.assertTrue((await self.request("expenses_get", {"start_time": 0, "end_time": 90 * 86400})).errors, "a period is limited to 32 days")
+        self.assertFalse((await self.request("expenses_get", {"start_time": 0, "end_time": 90 * 86400})).errors, "a 90-day custom range is served")
+        self.assertFalse((await self.request("expenses_get", {"start_time": 0, "end_time": 366 * 86400 + 3600})).errors, "366 calendar days stay valid when a DST change makes them an hour longer")
+        self.assertFalse((await self.request("expenses_get", {"start_time": 0, "end_time": 366 * 86400 + 7200})).errors, "two hours of DST slack are still a 366-day window")
+        self.assertTrue((await self.request("expenses_get", {"start_time": 0, "end_time": 367 * 86400 - 3600})).errors, "a 367-day window is refused even when a DST change shortens it by an hour")
+        self.assertTrue((await self.request("expenses_get", {"start_time": 0, "end_time": 368 * 86400})).errors, "a period is limited to one year")
 
     async def test_history_never_takes_the_archive_write_lock(self):
         calls = []
@@ -174,10 +178,71 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         refused = await self.request("notifications_get", connection=Connection(admin=False))
         self.assertEqual(refused.errors[0][0], "unauthorized", "templates and devices stay administrator-only")
 
+    async def test_dashboard_layout_is_per_user_and_validated(self):
+        def as_user(ident, admin=False):
+            c = Connection(admin=admin); c.user.id = ident; return c
+        owner = as_user("a")
+        self.assertIsNone((await self.request("layout_get", {}, owner)).results[0]["layout"])
+        value = {"schema_version": 1, "mobile_order": ["charging", "kpis", "charging", "gone"], "desktop_order": ["energy"]}
+        saved = await self.request("layout_set", {"value": value}, owner)
+        self.assertFalse(saved.errors)
+        self.assertEqual(saved.results[-1]["layout"]["mobile_order"], ["charging", "kpis", "gone"], "duplicates are removed; the ids stay for the frontend to reconcile")
+        self.assertIsNone((await self.request("layout_get", {}, as_user("b"))).results[0]["layout"], "another user has no layout of their own")
+        for bad in ({"schema_version": 2}, {"schema_version": 1, "mobile_order": "x", "desktop_order": []},
+                    {"schema_version": 1, "mobile_order": ["Bad Id"], "desktop_order": []},
+                    {"schema_version": 1, "mobile_order": [1], "desktop_order": []},
+                    {"schema_version": 1, "mobile_order": ["a"] * 41, "desktop_order": []}):
+            self.assertTrue((await self.request("layout_set", {"value": bad}, owner)).errors, "invalid layout %r must be refused" % (bad,))
+        self.assertEqual(self.db.user_layout("car", "a")["desktop_order"], ["energy"], "a refused payload writes nothing")
+        denied = await self.request("layout_get", {}, Connection(allowed=False))
+        self.assertEqual(denied.errors[0][0], "unauthorized", "a user without vehicle access reads nothing")
+        self.db.put("car", "user_layout:a", "not a layout")
+        self.assertIsNone((await self.request("layout_get", {}, owner)).results[-1]["layout"], "unreadable stored preferences are treated as none")
+
+    async def test_dashboard_layout_merges_one_category_and_survives_a_reopen(self):
+        def as_user(ident, admin=False):
+            c = Connection(admin=admin); c.user.id = ident; return c
+        owner, other = as_user("a"), as_user("b", admin=False)
+        mobile = {"category": "mobile", "order": ["kpis", "energy", "kpis", "brand_new_widget"]}
+        first = await self.request("layout_set", mobile, owner)
+        self.assertFalse(first.errors)
+        self.assertEqual(first.results[-1]["layout"]["mobile_order"], ["kpis", "energy", "brand_new_widget"],
+                         "duplicates are removed; an id this frontend does not know yet is kept for a newer one")
+        self.assertEqual(first.results[-1]["layout"]["desktop_order"], [], "the untouched category is empty, not missing")
+        # A session that loaded the layout before the wide order existed saves the wide order: the newer phone order stays.
+        wide = {"category": "desktop", "order": ["sessions", "kpis"]}
+        second = await self.request("layout_set", wide, owner)
+        self.assertEqual(second.results[-1]["layout"]["mobile_order"], ["kpis", "energy", "brand_new_widget"])
+        self.assertEqual(second.results[-1]["layout"]["desktop_order"], ["sessions", "kpis"])
+        # Two dimensions saved at the same time: each keeps its own category, whichever write lands last.
+        await asyncio.gather(self.request("layout_set", {"category": "mobile", "order": ["alerts", "kpis"]}, owner),
+                             self.request("layout_set", {"category": "desktop", "order": ["activity"]}, owner))
+        stored = self.db.user_layout("car", "a")
+        self.assertEqual(stored["mobile_order"], ["alerts", "kpis"])
+        self.assertEqual(stored["desktop_order"], ["activity"])
+        # A non-admin saves and reads their own arrangement and never the owner's.
+        mine = await self.request("layout_set", {"category": "mobile", "order": ["charging"]}, other)
+        self.assertFalse(mine.errors)
+        self.assertEqual((await self.request("layout_get", {}, other)).results[-1]["layout"]["mobile_order"], ["charging"])
+        self.assertEqual(self.db.user_layout("car", "a")["mobile_order"], ["alerts", "kpis"], "one user's save never touches another user's layout")
+        # Another vehicle keeps no layout for the same user, and the file survives the storage being closed and opened.
+        self.db.ensure_vehicle("van", "Van", {"prefix": "s05", "battery_entity": "sensor.batt", "entities": {}})
+        self.assertIsNone(Database(str(Path(self.tmp.name) / "test.sqlite")).user_layout("van", "a"))
+        reopened = Database(str(Path(self.tmp.name) / "test.sqlite"))
+        self.assertEqual(reopened.user_layout("car", "a")["desktop_order"], ["activity"], "the saved layout survives a storage reopen")
+        self.assertEqual(reopened.user_layout("car", "b")["mobile_order"], ["charging"])
+        # Corrupt preferences read as none, and an invalid save writes nothing at all.
+        self.db.put("car", "user_layout:a", "{not json")
+        self.assertIsNone((await self.request("layout_get", {}, owner)).results[-1]["layout"])
+        self.assertTrue((await self.request("layout_set", {"category": "mobile", "order": ["Bad Id"]}, owner)).errors)
+        self.assertTrue((await self.request("layout_set", {"category": "desktop", "order": ["a"] * 41}, owner)).errors)
+        self.assertIsNone(self.db.user_layout("car", "a"), "a refused save leaves the stored preference untouched")
+
     async def test_history_requests_have_a_bounded_time_window(self):
         result = await self.request('history', {'entity_ids': ['sensor.batt'], 'start_time': 0, 'end_time': 4*365*86400})
         self.assertTrue(result.errors)
         self.assertIn('366 days', result.errors[0][1])
+        self.assertTrue((await self.request('history', {'entity_ids': ['sensor.batt'], 'start_time': 0, 'end_time': 367*86400 - 3600})).errors, 'a 367-day window is refused even when a DST change shortens it by an hour')
         recent = await self.request('history', {'entity_ids': ['sensor.batt']})
         self.assertFalse(recent.errors)
 
@@ -221,6 +286,21 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ({'changes': {}}, {'changes': {'unknown': 1}}, {'changes': {'profiles': None}},
                         {'changes': {'profiles': DEFAULT_PROFILES}}, {'changes': {'sessions': None}}):
             self.assertTrue((await self.request('costs_set', invalid)).errors)
+
+    async def test_charger_limit_reads_are_open_and_changes_need_an_admin(self):
+        # R-22: the same gate as the other vehicle-changing operations, with no test before this one.
+        runtime = self.hub.vehicles["car"]
+        saved = []
+        async def save(value):
+            saved.append(value)
+            return {"phase": "off", "config": {"mode": "off"}}
+        runtime.charger_limit = types.SimpleNamespace(snapshot=lambda: {"phase": "off", "config": {"mode": "off"}},
+                                                     devices=lambda: [], choices=lambda: {}, save=save)
+        read = await self.request("charger_limit_get", {}, Connection(admin=False))
+        self.assertFalse(read.errors)
+        write = await self.request("charger_limit_set", {"value": {"mode": "live"}}, Connection(admin=False))
+        self.assertEqual(write.errors[0][0], "unauthorized")
+        self.assertEqual(saved, [], "nothing is written without the administrator permission")
 
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -273,12 +353,25 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plain.results[0]["integration"]["can_edit"])
 
     async def test_charge_target_accepts_goals_and_rejects_out_of_range(self):
-        accepted = await self.request('config_patch', {'patch': {'charge_target': 80}})
-        self.assertTrue(accepted.results, accepted.errors)
-        self.assertTrue(accepted.results and not accepted.errors)
-        for bad in (101, -1, True):
+        # The one product rule: 0 (off), or 50–100 in steps of 5. 100 is a valid full target, not off.
+        for good in (0, 50, 80, 100):
+            accepted = await self.request('config_patch', {'patch': {'charge_target': good}})
+            self.assertTrue(accepted.results, accepted.errors)
+            self.assertTrue(accepted.results and not accepted.errors, 'charge_target %r must be accepted' % (good,))
+        for bad in (45, 49, 51, 97, 75.5, 101, -1, True):
             rejected = await self.request('config_patch', {'patch': {'charge_target': bad}})
             self.assertTrue(rejected.errors, 'charge_target %r must be refused' % (bad,))
+
+    async def test_config_get_marks_a_stored_legacy_target_and_keeps_the_new_save_range(self):
+        self.db.patch_config("car", self.view, {"charge_target": 97})
+        result = await self.request("config_get")
+        config = result.results[0]["config"]
+        self.assertEqual(config["charge_target"], 97, "the stored value is shown as it is")
+        self.assertTrue(config["charge_target_legacy"])
+        self.assertEqual(config["constraints"]["charge_target"]["min"], 50)
+        self.db.patch_config("car", self.view, {"charge_target": 80})
+        config = (await self.request("config_get")).results[0]["config"]
+        self.assertFalse(config["charge_target_legacy"])
 
     async def test_charge_target_save_reaches_the_runtime_and_the_charger_limit(self):
         runtime = self.hub.vehicles["car"]
@@ -749,6 +842,46 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_timezone_and_history_range(self):
         c = await self.request("history", {"entity_ids": [], "start_time": "2026-11-05T12:00:00", "end_time": "2026-11-05T13:00:00Z"})
         self.assertTrue(c.errors)
+
+    async def test_unknown_fields_are_inert_and_unknown_ops_are_refused(self):
+        """DR-07: a request field the operation does not know can never grant permission, change stored data or
+        pick another vehicle. A handler reads its own named fields; the extra key is ignored, not forwarded."""
+        # 1. no permission from an unknown field: the gate reads the connection, never the request. A single-field
+        # operation also refuses an extra key outright instead of guessing which one was meant.
+        write = await self.request("charger_limit_set", {"value": {"mode": "live"}, "is_admin": True, "admin": True, "user": "admin"}, Connection(admin=False))
+        self.assertEqual(write.errors[0][0], "invalid_format")
+        self.assertFalse(self.db.get("car", "charger_limit"), "nothing is written by an unknown field")
+        self.hub.update_rate = 300
+        self.hub.card_panel_in_sidebar = False
+        self.hub.card_panel_pin = {"vehicle_id": "", "view_id": "", "design": ""}
+        allowed = await self.request("settings_get", {"admin": True, "is_admin": True}, Connection(admin=False))
+        self.assertFalse(allowed.errors, "an unknown field on a read is ignored, not refused")
+        self.assertFalse(allowed.results[0]["integration"]["can_edit"], "the read permission comes from the user, never the request")
+        # 2. no stored data from an unknown field: only the known keys reach the saved layout
+        saved = await self.request("layout_set", {"category": "mobile", "order": ["energy", "costs"], "schema_version": 9, "owner": "admin"})
+        self.assertFalse(saved.errors)
+        layout = self.db.user_layout("car", "user")
+        self.assertEqual(layout["mobile_order"], ["energy", "costs"])
+        self.assertEqual(layout["schema_version"], 1)
+        self.assertNotIn("owner", layout)
+        # 3. an invalid known field is still refused
+        bad = await self.request("layout_set", {"category": "mobile", "order": ["Not A Widget"]})
+        self.assertTrue(bad.errors, "an invalid widget id is refused")
+        # 4. an unknown operation is refused, never guessed
+        unknown = await self.request("sync_complet", {"value": 1})
+        self.assertTrue(unknown.errors)
+        self.assertIn("unknown", " ".join(str(part) for part in unknown.errors).lower())
+
+    async def test_date_range_is_one_canonical_window(self):
+        self.hass.config = types.SimpleNamespace(time_zone="Europe/Athens")
+        out = await self.request("date_range", {"from": "2026-03-29", "to": "2026-03-29"})
+        self.assertFalse(out.errors, out.errors)
+        window = out.results[0]
+        self.assertEqual(window["days"], 1)
+        self.assertEqual(window["end"] - window["start"], 23 * 3600, "the spring-forward day is 23 hours")
+        self.assertEqual(window["from"], "2026-03-29")
+        reversed_range = await self.request("date_range", {"from": "2026-03-30", "to": "2026-03-29"})
+        self.assertTrue(reversed_range.errors, "a reversed range is refused")
 
     async def test_boolean_history_timestamp_is_rejected(self):
         c = await self.request("history", {"entity_ids": [], "start_time": True, "end_time": 100})

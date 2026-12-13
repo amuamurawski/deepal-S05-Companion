@@ -15,7 +15,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import CAR_LOG_SIGNAL, CARD_PANEL_URL, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SHARED_KEYS, SIGNAL
+from .const import (CAR_LOG_SIGNAL, CARD_PANEL_URL, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SETTING_CONSTRAINTS,
+                    SHARED_KEYS, SIGNAL, legacy_charge_target, valid_charge_target)
 from .database import UNDO_DAYS
 from .pricing import charge_day_totals, expense_summary, refuel_day_totals
 
@@ -185,6 +186,22 @@ def _has_fuel(runtime):
         return False
 
 
+def _add_capability(result, runtime):
+    """Put the one backend capability answer and the canonical setting constraints into a config response, so the
+    card, the Control Center and the settings all read the same facts. Never persisted: a config write sends a patch."""
+    if not isinstance(result, dict) or not isinstance(result.get("config"), dict):
+        return
+    try:
+        result["config"]["capability"] = runtime.capability()
+    except Exception:  # noqa: BLE001 - a runtime still starting has no capability answer yet
+        result["config"]["capability"] = {"has_fuel": _has_fuel(runtime), "configured": "auto", "source": "unknown",
+                                        "powertrain": "phev" if _has_fuel(runtime) else "ev", "entities": {},
+                                        "registered": {}, "available": {},
+                                        "auto_capacity_kwh": 18.4 if _has_fuel(runtime) else 68.8}
+    result["config"]["constraints"] = SETTING_CONSTRAINTS
+    result["config"]["charge_target_legacy"] = legacy_charge_target(result["config"].get("charge_target"))
+
+
 def maintenance_card(runtime):
     """The Next Service result for the card, calculated here; None while maintenance is not loaded."""
     manager = getattr(runtime, "maintenance", None)
@@ -224,7 +241,7 @@ async def refuel_request(hass, runtime, vehicle, op, data):
         odometer = getattr(runtime, "entities", {}).get("odo")
         def load(snap):
             rows = snap.refuels(vehicle, start, end)
-            return {"rows": rows, "summary": _summary(rows), "total": snap.refuel_summary(vehicle, 0, time.time() + 86400),
+            return {"rows": rows, "summary": _summary(rows, currency), "total": snap.refuel_summary(vehicle, 0, time.time() + 86400),
                     "pending": snap.pending_refuels(vehicle)["count"], "average": snap.fuel_average(vehicle, odometer)}
         result = await hub.read_db(load)
         enabled = getattr(runtime, "refuel_enabled", None)
@@ -233,6 +250,8 @@ async def refuel_request(hass, runtime, vehicle, op, data):
         result["day_totals"] = refuel_day_totals(result.get("rows"), ha_zone(hass), currency)
         return result
     if op == "refuel_pending":
+        # Kept as a supported read although no card calls it (R-18): refuel_list and config_get carry the same count,
+        # and an outside script may use this small direct query.
         return await hub.db("pending_refuels", vehicle)
     if op == "refuel_save":
         changes = data.get("changes")
@@ -248,6 +267,14 @@ async def refuel_request(hass, runtime, vehicle, op, data):
     raise ValueError("Unknown Companion operation")
 
 
+# The widest period one backend read serves: the same one year the canonical custom date range allows
+# (MAX_DAYS in date_range.py). Two hours are added as slack: a range of 366 calendar days is not 366 * 86400
+# seconds when it crosses a DST change (by an hour, or by two in a zone that shifts that far), while a 367th
+# day is at least 367 * 86400 - 3600 seconds and so stays refused. The calendar layer refuses it first.
+MAX_PERIOD_DAYS = 366
+MAX_PERIOD_SLACK = 2 * 3600
+
+
 async def expenses_request(hass, runtime, vehicle, data):
     """The recorded expenses of a period (electricity, fuel and the total, the daily amounts and the average prices), the one
     place these figures are computed; the cards only format and draw them. Reads are open to every user of the vehicle.
@@ -257,8 +284,8 @@ async def expenses_request(hass, runtime, vehicle, data):
     has_fuel = _has_fuel(runtime)
 
     async def period(start, end, daily):
-        if end < start or end - start > 32 * 86400:
-            raise ValueError("Choose a period of up to 32 days")
+        if end < start or end - start > MAX_PERIOD_DAYS * 86400 + MAX_PERIOD_SLACK:
+            raise ValueError("Choose a period of up to 366 days")
         dashboard = await runtime.charging_dashboard(start, end)
         rows = await hub.read_db(lambda snap: snap.refuels(vehicle, start, end)) if has_fuel else []
         out = expense_summary(dashboard["period"], dashboard["chart_rows"], rows, start * 1000, end * 1000, zone, currency, has_fuel)
@@ -274,9 +301,37 @@ async def expenses_request(hass, runtime, vehicle, data):
     return result
 
 
-def _summary(rows):
+def _summary(rows, currency=""):
     from .refuel import summarise
-    return summarise(rows)
+    return summarise(rows, currency)
+
+
+LAYOUT_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+LAYOUT_WIDGETS = 40
+
+
+def layout_order(order):
+    """One responsive order: stable widget ids only, duplicates removed, bounded. The widget set itself belongs to the
+    frontend, which ignores ids it no longer knows and adds widgets it has not seen before."""
+    if not isinstance(order, list) or len(order) > LAYOUT_WIDGETS:
+        raise ValueError("Invalid dashboard layout")
+    names = []
+    for name in order:
+        if not isinstance(name, str) or not LAYOUT_ID.fullmatch(name):
+            raise ValueError("Invalid dashboard layout")
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def layout_value(value):
+    """A saved dashboard layout: both responsive orders, each validated on its own."""
+    if not isinstance(value, dict) or value.get("schema_version") != 1:
+        raise ValueError("Invalid dashboard layout")
+    out = {"schema_version": 1}
+    for key in ("mobile_order", "desktop_order"):
+        out[key] = layout_order(value.get(key))
+    return out
 
 
 @websocket_api.websocket_command({
@@ -357,10 +412,37 @@ async def request(hass, connection, msg):
                 await hub.set_update_rate(data.get("seconds"))
             connection.send_result(msg["id"], {"seconds": hub.update_rate})
             return
+        if op == "date_range":
+            # One canonical custom period: two local calendar days in the Home Assistant zone, both inclusive. Every
+            # consumer (energy history, costs, expenses, sessions) queries the window this op returns, so the same
+            # selection gives the same result everywhere. No vehicle is needed: the answer depends on the zone only.
+            from .date_range import RangeError, resolve as resolve_range
+            try:
+                result = resolve_range(data.get("from"), data.get("to"), hass.config.time_zone)
+            except RangeError as err:
+                raise ValueError(str(err)) from None
+            connection.send_result(msg["id"], result)
+            return
         runtime = hub.vehicles.get(vehicle)
         if runtime is None:
             raise ValueError("Vehicle is not loaded")
         authorize(connection, runtime)
+        if op in {"layout_get", "layout_set"}:
+            # Personal dashboard arrangement: owned by the authenticated user (never a user id in the request), readable and
+            # writable by every user of the vehicle, and it grants no vehicle permission.
+            user = str(connection.user.id)
+            if op == "layout_get":
+                connection.send_result(msg["id"], {"layout": await hub.db("user_layout", vehicle, user)})
+            elif data.get("category") in ("mobile", "desktop"):
+                # One responsive order per save, merged into the stored layout by the database: a session that still holds
+                # an older copy of the other order can never overwrite an order saved after it.
+                saved = await hub.db("merge_user_layout", vehicle, user, data["category"], layout_order(data.get("order")))
+                connection.send_result(msg["id"], {"layout": saved})
+            else:
+                saved = layout_value(data.get("value"))
+                await hub.db("set_user_layout", vehicle, user, saved)
+                connection.send_result(msg["id"], {"layout": saved})
+            return
         if op in {"config_patch", "view", "costs_set", "costs_reprice", "backup", "charge_profile_assign", "sessions_import",
                   "session_delete", "session_restore", "sessions_deleted", "session_mode", "curve_exclude",
                   "refuel_save", "refuel_create", "refuel_remove"} and not connection.user.is_admin:
@@ -386,8 +468,6 @@ async def request(hass, connection, msg):
                 result = {"value": engine.config, "history": activity["rows"], "activity": activity, "state": engine.state, "recipients": engine.recipients(),
                           "live_supported": supported(), "live_test_active": bool(engine.live.state.get("test_devices")),
                           "live_status_test_active": {kind: bool(engine.live_status.state.get(kind, {}).get("test_devices")) for kind in ("climate", "open")}}
-            elif op == "notifications_unread":
-                result = await engine.unread(str(connection.user.id), data.get("mark") is True)
             elif op == "notifications_history":
                 result = engine.history_page(data.get("limit", 5), data.get("before"))
             elif op == "notifications_history_delete":
@@ -514,6 +594,7 @@ async def request(hass, connection, msg):
             result = await set_plan(hass, runtime, connection.user, data, connection.context(msg))
         elif op == "config_get":
             result = await hub.read_db(lambda snap: snap.config(vehicle, msg.get("view_id")))
+            _add_capability(result, runtime)
             result["charge_prompt"] = await hub.db("charge_prompt", vehicle, str(connection.user.id))
             result["refuel_prompt"] = await refuel_prompt(runtime)
             result["maintenance"] = maintenance_card(runtime)
@@ -545,6 +626,8 @@ async def request(hass, connection, msg):
             for key, (low, high) in RANGES.items():
                 if key in patch and (isinstance(patch[key], bool) or not isinstance(patch[key], (int, float)) or not low <= patch[key] <= high):
                     raise ValueError("%s must be between %s and %s" % (key.replace("_", " "), low, high))
+            if "charge_target" in patch and not valid_charge_target(patch["charge_target"]):
+                raise ValueError("The charge target must be 0 (off) or 50 to 100 in steps of 5")
             if "refuel_detection" in patch and not isinstance(patch["refuel_detection"], bool):
                 raise ValueError("Refuelling detection must be on or off")
             if "refuel_source" in patch and patch["refuel_source"] not in ("level", "volume"):
@@ -566,6 +649,7 @@ async def request(hass, connection, msg):
             if "entities" in patch and (not isinstance(patch["entities"], dict) or any(not ENTITY.fullmatch(v) for v in patch["entities"].values())):
                 raise ValueError("Invalid entity mapping")
             result = await hub.db("patch_config", vehicle, msg.get("view_id"), patch, expected_revision)
+            _add_capability(result, runtime)
             shared = set(patch) & SHARED_KEYS
             if shared & {"prefix", "entities"}:
                 await _refresh_after_write(runtime)  # the entity mapping may have changed: rebuild it
@@ -688,8 +772,8 @@ async def request(hass, connection, msg):
         elif op == "charging_dashboard":
             if "start_time" in data or "end_time" in data:
                 start, end = timestamp(data.get("start_time"), 0), timestamp(data.get("end_time"), time.time())
-                if end < start or end-start > 32*86400:
-                    raise ValueError("Choose a chart period of up to 32 days")
+                if end < start or end-start > MAX_PERIOD_DAYS*86400+MAX_PERIOD_SLACK:
+                    raise ValueError("Choose a period of up to 366 days")
                 result = await runtime.charging_dashboard(start, end)
             else:
                 result = await runtime.charging_dashboard()

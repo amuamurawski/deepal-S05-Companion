@@ -1286,6 +1286,28 @@ class FullTargetTests(Base):
         health = importlib.import_module("dcpkg.health")
         self.assertIn("A limit at 100% does nothing, choose a lower target.", str(health.charger_limit_checks(self.cl)[0]))
 
+    async def test_a_legacy_target_keeps_its_enforcement(self):
+        # Values saved by an older version (45, 77, 97) must not become off during an upgrade.
+        for legacy in (45, 77, 97):
+            self.setUp()
+            self.runtime.config["charge_target"] = legacy
+            self.assertEqual((self.cl.target(), self.cl.usable_target()), (legacy, legacy))
+            self.assertEqual(self.cl.snapshot()["target"], legacy)
+        # 45% still stops a charge that is at 60%; 97% still waits there.
+        self.setUp()
+        self.runtime.config["charge_target"] = 45
+        self.world.soc = 60.0
+        await self.tick(0)
+        await self.tick(cl.HOLD + 1)
+        self.assertEqual(len(self.world.calls), 1, "a legacy 45% target must still stop the charger")
+        self.assertEqual(self.cl.phase(), "stopped")
+        self.setUp()
+        self.runtime.config["charge_target"] = 97
+        self.world.soc = 60.0
+        await self.tick(0)
+        await self.tick(cl.HOLD + 1)
+        self.assertEqual((self.world.calls, self.cl.phase()), ([], "waiting"))
+
     async def test_the_snapshot_says_when_the_target_is_100_so_the_pages_can_word_it(self):
         self.assertFalse(self.cl.snapshot()["target_full"])
         self.runtime.config["charge_target"] = 100

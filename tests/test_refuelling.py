@@ -234,6 +234,13 @@ class StorageTests(unittest.TestCase):
         self.assertAlmostEqual(summary["average_price"], 111.6 / 62.0)
         empty = refuel.summarise([{"litres": 10, "total": None}])
         self.assertIsNone(empty["cost"])  # unpriced stays unpriced, never zero
+        mixed = refuel.summarise([{"litres": 10, "total": 20, "currency": "EUR"},
+                                  {"litres": 10, "total": 30, "currency": "USD"}])
+        self.assertEqual((mixed["cost"], mixed["average_price"], mixed["currency"], mixed["mixed"]),
+                         (None, None, None, True), "two fuel currencies never make one cost or average")
+        same = refuel.summarise([{"litres": 10, "total": 20}, {"litres": 10, "total": 30}], "EUR")
+        self.assertEqual((same["cost"], same["currency"], same["mixed"]), (50.0, "EUR", False),
+                         "a missing currency is the Home Assistant currency")
 
     def test_history_recovery_is_idempotent_and_respects_deleted_records(self):
         entity = "sensor.s05_fuel_volume"

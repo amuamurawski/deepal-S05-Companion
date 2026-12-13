@@ -13,6 +13,10 @@ The card and the Companion pages follow your Home Assistant theme, light or dark
    - **Settings** — **Card & appearance**, **Charger setup**, **Charging profiles & tariffs**, **Alert Center**, **Automation protection**, **Comfort defaults**, **Maintenance setup**, **Data management** and **Health**. The search box and **Quick access** (Alerts, Schedules, Charge target, Charge plan) find the rest.
    - **Health** — checks, diagnostics and reports. See the [Preconditioning guide](PRECONDITIONING.md) for the climate.
 
+### Arrange the Overview
+
+Tap the dashboard icon beside the **Overview** title to rearrange its widgets. Each widget shows a handle in its top corner: drag it, or focus the handle and use the arrow keys (Home and End jump to the start and the end), and the other widgets move out of the way. **Save** keeps the arrangement for your Home Assistant user on this vehicle, **Cancel** leaves the dashboard as it was, and **Reset to default** restores the factory order until you save. The phone layout and the wide layout are stored separately, so rearranging on the phone never changes the desktop order. Nothing in this mode sends a command to the car.
+
 The open screen is kept in the URL, so refreshing returns you to it. Links from older versions (`#card`, `#charging`, `#sessions`, `#notifications`, `#preconditioning`, `#logs`, `#health`) open the matching screen.
 
 ## 2. Choose and name a card profile
@@ -147,7 +151,7 @@ On the real card, the reminder needs a finished charge that added at least the m
 
 **Ignore one-off battery jumps above (%)** (default 20) protects the recorded charge: a single battery reading far above the charge so far is ignored until the next reading confirms it. A real fast jump is counted as soon as one more reading agrees.
 
-**Charging target.** Set **Charge limit** in **Settings → Charger setup** to a goal from 50 to 99 % (or the presets Off, 70, 80 or 90 %). 100 % does nothing as a Charger limit. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
+**Charging target.** Set **Charge limit** in **Settings → Charger setup** to **Off**, or a goal from **50 to 100 % in steps of 5**. **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45, 77 or 97 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 in steps of 5. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
 
 ## 9. Browse sessions and charts
 
@@ -261,8 +265,8 @@ The car allows remote climate for 15 minutes and only while it is parked and swi
 ## 14. Set the charging schedule (Charge plan)
 
 1. Tap the clock button on the **Energy** tile, or the **Charge plan** tile if you added it to the Information row.
-2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The end must be at least 30 minutes after the start.
-3. To charge without a cut-off, press **Until full** next to End (S05 PHEV). The field then reads **Until full / No cutoff**. On the S05 EV there is no **Until full** button: leave **End** empty instead, as in the car and the Deepal app, and the car charges from the start time until it is done.
+2. Turn on **Scheduled charging**, then choose the **Start** and **End** times. The window must be at least 5 minutes and at most 23 hours 55 minutes. Switching the plan off never needs a valid window.
+3. To charge without a cut-off, press **Until full** next to End (S05 PHEV and S05 EV alike). The field then reads **Until full / No cutoff**. On the S05 EV the plan is saved with only a start time, as in the car and the Deepal app, and the car charges from the start time until it is done.
 4. Press **Save plan**. The tile shows the plan and **Health** checks that the car agrees.
 
 The window opens only when the car has the schedule entities from Deepal Alternative. A plan set in the Deepal app or on the car (S05 PHEV) cannot be changed here: turn it off there first.
@@ -291,6 +295,69 @@ In the **Alert Center**, choose **Why isn’t it sending?** on an alert to see w
 
 The notifications button on the card shows a red number for alerts you have not opened yet. It is saved per Home Assistant user and clears when you open the list.
 
+## 19. Read the Energy and Costs window
+
+The battery tile opens one window with two tabs, **Energy** and **Costs**. They use the same header, tab bar and cards as the Control Center.
+
+**Energy** reads from top to bottom:
+
+1. The car: its state, **Battery**, **Petrol** (plug-in hybrids only) and **Range**, then the last charge with its times, levels and the energy added.
+2. **Energy history**: choose **Weekly**, **Monthly** or **Custom**. The three figures (distance, energy added to the battery, charging sessions) and the charging cost follow your choice.
+3. **Battery & Petrol History**: the series switches, the Auto or 0–100 % axis, Lowest, Highest and Latest, and the zoom hint.
+4. **Daily activity**, **Charging sessions** and **How it is calculated** stay folded until you open them.
+
+**Custom dates.** Press **Custom** (the calendar icon), then choose **From** and **To**. Both days count, so the same day twice is one day. Future dates are refused. **From** and **To** sit in one row with the check button (**Apply**) and the cross button (**Cancel**); the day count and the year are under them. Apply stays off until the range is valid. Cancel keeps the period you already had. Companion asks for new data only when you press **Apply**; editing the dates changes nothing by itself. The chosen period is saved to your Home Assistant account for this car, so it comes back when you open the window again. An old saved range that is no longer valid falls back to Weekly.
+
+The range uses your Home Assistant time zone and whole calendar days. A range that crosses a clock change, a month, a year or 29 February still covers exactly the days you picked. It can cover at most one year.
+
+**The same calendar in four more places.** **Energy Insights** on the Control Center's Overview offers **This month**, **30 days** and **Custom**; the Control Center's Energy history sheet offers **Week**, **Month**, **Last 30 days** and **Custom**; the period statistics of the All sessions page offers **Weekly**, **Monthly** and **Custom**; and the **Costs** tab of this window offers **Monthly** and **Custom**. Each one opens the same calendar and shows the applied range with an Edit button. Every figure of that place follows the chosen days: the totals, the charts, the session list and the comparison with the previous period. Each place remembers its own choice. **Explore** in Energy Insights opens the Energy sheet on the range you chose there; closing the sheet brings the Overview's own range back.
+
+**Costs** shows one month, or your own dates: the month arrows (or **Custom** and its Edit button), the total with the distance and the cost per kilometre, the electricity and fuel split, the expense chart and the **Transactions** list. Every figure follows the chosen days, including the refuelling list. The columns of the chart follow the length of the period: hours of a day for one or two days, days for up to two weeks, weeks for up to about four months, and months for a longer range. Tap a week in the chart to read it, tap the pencil on a refuelling to edit it, and use **Add refuelling** on a plug-in hybrid. When every recorded charge is free and there is no other money in the period, the chart is replaced by a small summary of the sessions, the energy and the cost. **Charging profiles & tariffs** opens the same editor as the Energy tab, and closing it brings you back to the Costs tab with the same period and place.
+
+On a wide screen the chart sits on the left and the folded sections on the right. The tab bar stays in place while the content scrolls.
+
+## 20. Change the card in Card & appearance
+
+Open **Settings → Card & appearance**. The window has one row of tabs and a **Live preview** beside them on a wide screen (on a phone the preview is its own tab):
+
+| Tab | What it holds |
+|---|---|
+| **Layout** | Sections, their order and their switches, what is shown on the image, the top-right buttons, information tiles and **Vehicle location** |
+| **Appearance** | Style, car image or Car View, background, zoom, spacing and messages |
+| **Controls** | The control buttons, their order, size, labels and action confirmations |
+| **Charging** | Charging on the card, the Energy tile and refuelling on plug-in hybrids |
+| **Vehicle** | The vehicle name, type and fuel tank capacity |
+| **Advanced** | App, vehicle and sensors, look, colours and the charging-record settings |
+
+The **Card profile** selector at the top chooses which profile you are editing. Changes are saved to that profile and appear on every card that uses it. The preview uses live data and simulated states, so you can try a charging-detected reminder or a locked car without touching the vehicle.
+
+## 21. See the car on the map
+
+**Where:** **Card & appearance → Layout → Vehicle location**, and then on the card itself in the display mode you choose.
+
+**What it does:** shows the car on Home Assistant's own map, using one `device_tracker`. Home, Work and your own zones come from Home Assistant. There is no address lookup and no outside service.
+
+**How to use it:** turn on **Enable Vehicle location**, leave **Location entity** empty to let Companion find the vehicle's own tracker (or choose a tracker yourself), then pick a display mode:
+
+- **Embedded** — a compact map inside the card.
+- **Expandable** — a location strip that opens the map.
+- **Popup** — one read-only button that opens the location window.
+- **Hero map** — a button on the vehicle image that switches it between the car and the map.
+
+**Prerequisites:** a tracker that reports GPS coordinates, and the zones you want to see. Phone and person trackers are never chosen automatically.
+
+**Limits:** the map is read-only and sends nothing to the car. With no usable reading the strip hides (or shows one short note if you turn **Hide when the location is unavailable** off). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Vehicle location](VEHICLE_LOCATION.md).
+
+## 22. Charge target, Charger limit and Charge plan
+
+These three are different controls. Use the one that answers your question:
+
+1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **Off**, or 50–100 % in steps of 5. **100 %** means full. A stored 45, 77 or 97 % from an older version keeps working and is labelled as a legacy target until you save a new value.
+2. **Charger limit** — *should Companion stop my charger at that level?* Open **Settings → Charger setup → Charger limit**. Pick your charger and its switch, start with **Dry run** to watch what it would do, then turn the real control on. It acts only when the car is plugged in and charging and the battery has stayed at or above the target for about 45 seconds.
+3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (5 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. A plan saved in the app can always be switched off.
+
+All three need Home Assistant administrator rights to change, and everyone can read the result. The settings reference lists every option and default: [Settings reference](SETTINGS.md).
+
 ## Saved settings and updates
 
-Your card profiles, notification preferences, charging locations and saved sessions are stored in Home Assistant and retained during updates. The dashboard remembers the selected card profile in your browser for your Home Assistant account. After changing Notifications, choose **Save Changes** and wait for the confirmation before leaving.
+Your card profiles, notification preferences, charging locations and saved sessions are stored in Home Assistant and retained during updates. The dashboard remembers the selected card profile in your browser for your Home Assistant account. The Energy window remembers its period (Weekly, Monthly or a custom range) in your Home Assistant account, for each car and for each place: the Energy tab, the Costs tab, Energy Insights, the Energy history of the Control Center and the All sessions statistics each come back with their own choice. After changing Notifications, choose **Save Changes** and wait for the confirmation before leaving.

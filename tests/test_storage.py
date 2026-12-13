@@ -41,6 +41,16 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(self.db.user_flag('u2', 'hint_start'), 'another user still sees the hint')
         self.assertTrue(Database(self.path).user_flag('u1', 'hint_start'))
 
+    def test_hint_dismissed_before_a_vehicle_exists_is_kept(self):
+        """R-23: kv needs a vehicle row, so the dismissal waits for one instead of disappearing."""
+        db = Database(str(Path(self.tmp.name) / 'fresh.sqlite'))
+        db.initialize()
+        self.assertFalse(db.set_user_flag('u1', 'hint_start'), 'no vehicle row yet: remembered, not stored')
+        self.assertFalse(db.user_flag('u1', 'hint_start'))
+        db.ensure_vehicle('first', 'First', {'prefix': 's05', 'battery_entity': 'sensor.b'})
+        self.assertTrue(db.user_flag('u1', 'hint_start'), 'written as soon as a vehicle exists')
+        self.assertFalse(db.user_flag('u2', 'hint_start'), 'another user still sees the hint')
+
     def seed(self, entity='sensor.current', hours=2, vehicle='car'):
         with self.db.connect() as db:
             db.executemany('INSERT INTO readings VALUES(?,?,?,?,?)',

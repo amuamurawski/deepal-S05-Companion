@@ -9,15 +9,11 @@ import types
 import unittest
 from unittest.mock import patch
 
-# The permission constants the action handler reads lazily, as the real Home Assistant provides them.
-_ha = types.ModuleType("homeassistant")
-_auth = types.ModuleType("homeassistant.auth")
-_permissions = types.ModuleType("homeassistant.auth.permissions")
-_const = types.ModuleType("homeassistant.auth.permissions.const")
-_const.POLICY_READ, _const.POLICY_CONTROL = "read", "control"
-_ha.auth, _auth.permissions, _permissions.const = _auth, _permissions, _const
-sys.modules.update({"homeassistant": _ha, "homeassistant.auth": _auth,
-                    "homeassistant.auth.permissions": _permissions, "homeassistant.auth.permissions.const": _const})
+# The permission constants the action handler reads lazily, as the real Home Assistant provides them, and the
+# time helpers. The shared set is additive, so another module cannot remove them (DR-11).
+from ha_fixtures import install_defaults  # noqa: E402
+
+install_defaults()
 
 package = types.ModuleType("dcpkg_notify")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/deepal_companion")]
@@ -712,6 +708,8 @@ class Notifications(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.limit_vars(), {"charge_target_pct": 0, "limit_stopped": False, "limit_stopping": False}, "no limiter: nothing is held back")
         self.runtime.config["charge_target"] = 75
         self.assertEqual(self.engine.limit_vars()["charge_target_pct"], 75)
+        self.limiter(target=97)  # a stored legacy target keeps its enforcement
+        self.assertEqual(self.engine.limit_vars()["charge_target_pct"], 97)
         self.limiter(target=60, holds=True)
         self.assertEqual(self.engine.limit_vars(), {"charge_target_pct": 60, "limit_stopped": True, "limit_stopping": True})
         self.limiter(target=60, holds=True, delivers=False)

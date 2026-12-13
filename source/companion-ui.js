@@ -4,7 +4,7 @@ class CompanionChoice extends HTMLElement {
   static resizeStyles(){for(const picker of CompanionChoice.live)picker.syncAppearance?.();}
   constructor(){
     super();this.attachShadow({mode:'open'});this.options=[];this._value='';this._disabled=false;
-    this.shadowRoot.innerHTML='<style>:host{display:block;min-width:0;width:100%}*{box-sizing:border-box}button{font:inherit;color:inherit;cursor:pointer}.field{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:var(--choice-padding,10px 12px);border:var(--choice-border,1px solid var(--ds-line,rgba(127,127,127,.35)));border-radius:var(--choice-radius,var(--cp-ctl-r,12px));background:var(--choice-background,var(--ds-soft,var(--secondary-background-color,#262626)));color:var(--choice-color,var(--ds-fg,var(--primary-text-color,#eee)));font:var(--choice-font,inherit);text-align:start}.field:focus-visible{outline:2px solid var(--primary-color,#63cba3);outline-offset:2px}.field:disabled{opacity:.5;cursor:default}.field span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chevron{flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 4px 4px 0;opacity:.65}.menu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--divider-color,#454545);border-radius:12px;background:var(--card-background-color,#252525);color:var(--primary-text-color,#eee);box-shadow:0 12px 32px #0005;overflow:auto;overscroll-behavior:contain;z-index:10000}.menu:not(:popover-open){display:none}.option{display:block;width:100%;min-height:42px;border:0;border-radius:8px;padding:10px 12px;background:none;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere}.option[aria-selected=true]{background:color-mix(in srgb,var(--primary-color,#63cba3) 18%,transparent);color:var(--primary-color,#63cba3)}.option:hover,.option:focus{outline:0;background:color-mix(in srgb,var(--primary-color,#63cba3) 12%,transparent)}</style><button class="field" type="button" aria-haspopup="listbox" aria-expanded="false"><span></span><i class="chevron" aria-hidden="true"></i></button><div class="menu" role="listbox" popover="auto"></div>';
+    this.shadowRoot.innerHTML='<style>:host{display:block;min-width:0;width:100%}*{box-sizing:border-box}button{font:inherit;color:inherit;cursor:pointer}.field{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:var(--choice-padding,10px 12px);border:var(--choice-border,1px solid var(--ds-line,rgba(127,127,127,.35)));border-radius:var(--choice-radius,var(--cp-ctl-r,12px));background:var(--choice-background,var(--ds-soft,var(--secondary-background-color)));color:var(--choice-color,var(--ds-fg,var(--primary-text-color)));font:var(--choice-font,inherit);text-align:start}.field:focus-visible{outline:2px solid var(--cp-accent);outline-offset:2px}.field:disabled{opacity:.5;cursor:default}.field span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chevron{flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 4px 4px 0;opacity:.65}.menu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--divider-color);border-radius:12px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:0 12px 32px #0005;overflow:auto;overscroll-behavior:contain;z-index:10000}.menu:not(:popover-open){display:none}.option{display:block;width:100%;min-height:42px;border:0;border-radius:8px;padding:10px 12px;background:none;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere}.option[aria-selected=true]{background:color-mix(in srgb,var(--cp-accent) 18%,transparent);color:var(--cp-accent)}.option:hover,.option:focus{outline:0;background:color-mix(in srgb,var(--cp-accent) 12%,transparent)}</style><button class="field" type="button" aria-haspopup="listbox" aria-expanded="false"><span></span><i class="chevron" aria-hidden="true"></i></button><div class="menu" role="listbox" popover="auto"></div>';
     this.button=this.shadowRoot.querySelector('.field');this.menu=this.shadowRoot.querySelector('.menu');
     this.button.addEventListener('click',()=>this.open());
     this.button.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();this.open(event.key);}});
@@ -100,12 +100,44 @@ window.__DEEPAL_COMPANION_UI = {
   /* A page that left the DOM drops its observer, so a closed dashboard is not kept in memory. */
   pruneLanguage() { I18N.prune(); },
   t: (s, ...a) => I18N.t(s, a),
+  /* the one charging-target range, shared by the card, the Control Center and the settings */
+  chargeTargetValue: (raw) => UI.chargeTargetValue(raw),
+  chargeTargetLegacy: (raw) => UI.chargeTargetLegacy(raw),
   tError,
   settingsTag: SETTINGS_TAG,
   version: CARD_VERSION,
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
+  /* Vehicle location: one model and one window for every surface (the card, the Appearance Studio preview and the
+     Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
+     copy of the zones, the mode or the map adapter. */
+  location: {
+    enabled: (config) => !!(config && config.location_on),
+    read: (hass, config, last) => locRead(hass, config, last),
+    view: (model, now) => locView(model, now),
+    mode: (config) => locMode(config),
+    entity: (hass, config) => locEntity(hass, config),
+    action: (hass, config) => locAction(hass, config),
+    actionView: (hass, config) => locActionView(hass, config),
+    ago: (ms) => locAgo(ms),
+    /* The shared window in a host outside the card. `head: false` leaves the title and the close button to the host's
+       own sheet. The handle repaints the window and drops its map with it. */
+    mount(host, options = {}) {
+      if (!host) return null;
+      const part = new CompanionLocationPart({
+        el: () => (options.el ? options.el() : { box: host }),
+        config: () => (typeof options.config === "function" ? options.config() : options.config) || {},
+        hass: () => (typeof options.hass === "function" ? options.hass() : options.hass) || null,
+        vehicle: () => (typeof options.vehicle === "function" ? options.vehicle() : options.vehicle) || "",
+        preview: () => false, head: () => options.head !== false,
+        connected: () => true, dark: () => true, force: () => {}, open: () => {},
+        sheetOpen: () => true,
+      });
+      part.sheet(host);
+      return { refresh: () => part.sheet(host), destroy: () => part.destroy() };
+    },
+  },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
   noValue: BAD,
   format: hass => haFmt(hass),
@@ -173,6 +205,7 @@ window.__DEEPAL_COMPANION_UI = {
     const states=mode==='live'?hass.states:{...hass.states},now=card?._previewScenarioTime||new Date().toISOString();
     const put=(key,value,attributes={})=>{const id=resolveId(hass,config,key);states[id]={...(states[id]||{}),entity_id:id,state:String(value),attributes:{...(states[id]?.attributes||{}),...attributes},last_changed:now,last_updated:now};};
     if(mode!=='live'){
+      if(String(mode).indexOf('loc-')===0)this.previewLocation(states,card,mode);
       OPEN_ITEMS.forEach(([key])=>put(key,'off'));DIAG.forEach(([key])=>put(key,'off'));
       put('lock.doors','locked');put('binary_sensor.cloud_connection','on');
       const sim=mode==='limit-wait'?'ac':mode==='limit-stop'?'plugged':mode,charging=sim==='ac'||sim==='dc',plugged=charging||sim==='plugged'||sim==='complete';
@@ -214,8 +247,24 @@ window.__DEEPAL_COMPANION_UI = {
       const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
     }});
   },
+  /* Appearance Studio: a synthetic Vehicle Location state. It writes only into the preview's copy of the states (never
+     to the real hass), so the owner can inspect all three modes and the shared window while the real tracker is unknown.
+     The preview card points at the synthetic tracker; the saved configuration is untouched. */
+  previewLocation(states,card,mode){
+    const preset=String(mode).slice(4),now=new Date().toISOString(),id='device_tracker.companion_preview_location';
+    const zones={home:['Home','mdi:home',10.10,10.10,120],work:['Work','mdi:briefcase',10.42,10.30,100],garage:['Garage','mdi:garage',10.104,10.104,40]};
+    for(const [slug,[name,icon,latitude,longitude,radius]] of Object.entries(zones))states['zone.'+slug]={entity_id:'zone.'+slug,state:'0',attributes:{friendly_name:name,icon,latitude,longitude,radius,passive:false},last_changed:now,last_updated:now};
+    const inside=preset==='home'?zones.home:preset==='work'?zones.work:preset==='zone'?zones.garage:null;
+    const at=inside?{latitude:inside[2],longitude:inside[3],gps_accuracy:12}:preset==='away'?{latitude:10.9,longitude:10.9,gps_accuracy:18}:{};
+    const state=preset==='unknown'?'unknown':preset==='away'?'not_home':preset==='zone'?'garage':preset;
+    states[id]={entity_id:id,state,attributes:{source_type:'gps',...at},last_changed:now,last_updated:now};
+    if(card){if(card._locPreviewOriginal===undefined)card._locPreviewOriginal={on:card._c.location_on,entity:card._c.location_entity};card._c.location_on=true;card._c.location_entity=id;}
+    return id;
+  },
   applyPreview(card,hass,mode='live',interactive=card?._previewCanClick||false){
     if(!card||!hass)return;
+    /* Leaving a synthetic location state puts the preview's own configuration back (the saved one was never touched). */
+    if(String(mode).indexOf('loc-')!==0&&card._locPreviewOriginal!==undefined){card._c.location_on=card._locPreviewOriginal.on;card._c.location_entity=card._locPreviewOriginal.entity;delete card._locPreviewOriginal;}
     if(card._previewMode!==mode)card._previewChargePromptDone=false;
     if(mode==='charge-detected'&&!card._previewChargePromptDone){if(!card._compChargePrompt)card._compChargePrompt={id:'preview-charge',s:Date.now()-3600000,e:Date.now(),from:58,to:68,gain:10,kwh:1.84,live:false,profiles:[{id:'home',name:'Home',price:.25,free:false},{id:'work',name:'Work',price:0,free:true},{id:'ionity',name:'IONITY',price:.5,free:false}]};}
     else card._compChargePrompt=null;

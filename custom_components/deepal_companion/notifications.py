@@ -11,7 +11,7 @@ import re
 import time
 import uuid
 
-from .const import expected_entity, vehicle_entity
+from .const import expected_entity, normalise_charge_target, vehicle_entity
 from .phone_text import tr
 
 SERVICE = re.compile(r"^mobile_app_[a-z0-9_]+$")
@@ -572,7 +572,7 @@ class NotificationEngine:
         tell the phones itself (master switch on, a phone chosen), so no alert is lost when it cannot."""
         limiter = getattr(self.runtime, "charger_limit", None)
         try:
-            target = limiter.target() if limiter is not None else max(0, min(100, int(float(self.runtime.config.get("charge_target") or 0))))
+            target = limiter.target() if limiter is not None else normalise_charge_target(float(self.runtime.config.get("charge_target") or 0))
         except Exception:  # noqa: BLE001 - a bad value must never stop the alerts
             target = 0
         stopped = stopping = False

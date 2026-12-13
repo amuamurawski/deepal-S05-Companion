@@ -227,8 +227,8 @@ module.exports=async page=>{
   assert.deepEqual(costList.tags,[true,true,false],'Free and Not priced are small tags');
   assert.ok(!costList.values.some(v=>/€0/.test(v)),'never €0 for a charge');
   assert.equal(costList.sub,'12.4 kWh · Home','kWh and the profile name');
-  assert.equal(costList.head,'This month3 entries');
-  assert.equal(costList.profiles,0,'no Charging profiles button on the costs tab');assert.equal(costList.add,0,'an electric car: no Add refuelling');
+  assert.equal(costList.head,'Transactions3 entries');
+  assert.equal(costList.profiles,1,'the costs tab ends with the Charging profiles & tariffs action');assert.equal(costList.add,0,'an electric car: no Add refuelling');
   assert.ok(costList.focus,'rows are keyboard-focusable and labelled');
   /* Per day cards (Day · km · Consumption · Charged, bottom tier with SoC, trips, charge pill); nothing expands;
      PHEV fuel only in one bottom line (consumed apart from the recorded refuelling) with an amber dot in the row; no bars, no petrol column */

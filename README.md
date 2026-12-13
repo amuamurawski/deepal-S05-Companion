@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.0: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.2: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
@@ -13,17 +13,21 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 [Installation](docs/INSTALLATION.md) · [User guide](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.1.0
+## What’s new in 2.1.2
 
 > [!IMPORTANT]
 > **Before you update:** make a backup. This version moves your saved data to a new database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer.
 
-- **Control Center:** the separate Companion pages are now one application with **Overview**, **Settings** and **Health**. Old links such as `#sessions` or `#notifications` open the matching screen.
-- **Alert Center and Card & appearance:** rules, delivery and quiet hours in one place, and a card studio with a live preview.
-- **Energy, fuel and costs:** Combined, Charging and Fuel views, a Charging Sessions workspace, Battery & petrol history, and refuelling detection for plug-in hybrids.
-- **Maintenance:** a service schedule, service history, phone reminders and an optional **Next Service** tile.
-- **Charger limit:** stops your own charger at the target you set (70, 80 or 90 %, or 50 to 99 %). Start with **Dry run**.
-- **On the card:** a **Liquid** Energy tile style, a **Range window**, a **Black** car colour and a **Car side** setting.
+- **One Energy and Costs window:** the battery tile's popup is now one workspace with an **Energy** tab and a **Costs** tab, in the same style as the Control Center. Energy shows the car status, the history, Battery & petrol history, daily activity and charging sessions; Costs keeps the month total, the electricity and fuel split, the chart and the transactions.
+- **Your own dates:** **Custom** opens one calendar in five places (Energy Insights, the Energy history, the Energy tab, the Costs tab and the All sessions statistics). The compact editor keeps From, To, Apply and Cancel in one row on a phone. The range is remembered per person and per car, and a 366-day range is served correctly across a clock change.
+- **Arrange your Overview:** drag a widget by its corner handle. Save, Cancel and Reset are there, and the phone order is kept apart from the wide-screen order.
+- **Vehicle location:** the car's position on the Home Assistant map, as an embedded map, a strip, a popup or inside the vehicle image. Zones come from Home Assistant; no address lookup and no outside service.
+- **Map reliability:** the car map retries when Home Assistant loads its map module late, and no late answer is thrown away.
+- **Charge plan:** the S05 EV can save a plan with only a start time, the window is 5 to 1435 minutes, and Until full needs no end time. A plan saved in the app can always be switched off.
+- **Charger limit:** stops your own charger at the target you set (Off, or 50–100 % in steps of 5). **100 %** means full and never stops early. A stored 45, 77 or 97 % from an earlier version keeps working until you choose a new value. Start with **Dry run**.
+- **Money stays honest:** two currencies are never added into one total, and a period that is free is shown as a short summary instead of an empty chart.
+- **Faster and steadier:** the charging summary is calculated in the archive (about 1.8 s and 88 MB became about 92 ms and 5 KB at 100,000 sessions), the browser keeps the interface files for 31 days, and every address carries the version so an update still arrives at once.
+- **One design source:** every colour comes from one token file, and the shared switch is readable in light and dark themes with all nine accents.
 
 After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). See the [changelog](CHANGELOG.md).
 
@@ -115,6 +119,15 @@ Made for my car, shared for yours.
 [![Open your Home Assistant instance and add this repository to HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=rmxs&repository=deepal-S05-Companion&category=integration)
 
 
+## The card and the Control Center
+
+Deepal Companion has two surfaces, and they share your settings:
+
+- **The Vehicle Card** is the dashboard card you add to a Home Assistant view (and the full-screen **Deepal Card** page). It shows the car, the controls, the energy tile and your information tiles, and it is the only place that sends commands to the car.
+- **The Control Center** is the page in the Home Assistant sidebar. It has **Overview**, **Settings** and **Health**, holds the editors for charging profiles, alerts, preconditioning, maintenance and appearance, and it can open larger workspaces such as the Energy window and Charging Sessions.
+
+A change in either place is saved once and seen in the other, per Home Assistant user and per card profile.
+
 ## Features
 
 ### Your vehicle
@@ -130,6 +143,7 @@ Made for my car, shared for yours.
 - **Car logs:** plain-language list of locks, doors, windows, charging, warnings and preconditioning, grouped by day, with filters.
 - Car View with five paint colours, three wheel choices, 3/4 or top views, a **Car side** setting that mirrors the 3/4 picture, and a neon city background that follows the time of day.
 - Vehicle images that reflect doors, windows, bonnet, tailgate, lights and charging state.
+- **Vehicle location:** the car on Home Assistant's own map, either embedded on the Overview, expandable, as a popup button or inside the vehicle image. It needs a location source that supplies coordinates (the Deepal Alternative `device_tracker`, or another `device_tracker` you point it at), and Home Assistant zones for Home, Work and your own places. No address lookup and no outside service. See [Vehicle location](docs/VEHICLE_LOCATION.md) for the limits.
 
 ### Make the card your own
 
@@ -150,6 +164,7 @@ Made for my car, shared for yours.
 
 ### Charging, energy and costs
 
+- **Charge target** (the level you want), **Charger limit** (Companion stops your own charger at that target) and **Charge plan** (when the car may charge). They are three different controls and each has its own window.
 - Automatic charging-session recording while dashboards are closed.
 - A permanent charging archive containing sessions, saved prices and available charging curves.
 - Weekly (default) and monthly battery history, with fuel history on plug-in hybrids, and previous-period navigation.

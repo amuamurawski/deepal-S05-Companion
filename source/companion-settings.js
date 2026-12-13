@@ -142,7 +142,15 @@ class DeepalS05Settings extends HTMLElement {
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
-      ${this._infoHtml(c)}`;
+      ${this._infoHtml(c)}
+      <h4>Vehicle location</h4>
+      <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
+      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card.")))}
+      ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
+      <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
+      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map."))}
+      ${this._tg("location_hide", c.location_hide !== false, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
+      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Location button follows Control buttons above."))}</p>` : ""}` : ""}`;
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -162,7 +170,7 @@ class DeepalS05Settings extends HTMLElement {
   _chgPreviews(c) {
     /* the card's own car photo (same colour as the card), small, so the preview shows the real result */
     const color = CAR_COLORS.some((x) => x[0] === c.car_color) ? c.car_color : "black", src = `${SCRIPT_BASE}images/` + "iso/" + color + "/base.webp";
-    const car = `<img class="pcar" src="${esc(src)}" alt="" loading="lazy" decoding="async">`;
+    const car = `<img class="pcar" src="${esc(layerAsset(src))}" alt="" loading="lazy" decoding="async">`;
     return [
       ["line", "Line", `${car}<b class="pl line">⚡ 7.2 kW · 1h 20m · AC</b>`],
       ["text", "Text", `${car}<b class="pl txt"><em>7.2 kW</em><small>1h 20m remaining</small><small class="u">AC</small></b>`],
@@ -331,6 +339,15 @@ class DeepalS05Settings extends HTMLElement {
         <button class="btn sm" data-addent data-mapping-step ${this._form.mkey ? "" : "hidden"} ${this._mappingState().off ? "disabled" : ""}>${ico("plus")} ${esc(I18N.t("Use this entity", []))}</button><small data-mapping-msg role="status">${esc(this._mappingState().text)}</small></div></details>
       <div class="note" id="note">${esc(this._note)}</div>`;
   }
+  /* Refuelling needs its one source entity. Say so when the chosen source cannot work, instead of showing a detector
+     as on while the backend has it off. The saved choice and the tank capacity are never changed here. */
+  _refuelSourceNote(c) {
+    if (!this._hass?.states) return "";
+    const id = resolveId(this._hass, c, "sensor.fuel_volume"), state = this._hass.states[id];
+    const known = state && !["unavailable", "unknown", "none", "None", ""].includes(String(state.state));
+    if (known) return "";
+    return `<p class="hint" data-refuel-source-missing>${esc(T("Refuelling detection is off: the fuel volume sensor {0} was not found or is unavailable. Fix the entity, or choose Fuel level.", `<code>${esc(id)}</code>`))}</p>`;
+  }
   _tabTank(c) {
     return hasFuel(this._hass, c) ? `<h4>Tank</h4>
       ${this._orow("Full-tank fuel range (km)", this._num("fuel_max", c.fuel_max, "1"), "0 = automatic (940 km for the hybrid). Enter a positive value to override.")}
@@ -372,7 +389,7 @@ class DeepalS05Settings extends HTMLElement {
     const test = (urls, cb) => { const im = new Image(); let i = 0; im.onload = () => cb(urls[i]); im.onerror = () => { i++; i < urls.length ? (im.src = urls[i]) : cb(null); }; im.src = urls[0]; };
     Object.keys(ALL_FILES).forEach((k) => {
       const f = c.images[k] || ALL_FILES[k];
-      const urls = /^(https?:)?\/\/|^\//.test(f) ? [f] : hb.map((b) => b + f);
+      const urls = /^(https?:)?\/\//.test(f) || f.startsWith("/") ? [f] : hb.map((b) => c.image_path ? b + f : assetUrl(b + f));
       test(urls, (u) => {
         const th = sr.querySelector(`[data-probe-hero="${k}"]`), st = sr.querySelector(`[data-st-hero="${k}"]`);
         if (th && u) th.style.backgroundImage = `url("${String(u).replace(/["\\\n\r()]/g, encodeURIComponent)}")`;
@@ -412,7 +429,8 @@ class DeepalS05Settings extends HTMLElement {
       ${hasFuel(this._hass, c) ? `<h4>Refuelling</h4>
       <div class="wtiles">${this._tileWide("data-tgl", "refuel_detection", "Refuelling detection", "Spots petrol fill-ups and asks for the litres and cost on the card. Turning it off keeps saved refuellings.", c.refuel_detection !== false, ico("fuel"))}</div>
       ${this._opt("Measure refuelling with", `<div class="wtiles two">${this._tileWide("data-sset", "refuel_source|volume", "Fuel volume (default)", "Litres straight from the fuel volume sensor.", c.refuel_source !== "level", ico("fuel"))}${this._tileWide("data-sset", "refuel_source|level", "Fuel level", "Litres calculated from the fuel level (%) and tank size.", c.refuel_source === "level", ico("fuel"))}</div>`, "No fuel volume sensor? Choose Fuel level. Saved refuellings stay when you switch.")}
-      ${this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.")}` : ""}
+      ${c.refuel_source === "volume" ? this._refuelSourceNote(c) : ""}
+      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
       <h4>Charging curve</h4>
       ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
       ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
@@ -589,7 +607,7 @@ class DeepalS05Settings extends HTMLElement {
         s.has(id) ? s.delete(id) : s.add(id);
         return this._emit({ [key]: [...s] });
       }
-      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") v = cur === 0 && dir > 0 ? 50 : dir < 0 && cur <= 50 ? 0 : v; return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
+      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const now = window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(cur) ?? 0; v = dir > 0 ? (now === 0 ? 50 : Math.min(100, Math.ceil((now + 1) / 5) * 5)) : (now <= 50 ? 0 : Math.max(50, Math.floor((now - 1) / 5) * 5)); } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
       if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }

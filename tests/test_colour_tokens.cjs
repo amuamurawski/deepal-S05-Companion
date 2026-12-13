@@ -34,6 +34,20 @@ for (const f of files) {
     if (want.join() !== got.join()) problems.push(`${f}: fallback for --${m[1]}-${m[2]} is ${got.join(" ")}, token is ${want.join(" ")}`);
   }
 }
+// 4) A chart-series literal fallback must equal the token pair it duplicates (Energy sheet renders alone).
+const SERIES_FALLBACK = /var\(\s*--series-([a-z]+)\s*,\s*light-dark\(\s*(#[0-9a-f]{3,8})\s*,\s*(#[0-9a-f]{3,8})\s*\)\s*\)/gi;
+let seriesFallbacks = 0;
+for (const f of files) {
+  const text = fs.readFileSync(f, "utf8");
+  for (const m of text.matchAll(SERIES_FALLBACK)) {
+    seriesFallbacks++;
+    const want = tokens.series[m[1]];
+    if (!want) problems.push(`${f}: fallback for --series-${m[1]}, but the token file has no such series`);
+    else if (want[0].toLowerCase() !== m[2].toLowerCase() || want[1].toLowerCase() !== m[3].toLowerCase())
+      problems.push(`${f}: fallback for --series-${m[1]} is ${m[2]}/${m[3]}, token is ${want[0]}/${want[1]}`);
+  }
+}
+assert(seriesFallbacks > 0, "expected at least one chart-series fallback");
 assert.strictEqual(blocks, 3, `expected 3 generated blocks, found ${blocks}`);
 assert.deepStrictEqual(problems, [], "\n" + problems.join("\n"));
-console.log(`Colour token drift test passed (${blocks} blocks, ${fallbacks} fallbacks checked).`);
+console.log(`Colour token drift test passed (${blocks} blocks, ${fallbacks} status fallbacks, ${seriesFallbacks} series fallbacks checked).`);

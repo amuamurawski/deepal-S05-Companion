@@ -46,6 +46,10 @@ unaffiliated.
 
 The Companion car-and-remote icon was generated for this project and is distributed under GPL-3.0-only.
 
+## Drag engine
+
+- **SortableJS** 1.15.7, All contributors to Sortable: bundled unmodified as `frontend/sortable.min.js` under the **MIT** licence, and loaded only while the Overview is being arranged. The copyright and licence notice is included in `licenses/Sortable-MIT.txt` within the component, and at the top of the file. Source: https://github.com/SortableJS/Sortable.
+
 ## Interface styles
 
 - **Tailwind CSS**, Tailwind Labs, Inc.: generated interface styles include Tailwind CSS under its **MIT** licence. The copyright and licence notice is included in `licenses/Tailwind-CSS-MIT.txt` within the component. Source: https://tailwindcss.com.

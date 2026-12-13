@@ -60,7 +60,10 @@ const server=http.createServer((req,res)=>{
      if(m.type==='lovelace/dashboards/list')return [{url_path:'phone',title:'Phone dashboard',mode:'storage'},{url_path:'auto',title:'Automatic',mode:'storage'},{url_path:'yaml',title:'YAML dashboard',mode:'yaml'}];
      if(m.type==='lovelace/config')return structuredClone(window.dashboardConfigs[m.url_path||'lovelace']);
      if(m.type==='lovelace/config/save'){window.dashboardConfigs[m.url_path||'lovelace']=structuredClone(m.config);return {};}
+     if(m.type==='frontend/get_user_data')return {value:window.userData&&window.userData[m.key]};
+     if(m.type==='frontend/set_user_data'){window.userData=window.userData||{};window.userData[m.key]=structuredClone(m.value);return {};}
      if(m.type!=="deepal_companion/request")return {};
+     if(m.op==="date_range"){const d=m.data||{},a=Date.parse(d.from+'T00:00:00Z'),b=Date.parse(d.to+'T00:00:00Z');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)throw Error('The end date is before the start date.');if(b>Date.now())throw Error('Future dates are not available.');return {from:d.from,to:d.to,start:a/1000,end:(b+864e5)/1000,days:(b-a)/864e5+1};}
      if(window.pageMocks?.[m.op])return window.pageMocks[m.op](m.data||{});if(m.op==="notifications_get"&&window.notificationUnavailable)throw Error("Unknown Companion operation");
      if(!window.activityRows)window.activityRows=Array.from({length:12},(_,i)=>({id:i.toString(16).padStart(32,'0'),time:Date.now()/1000-i*3600,rule_id:'charge_done',name:'Charging complete',title:'Deepal S05 · Charging complete',message:'Battery 67%, range 81 km.',icon:'mdi:battery-check-outline',status:'test',deliveries:[{device:'notify.replacement_phone',status:'accepted'}]}));
      const activityPage=(limit=5,before=null)=>{const start=before?window.activityRows.findIndex(row=>row.id===before)+1:0,rows=structuredClone(window.activityRows.slice(start,start+limit)),has_more=start+rows.length<window.activityRows.length;return {rows,total:window.activityRows.length,has_more,next_before:has_more?rows.at(-1)?.id:null};};
@@ -112,6 +115,87 @@ const server=http.createServer((req,res)=>{
   s=await st();assert.ok(!s.hidden&&s.expanded==="true"&&s.visible,"notes open on request "+JSON.stringify(s));
   await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector("[data-eninfo]").click());
   s=await st();assert.ok(s.hidden&&s.expanded==="false","notes fold again "+JSON.stringify(s));
+  // Custom date range (the shared calendar): open, validate, apply, edit, cancel, preset.
+  const box=()=>document.getElementById("tablet")._el.box;
+  await page.waitForFunction(()=>!!window.__DEEPAL_COMPANION_DATE_RANGE&&!!document.getElementById("tablet")._el.box.querySelector('[data-period="custom"]'),null,{timeout:15000});
+  const days={from:(n=>{const t=new Date();return new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()-n)).toISOString().slice(0,10);})(3),to:(n=>{const t=new Date();return new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()-n)).toISOString().slice(0,10);})(2)};
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('[data-period="custom"]').click());
+  await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('.dr-editor'),null,{timeout:5000});
+  if(process.env.DR_SHOTS){fs.mkdirSync(path.resolve(__dirname,"../screenshots/date-range"),{recursive:true});await page.screenshot({path:path.resolve(__dirname,"../screenshots/date-range/01-editor-mobile-420.png")});}
+  const empty=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');return {fields:e.querySelectorAll('input[type=date]').length,apply:e.querySelector('[data-apply]').disabled,order:[...e.children].map(n=>n.className||n.tagName),labs:[...e.querySelectorAll('.dr-lab')].map(n=>n.textContent),actions:[...e.querySelectorAll('.dr-btn')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('title'),n.textContent.trim()])};});
+  assert.equal(empty.fields,2,"From and To are date fields");assert.ok(empty.apply,"Apply is off until both dates are valid");
+  assert.deepEqual(empty.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-note"],"the editor is one row of From, To, check and cross, then the supporting line");
+  assert.deepEqual(empty.labs,["From","To"],"each field keeps its small label");
+  assert.deepEqual(empty.actions,[["Apply","Apply",""],["Cancel","Cancel",""]],"both actions are icon buttons with a spoken name and a tooltip");
+  /* Compact, locale-aware field text: the month name follows the language, and a range that crosses a year carries it. */
+  const locale=await page.evaluate(()=>{const M=window.__DEEPAL_COMPANION_DATE_RANGE;return {en:M.short("2026-12-07","en",false),de:M.short("2026-12-07","de",true),ja:M.short("2026-12-07","ja",true),cross:M.short("2025-12-28","en",true)};});
+  assert.ok(/\b7\b/.test(locale.en)&&locale.en.length<=6,"the field text is a short day and month "+JSON.stringify(locale));
+  assert.ok(/2026/.test(locale.de)&&locale.ja.length>0&&/2025/.test(locale.cross),"the language and a cross-year range are followed "+JSON.stringify(locale));
+  /* A range across New Year carries both years in the fields and shows them on the line; a same-year range keeps them out of the fields. */
+  const years=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));};
+    const read=()=>({from:e.querySelector('[data-from-txt]').textContent,to:e.querySelector('[data-to-txt]').textContent,line:e.querySelector('[data-year]').textContent,ready:!e.querySelector('[data-apply]').disabled});
+    put('[data-from]','2025-12-28');put('[data-to]','2026-01-03');const cross=read();
+    put('[data-from]','2026-01-05');put('[data-to]','2026-01-09');const same=read();
+    put('[data-from]','2026-01-09');put('[data-to]','2026-01-05');const backwards=read();
+    return {cross,same,backwards};});
+  assert.ok(/2025/.test(years.cross.from)&&/2026/.test(years.cross.to)&&/2025/.test(years.cross.line)&&/2026/.test(years.cross.line)&&years.cross.ready,"a range across New Year carries the year in both fields "+JSON.stringify(years.cross));
+  assert.ok(!/20\d\d/.test(years.same.from)&&years.same.line==="2026"&&years.same.ready,"a same-year range keeps the year on the line only "+JSON.stringify(years.same));
+  assert.equal(years.backwards.to,years.backwards.from,"an end before the start is moved up to the start "+JSON.stringify(years.backwards));
+  /* Geometry: the two fields and the two buttons never overlap, never leave the row and never scroll sideways; the
+     supporting line carries the year. Checked at the widths the phone and the desktop use. */
+  const geom=[];
+  for(const width of [320,375,390,430,1280]){
+    await page.setViewportSize({width,height:900});
+    await page.waitForTimeout(150);
+    geom.push(await page.evaluate(w=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));};
+      const day=n=>new Date(Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate()-n)).toISOString().slice(0,10);
+      put('[data-from]',day(6));put('[data-to]',day(0));
+      const r=e.getBoundingClientRect(),rect=n=>{const b=n.getBoundingClientRect();return {l:b.left,r:b.right,t:b.top,b:b.bottom,w:b.width,h:b.height};},
+        parts={from:rect(e.querySelector('[data-box="from"]')),to:rect(e.querySelector('[data-box="to"]')),apply:rect(e.querySelector('[data-apply]')),cancel:rect(e.querySelector('[data-cancel]'))};
+      const pairs=[["from","to"],["from","apply"],["from","cancel"],["to","apply"],["to","cancel"],["apply","cancel"]],overlap=pairs.filter(([a,b])=>{const x=parts[a],y=parts[b];return x.l<y.r-0.5&&y.l<x.r-0.5&&x.t<y.b-0.5&&y.t<x.b-0.5;}).map(p=>p.join('/'));
+      const outside=Object.entries(parts).filter(([,x])=>x.l<r.left-0.5||x.r>r.right+0.5).map(([k])=>k);
+      return {w,row:Math.round(r.width),scroll:e.scrollWidth,client:e.clientWidth,parts,overlap,outside,text:e.querySelector('[data-from-txt]').textContent,text2:e.querySelector('[data-to-txt]').textContent,year:e.querySelector('[data-year]').textContent,days:e.querySelector('[data-days]').textContent};},width));
+    if(process.env.DR_SHOTS)await page.screenshot({path:path.resolve(__dirname,"../screenshots/date-range/04-editor-"+width+".png")});
+  }
+  await page.setViewportSize({width:420,height:900});
+  await page.waitForTimeout(150);
+  for(const g of geom){
+    assert.ok(g.row>0&&g.scroll<=g.client+1,"no sideways scroll at "+g.w+" px "+JSON.stringify(g));
+    assert.deepEqual(g.overlap,[],"no field or action overlaps another at "+g.w+" px "+JSON.stringify(g));
+    assert.deepEqual(g.outside,[],"every control stays inside the row at "+g.w+" px "+JSON.stringify(g));
+    for(const key of ["from","to","apply","cancel"])assert.ok(g.parts[key].h>=40&&g.parts[key].h<=44,"the "+key+" control keeps a 40-44 px touch height at "+g.w+" px "+JSON.stringify(g));
+    assert.ok(g.text.length>=4&&g.text2.length>=4&&/\d{4}/.test(g.year)&&/7/.test(g.days),"the fields show compact dates, the line the year and the day count at "+g.w+" px "+JSON.stringify(g));
+  }
+  const applies=await page.evaluate(async days=>{const b=document.getElementById("tablet")._el.box,e=b.querySelector('.dr-editor'),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));};put('[data-from]',days.from);put('[data-to]',days.to);const ready=!e.querySelector('[data-apply]').disabled,note=e.querySelector('[data-days]').textContent;window.__req=window.calls.length;e.querySelector('[data-apply]').click();return {ready,note};},days);
+  assert.ok(applies.ready,"a valid range enables Apply");assert.match(applies.note,/2/,"the day count is shown "+applies.note);
+  await page.waitForFunction(days=>{const r=document.getElementById("tablet")._el.box.querySelector('.dr-row b');return r&&r.textContent.length>0;},days,{timeout:10000});
+  const applied=await page.evaluate(days=>{const b=document.getElementById("tablet")._el.box;const win=window.calls.filter(c=>c.type==='history/history_during_period').map(c=>[c.start_time,c.end_time]).at(-1);return {row:b.querySelector('.dr-row b').textContent,pressed:b.querySelector('[data-period="custom"]').getAttribute('aria-pressed'),hasEditor:!!b.querySelector('.dr-editor'),win,saved:window.userData?.deepal_period?.byVehicle?.s05?.energy};},days);
+  assert.ok(applied.row.length>0&&applied.pressed==="true"&&!applied.hasEditor,"Apply closes the editor and shows the compact row "+JSON.stringify(applied));
+  assert.equal(applied.win[0],new Date(days.from+"T00:00:00Z").toISOString(),"the history request starts at the From day");assert.equal(applied.win[1],new Date(new Date(days.to+"T00:00:00Z").getTime()+864e5).toISOString(),"and ends at the day after To");
+  assert.deepEqual(applied.saved,{mode:"custom",from:days.from,to:days.to},"the choice is saved per vehicle");
+  if(process.env.DR_SHOTS)await page.screenshot({path:path.resolve(__dirname,"../screenshots/date-range/02-applied-row-420.png")});
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('[data-dr-edit]').click());
+  await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('.dr-editor'),null,{timeout:5000});
+  const restored=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');return [e.querySelector('[data-from]').value,e.querySelector('[data-to]').value];});
+  assert.deepEqual(restored,[days.from,days.to],"editing restores the applied dates");
+  if(process.env.DR_SHOTS){await page.setViewportSize({width:1280,height:900});await page.waitForTimeout(400);await page.screenshot({path:path.resolve(__dirname,"../screenshots/date-range/03-editor-desktop-1280.png")});await page.setViewportSize({width:420,height:900});await page.waitForTimeout(400);}
+  const before=await page.evaluate(()=>window.calls.filter(c=>c.type==='history/history_during_period').length);
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('.dr-editor [data-cancel]').click());
+  await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('.dr-row'),null,{timeout:5000});
+  const kept=await page.evaluate(()=>({pressed:document.getElementById("tablet")._el.box.querySelector('[data-period="custom"]').getAttribute('aria-pressed'),calls:window.calls.filter(c=>c.type==='history/history_during_period').length}));
+  assert.equal(kept.pressed,"true","Cancel keeps the applied range");assert.equal(kept.calls,before,"and requests nothing");
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('[data-period="7"]').click());
+  await page.waitForFunction(()=>!document.getElementById("tablet")._el.box.querySelector('.dr-row'),null,{timeout:10000});
+  const preset=await page.evaluate(()=>{const b=document.getElementById("tablet")._el.box;return {pressed:b.querySelector('[data-period="7"]').getAttribute('aria-pressed'),custom:b.querySelector('[data-period="custom"]').getAttribute('aria-pressed'),saved:window.userData.deepal_period.byVehicle.s05.energy};});
+  assert.ok(preset.pressed==="true"&&preset.custom==="false"&&preset.saved.mode==="week","a preset applies at once "+JSON.stringify(preset));
+  /* A preset keeps the last custom dates beside its mode; Custom opens them again (never an empty calendar). */
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('[data-period="custom"]').click());
+  await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('.dr-editor'),null,{timeout:5000});
+  const energyBack=await page.evaluate(()=>{const e=document.getElementById("tablet")._el.box.querySelector('.dr-editor');return {from:e.querySelector('[data-from]').value,to:e.querySelector('[data-to]').value,saved:window.userData.deepal_period.byVehicle.s05.energy};});
+  assert.deepEqual([energyBack.from,energyBack.to],[days.from,days.to],"Custom opens the last applied dates again "+JSON.stringify(energyBack));
+  assert.deepEqual(energyBack.saved,{mode:"week",last:{from:days.from,to:days.to}},"the preset kept them "+JSON.stringify(energyBack.saved));
+  await page.evaluate(()=>document.getElementById("tablet")._el.box.querySelector('.dr-editor [data-cancel]').click());
+  await page.waitForFunction(()=>!document.getElementById("tablet")._el.box.querySelector('.dr-editor'),null,{timeout:5000});
   // The charging-costs editor: the opener toggles it, and Close is an icon button.
   await page.waitForFunction(()=>!!document.getElementById("tablet")._el.box.querySelector('[data-cc="profiles"]'),null,{timeout:15000});
   const ed=()=>page.evaluate(()=>{const b=document.getElementById("tablet")._el.box,e=b.querySelector(".cc-editor"),x=b.querySelector('[data-cc="close"]');return {open:!!e&&e.getBoundingClientRect().height>0,closeText:x?x.textContent.trim():null,label:x?x.getAttribute("aria-label"):null};});
@@ -146,7 +230,111 @@ const server=http.createServer((req,res)=>{
   const fade=await page.evaluate(()=>{const c=document.getElementById("mobile"),im=document.createElement("img");let on=true;const lay=["window_front_left_alert","common",()=>on,null,()=>on?"polygon(0% 0%,10% 0%,10% 5%,0% 5%)":"polygon(0% 0%,100% 0%,100% 100%,0% 100%)"];
    c._layerOn(im,lay);const shown=im.style.clipPath;on=false;c._layerOn(im,lay);const fading=im.style.clipPath;on=true;c._layerOn(im,lay);return {shown,fading,back:im.style.clipPath};});
   assert.ok(fade.shown&&fade.fading===fade.shown&&fade.back===fade.shown,"a layer that switches off keeps its clip "+JSON.stringify(fade));
+  /* ── Costs tab: the shared custom range, its own saved workspace, the return from Charging profiles and the free-only card ── */
+  await page.evaluate(()=>{
+    const c=document.getElementById("mobile");window.pageMocks=window.pageMocks||{};
+    window.pageMocks.refuel_list=()=>({available:false,rows:[],summary:null}); /* an electric car: electricity alone */
+    const start=window.sessionStart??=Date.now()-4*36e5;
+    window.costs.sessions[String(Math.round(start/1000))]={start,capacity:18.4,profile:{id:"home",name:"Home",price:.22,free:false,source:"battery",efficiency:90},energy:10,total:2.5};
+    c._closeSheet?.();c._enSheet=true;c._compOpenCosts=true;c._force();
+  });
+  const cp=()=>"document.querySelector('#mobile').shadowRoot.querySelector('.enpanel')";
+  await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !!p&&!!p.querySelector(".cct-nav")&&!!p.querySelector(".cct-top")&&!p.querySelector(".is-period-loading");},null,{timeout:20000});
+  const costMonth=await page.evaluate(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return {mode:p.querySelector('[data-cct-mode="month"]')?.getAttribute("aria-pressed"),custom:p.querySelector('[data-cct-mode="custom"]')?.getAttribute("aria-pressed"),label:p.querySelector(".cct-dates b")?.textContent||"",arrows:p.querySelectorAll("[data-cct-month]").length,total:p.querySelector(".cct-sum b")?.textContent};});
+  assert.equal(costMonth.mode,"true","the Costs tab starts on the month");assert.equal(costMonth.custom,"false");
+  assert.ok(costMonth.arrows===2&&costMonth.label.length>0,"month navigation stays "+JSON.stringify(costMonth));
+  assert.equal(costMonth.total,"€2.50","the month total is the backend price of the archived charge "+costMonth.total);
+  const costDays={from:(()=>{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()-3)).toISOString().slice(0,10);})(),to:(()=>{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())).toISOString().slice(0,10);})()};
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector('.enpanel [data-cct-mode="custom"]').click());
+  await page.waitForFunction(()=>!!document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),null,{timeout:10000});
+  const costEditor=await page.evaluate(()=>{const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");return {fields:e.querySelectorAll("input[type=date]").length,apply:e.querySelector("[data-apply]").disabled,order:[...e.children].map(n=>n.className||n.tagName)};});
+  assert.equal(costEditor.fields,2,"the same calendar opens in the Costs tab");assert.ok(costEditor.apply,"Apply waits for both dates");
+  assert.deepEqual(costEditor.order,["dr-field dr-from","dr-field dr-to","dr-btn","dr-btn","dr-note"],"the shared editor markup is reused");
+  const costApplied=await page.evaluate(async days=>{
+    const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),put=(sel,v)=>{const n=e.querySelector(sel);n.value=v;n.dispatchEvent(new Event("input",{bubbles:true}));n.dispatchEvent(new Event("change",{bubbles:true}));};
+    put("[data-from]",days.from);put("[data-to]",days.to);const ready=!e.querySelector("[data-apply]").disabled;e.querySelector("[data-apply]").click();return ready;
+  },costDays);
+  assert.ok(costApplied,"a valid range enables Apply");
+  await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !!p.querySelector(".dr-row")&&!p.querySelector(".dr-editor")&&!p.querySelector(".is-period-loading");},null,{timeout:20000});
+  const costRange=await page.evaluate(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");const fuel=window.calls.filter(c=>c.type==="deepal_companion/request"&&c.op==="refuel_list").at(-1);return {custom:p.querySelector('[data-cct-mode="custom"]').getAttribute("aria-pressed"),month:p.querySelector('[data-cct-mode="month"]').getAttribute("aria-pressed"),row:p.querySelector(".dr-row b")?.textContent||"",days:p.querySelector(".cct-days")?.textContent||"",total:p.querySelector(".cct-sum b")?.textContent,saved:window.userData?.deepal_period?.byVehicle?.s05?.cardcosts,sessionsWindow:fuel&&[fuel.data.start_time,fuel.data.end_time]};});
+  assert.equal(costRange.custom,"true","Custom is the applied choice");assert.equal(costRange.month,"false");
+  assert.ok(costRange.row.length>0&&/4/.test(costRange.days),"the applied range and its day count are shown "+JSON.stringify(costRange));
+  assert.equal(costRange.total,"€2.50","the range total is the backend price of its charges");
+  assert.deepEqual(costRange.saved,{mode:"custom",from:costDays.from,to:costDays.to},"the choice is saved in the Costs tab's own workspace");
+  assert.equal(costRange.sessionsWindow[0],Date.parse(costRange.saved.from+"T00:00:00Z")/1000,"the refuellings are read from the first day of the range");
+  assert.ok(costRange.sessionsWindow[1]>costRange.sessionsWindow[0],"and end after it, never before");
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector(".enpanel [data-dr-edit]").click());
+  await page.waitForFunction(()=>!!document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),null,{timeout:10000});
+  const costKept=await page.evaluate(()=>{const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");return [e.querySelector("[data-from]").value,e.querySelector("[data-to]").value];});
+  assert.deepEqual(costKept,[costDays.from,costDays.to],"editing restores the applied dates");
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor [data-cancel]").click());
+  await page.waitForFunction(()=>!!document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-row"),null,{timeout:10000});
+  const costCancel=await page.evaluate(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return {custom:p.querySelector('[data-cct-mode="custom"]').getAttribute("aria-pressed"),saved:window.userData.deepal_period.byVehicle.s05.cardcosts};});
+  assert.equal(costCancel.custom,"true","Cancel keeps the applied range");assert.equal(costCancel.saved.mode,"custom","and saves nothing");
+  /* Charging profiles opens on the Energy tab and its close returns to the same period and place */
+  const costBack=await page.evaluate(async()=>{
+    const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");p.scrollTop=240;await new Promise(r=>setTimeout(r,80));const scroll=p.scrollTop;
+    p.querySelector('.cct-acts [data-cc="profiles"][data-cc-tab="energy"]').click();
+    const wait=async(test,ms=20000)=>{const t=Date.now();while(Date.now()-t<ms&&!test())await new Promise(r=>setTimeout(r,100));return test();};
+    const open=await wait(()=>!!p.querySelector(".cc-editor form")),tab=[...p.querySelectorAll(".en-cost-tabs button")].map(n=>n.getAttribute("aria-pressed"));
+    p.querySelector('.cc-editor [data-cc="close"]')?.click();
+    const back=await wait(()=>!!p.querySelector(".cct-nav")&&!p.querySelector(".cc-editor form"));
+    return {scroll,open,tab,back,custom:p.querySelector('[data-cct-mode="custom"]')?.getAttribute("aria-pressed"),row:!!p.querySelector(".dr-row"),scrollAfter:p.scrollTop};
+  });
+  assert.ok(costBack.open&&costBack.tab[0]==="true"&&costBack.tab[1]==="false","the profiles editor opens on the Energy tab "+JSON.stringify(costBack));
+  assert.ok(costBack.back&&costBack.custom==="true"&&costBack.row,"closing it returns to the Costs tab with the same range");
+  assert.ok(Math.abs((costBack.scrollAfter||0)-(costBack.scroll||0))<4,"the scroll position comes back "+costBack.scroll+" -> "+costBack.scrollAfter);
+  /* a preset returns to the month and keeps everything else working */
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector('.enpanel [data-cct-mode="month"]').click());
+  await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !!p.querySelector("[data-cct-month]")&&!p.querySelector(".dr-row")&&!p.querySelector(".is-period-loading");},null,{timeout:20000});
+  const costPreset=await page.evaluate(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return {mode:p.querySelector('[data-cct-mode="month"]').getAttribute("aria-pressed"),saved:window.userData.deepal_period.byVehicle.s05.cardcosts,total:p.querySelector(".cct-sum b")?.textContent};});
+  assert.ok(costPreset.mode==="true"&&costPreset.saved.mode==="month","Monthly applies at once and is saved "+JSON.stringify(costPreset));
+  assert.equal(costPreset.total,"€2.50","the month total is unchanged after returning");
+  /* the Costs workspace keeps its own last dates across a preset and gives them back to Custom */
+  assert.ok(costPreset.saved.last&&costPreset.saved.last.from===costDays.from&&costPreset.saved.last.to===costDays.to,"Monthly keeps the last custom dates "+JSON.stringify(costPreset.saved));
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector('.enpanel [data-cct-mode="custom"]').click());
+  await page.waitForFunction(()=>!!document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor"),null,{timeout:10000});
+  const costBackDates=await page.evaluate(()=>{const e=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor");return [e.querySelector("[data-from]").value,e.querySelector("[data-to]").value];});
+  assert.deepEqual(costBackDates,[costDays.from,costDays.to],"Custom in the Costs tab opens the last dates again "+JSON.stringify(costBackDates));
+  await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor [data-cancel]").click());
+  await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !p.querySelector(".dr-editor")&&!!p.querySelector("[data-cct-month]");},null,{timeout:10000});
+  /* free-only: one compact summary instead of an empty chart; a paid, unpaid or fuel amount keeps the chart */
+  const costStates=await page.evaluate(()=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:"en"},config:{time_zone:"UTC"}});
+    const money=v=>new Intl.NumberFormat("en",{style:"currency",currency:"EUR"}).format(v),ctx={fmt:F,lang:"en",currency:"EUR"};
+    const tl={month:Date.UTC(2026,0,1),next:Date.UTC(2026,1,1),fuel:null,fm:{money},money};
+    const free=[{s:Date.UTC(2026,0,3,10),pricing:{energy:12.4,cost:0,free:true}},{s:Date.UTC(2026,0,9,10),pricing:{energy:7.6,cost:0,free:true}}];
+    const read=rows=>{const h=document.createElement("div");h.innerHTML=EN.costTimelineTop(rows,tl,ctx);return {chart:!!h.querySelector("svg"),free:!!h.querySelector(".cct-free"),cells:[...h.querySelectorAll(".cct-free-list dd")].map(n=>n.textContent),heads:[...h.querySelectorAll(".cct-free-list dt")].map(n=>n.textContent),note:!!h.querySelector(".cct-free-note")};};
+    const fuel={currency:"EUR",rows:[{t:Date.UTC(2026,0,5,9),total:50,currency:"EUR",litres:30}],summary:{count:1,cost:50,unpriced_count:0}};
+    const withFuel=document.createElement("div");withFuel.innerHTML=EN.costTimelineTop(free,{...tl,fuel,fm:{money}},ctx);
+    const foreign=document.createElement("div");foreign.innerHTML=EN.costTimelineTop(free,{...tl,fuel:{...fuel,currency:"GBP",rows:[{...fuel.rows[0],currency:"GBP"}]},fm:{money}},ctx);
+    return {free:read(free),paid:read([{s:Date.UTC(2026,0,3,10),pricing:{energy:5,cost:2.5}}]),unpriced:read([{s:Date.UTC(2026,0,3,10),pricing:{cost:0,free:true}},{s:Date.UTC(2026,0,4,10),pricing:{cost:null}}]),fuelChart:!!withFuel.querySelector("svg"),foreignFree:!!foreign.querySelector(".cct-free"),foreignTotal:foreign.querySelector(".cct-sum b")?.textContent};
+  });
+  assert.ok(costStates.free.free&&!costStates.free.chart&&costStates.free.note,"all free: no empty chart, one compact summary");
+  assert.deepEqual(costStates.free.heads,["Charging sessions","Energy","Total cost"],"the summary names its three numbers");
+  assert.deepEqual(costStates.free.cells,["2","20.0 kWh","€0.00"],"session count, energy and the confirmed cost "+costStates.free.cells);
+  assert.ok(costStates.paid.chart&&!costStates.paid.free,"a paid charge keeps the chart");
+  assert.ok(costStates.unpriced.chart&&!costStates.unpriced.free,"an unpriced charge keeps the chart (it is not free)");
+  assert.ok(costStates.fuelChart,"a paid refuelling keeps the chart: free charging alone is not the whole story");
+  assert.ok(!costStates.foreignFree&&costStates.foreignTotal==="—","a refuelling in another currency is unknown money, never free "+JSON.stringify([costStates.foreignFree,costStates.foreignTotal]));
+  /* adaptive aggregation: the column length follows the window, and the totals never change with it */
+  const costAgg=await page.evaluate(()=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:"en"},config:{time_zone:"UTC"}});
+    const money=v=>new Intl.NumberFormat("en",{style:"currency",currency:"EUR"}).format(v),ctx={fmt:F,lang:"en",currency:"EUR"},now=Date.UTC(2026,11,1);
+    const at=n=>now-n*864e5,months=(a,b)=>{let c=0;const d=new Date(a);d.setUTCDate(1);const e=new Date(b);e.setUTCDate(1);while(d<e){c++;d.setUTCMonth(d.getUTCMonth()+1);}return c;};
+    return [30,90,180,366].map(n=>{
+      const start=at(n),count=Math.floor(n/7),rows=Array.from({length:count},(_,i)=>({s:at(i*7+3),pricing:{cost:1,energy:4}}));
+      const tl={start,end:now,fuel:null,fm:{money},money,mode:"custom",range:{from:"2026-01-01",to:"2026-12-01",days:n}},h=document.createElement("div");h.innerHTML=EN.costTimelineTop(rows,tl,ctx);
+      const unit=EN.costUnit(start,now);
+      return {n,unit,expectedBars:unit==="month"?months(start,now):Math.ceil(n/7),bars:h.querySelectorAll("[data-cct-week]").length,label:h.querySelector("svg")?.getAttribute("aria-label"),total:h.querySelector(".cct-sum b").textContent,expectedTotal:money(count*1)};
+    });
+  });
+  assert.deepEqual(costAgg.map(x=>x.unit),["week","week","month","month"],"30 and 90 days in weeks, 180 and 366 in months "+JSON.stringify(costAgg.map(x=>x.unit)));
+  for(const x of costAgg){assert.equal(x.bars,x.expectedBars,x.n+" days: "+x.expectedBars+" columns, got "+x.bars);assert.equal(x.total,x.expectedTotal,x.n+" days: every confirmed amount, once");assert.ok(x.bars<=62,"bounded point count "+x.bars);}
+  assert.deepEqual(costAgg.map(x=>x.label),["Cost per week","Cost per week","Cost per month","Cost per month"],"the chart names its column length");
   assert.equal(errors.length,0,errors.join("\n"));
   console.log("PASS: Energy sheet calculation notes fold and open (mocked history)");
+  console.log("PASS: Costs tab custom range, its own saved workspace, the profiles return and the free-only summary.");
+  console.log("PASS: Costs chart columns follow the window length (30, 90, 180, 366 days) with unchanged totals.");
  } finally {await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

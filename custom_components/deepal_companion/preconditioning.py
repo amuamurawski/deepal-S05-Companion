@@ -258,8 +258,16 @@ def occurrences(schedule, tz, start, end):
 
 
 def next_run(schedule, tz, now):
+    """The next run the scheduler will really fire. A one-time schedule is looked up on its own date, however far
+    ahead it is; repeating schedules always have a run inside the eight-day scan. A past one-time run has none."""
     if not schedule["enabled"]:
         return None
+    if schedule["repeat"] == "once":
+        hh, mm = map(int, schedule["time"].split(":"))
+        day = date.fromisoformat(schedule["date"])
+        anchor = localize(datetime.combine(day, dtime(hh, mm)), tz).timestamp()
+        begin = anchor - schedule["duration"] * 60 if schedule["mode"] == "ready_by" else anchor
+        return (begin, begin + schedule["duration"] * 60, f"{schedule['id']}@{day.isoformat()}") if begin >= now else None
     runs = occurrences(schedule, tz, now, now + 8 * 86400)
     return runs[0] if runs else None
 

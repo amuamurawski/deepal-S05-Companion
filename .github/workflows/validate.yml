@@ -59,9 +59,12 @@ jobs:
           if stale:
               sys.exit('Frontend files with a different revision than const.py (' + revision + '):\n' + '\n'.join(stale))
           PY
+      - name: Served assets carry the revision query
+        run: npm run test:assets
       - run: npm run test:build
       - run: npm run test:curve
       - run: npm run test:tokens
+      - run: npm run test:colours
       - run: npm run test:language
       - run: npx playwright-core install --with-deps chromium
       - run: npm run test:plan

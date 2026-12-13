@@ -38,6 +38,10 @@ SUFFIXES = {"switch": "_charge_schedule", "enabled": "_charge_schedule_enabled",
             "full": "_charge_schedule_full"}
 NO_VALUE = ("unknown", "unavailable", "none", "None", "null", "")
 REQUEST_GRACE = 180    # seconds a requested plan may take to show in the car's report before it counts as a difference
+# The one Companion charge-plan policy. The Deepal service needs an end time; it does not need a long window.
+PLAN_MIN_MINUTES = 5      # shortest enabled fixed window
+PLAN_MAX_MINUTES = 1435   # longest fixed window (23 h 55 min); 24 h is not expressible, use Until full
+PLAN_FALLBACK_MINUTES = 480  # the service signature needs an end for an until-full or disabled plan
 WATCHED_SERVICES = {("deepal", "set_charge_schedule"), ("switch", "turn_on"), ("switch", "turn_off"),
                     ("switch", "toggle"), ("time", "set_value")}
 
@@ -137,6 +141,40 @@ def _minutes(text):
         return int(hours) * 60 + int(minutes)
     except (TypeError, ValueError):
         return None
+
+
+def plan_gap(start, end):
+    """Minutes from start to end on the car's clock, across midnight. None when a time is not HH:MM.
+
+    The pattern is checked here too, not only in set_plan: "24:00" and "7:00" are not clock times the car
+    accepts, so they never get a gap (DR-10).
+    """
+    if not (isinstance(start, str) and isinstance(end, str) and TIME.match(start) and TIME.match(end)):
+        return None
+    first, second = _minutes(start), _minutes(end)
+    return None if first is None or second is None else (second - first) % 1440
+
+
+def plan_window_error(start, end):
+    """The one fixed-window rule (empty when valid). Disabling never uses this."""
+    gap = plan_gap(start, end)
+    if gap is None:
+        return "Choose a start and end time"
+    if gap == 0:
+        return "The end time must be different from the start time."
+    if gap < PLAN_MIN_MINUTES:
+        return "The end time must be at least 5 minutes after the start time."
+    if gap > PLAN_MAX_MINUTES:
+        return "The end time must be at most 1435 minutes (23 hours 55 minutes) after the start time."
+    return ""
+
+
+def plan_fallback_end(start, stored=None):
+    """The end the Deepal service needs when the plan itself has none (until full, or disabling a legacy window).
+    This is a transport value: it is never shown as a user-selected end time."""
+    if isinstance(stored, str) and TIME.match(stored):
+        return stored
+    return "%02d:%02d" % divmod((_minutes(start) + PLAN_FALLBACK_MINUTES) % 1440, 60)
 
 
 def describe_plan(switch, start, end, full, plans, full_supported):
@@ -445,6 +483,7 @@ class PlanLog:
             if data.get("domain") != "deepal" or targets or len(vehicles) != 1:
                 return
         keep = {k: _plain(payload[k]) for k in ("enabled", "start_time", "end_time", "value") if k in payload}
+        keep["result"] = "attempted"  # the call was asked for; what the car answered is logged by set_plan
         self.add("service", service=data["domain"] + "." + data["service"], entities=[str(t) for t in targets], data=keep)
 
 
@@ -507,9 +546,22 @@ async def _send_without_end(hass, runtime, info, start):
     except ImportError as err:
         raise ValueError("This version of Deepal Alternative cannot save a plan without an end time. Update it, or choose an end time.") from err
     log = getattr(runtime, "plan_log", None)
+    request = {"enabled": True, "start_time": start, "end_time": ""}
+    try:
+        result = await async_set_charge_schedule(coordinator, vehicle, start.replace(":", ""), None, True, ha_gmt_offset(hass))
+    except Exception as err:  # noqa: BLE001 - the log records the failure, then the card gets the real error
+        if log is not None:
+            log.add("service", service="deepal.set_charge_schedule", entities=[], data={**request, "result": "failed", "error": str(err)})
+        raise
+    # The function reports the strategy it used and the command time zone; keep them when this Deepal version returns them.
+    strategy, time_zone = result if isinstance(result, (tuple, list)) and len(result) == 2 else (None, None)
     if log is not None:
-        log.add("service", service="deepal.set_charge_schedule", entities=[], data={"enabled": True, "start_time": start, "end_time": ""})
-    await async_set_charge_schedule(coordinator, vehicle, start.replace(":", ""), None, True, ha_gmt_offset(hass))
+        data = {**request, "result": "accepted"}
+        if strategy:
+            data["strategy"] = strategy
+        if time_zone:
+            data["time_zone"] = time_zone
+        log.add("service", service="deepal.set_charge_schedule", entities=[], data=data)
 
 
 async def set_plan(hass, runtime, user, data, context=None):
@@ -539,15 +591,22 @@ async def set_plan(hass, runtime, user, data, context=None):
     if not isinstance(no_end, bool):
         raise ValueError("Choose a start and end time")
     if no_end and (full is not None or "full" in entities):
-        raise ValueError("Use Until full to charge without an end time.")
+        raise ValueError("This car uses the Until full switch instead.")
     start, end, enabled = data.get("start_time"), data.get("end_time"), data.get("enabled")
-    if no_end and not (isinstance(end, str) and TIME.match(end)) and isinstance(start, str) and TIME.match(start):
-        # Switching an endless plan off still goes through the schedule service, which needs some end time.
-        end = "%02d:%02d" % divmod((_minutes(start) + 480) % 1440, 60)
-    if not isinstance(start, str) or not TIME.match(start) or not isinstance(end, str) or not TIME.match(end):
-        raise ValueError("Choose a start time." if no_end else "Choose a start and end time")
+    if not isinstance(start, str) or not TIME.match(start):
+        raise ValueError("Choose a start time.")
     if not isinstance(enabled, bool):
         raise ValueError("Scheduled charging must be on or off")
+    endless = bool(full is True or no_end)  # Until full and BEV start-only need no end and no fixed duration
+    if not endless:
+        if not isinstance(end, str) or not TIME.match(end):
+            raise ValueError("Choose a start and end time")
+        problem = plan_window_error(start, end)
+        if problem and enabled:
+            raise ValueError(problem)
+        if problem:
+            # A stored plan shorter than the policy may always be switched off; the service still needs an end.
+            end = plan_fallback_end(start, (info.get("times") or {}).get("end"))
     if not all(user.permissions.check_entity(eid, POLICY_CONTROL) for eid in wanted.values()):
         raise PermissionError("You do not have permission to change this vehicle's charge plan")
     for eid in wanted.values():
@@ -560,10 +619,21 @@ async def set_plan(hass, runtime, user, data, context=None):
     if no_end and enabled:
         await _send_without_end(hass, runtime, info, start)
         return {"ok": True}
-    gap = (_minutes(end) - _minutes(start)) % 1440
-    if gap < 30:
-        raise ValueError("The end time must be at least 30 minutes after the start time.")
-    await hass.services.async_call("deepal", "set_charge_schedule", {"start_time": start, "end_time": end, "enabled": enabled}, blocking=True, context=context)
-    if full is not None:
-        await hass.services.async_call("switch", "turn_on" if full else "turn_off", {"entity_id": entities["full"]}, blocking=True, context=context)
+    if not isinstance(end, str) or not TIME.match(end):
+        # Until full replaced the end with a switch, and a disabled endless plan has no end: the service needs one.
+        # An endless plan has no meaningful stored end, so the transport fallback is start + 8 h.
+        end = plan_fallback_end(start, None if endless else (info.get("times") or {}).get("end"))
+    log = getattr(runtime, "plan_log", None)
+    request = {"enabled": enabled, "start_time": start, "end_time": end}
+    try:
+        await hass.services.async_call("deepal", "set_charge_schedule", {"start_time": start, "end_time": end, "enabled": enabled}, blocking=True, context=context)
+        if full is not None:
+            await hass.services.async_call("switch", "turn_on" if full else "turn_off", {"entity_id": entities["full"]}, blocking=True, context=context)
+    except Exception as err:  # noqa: BLE001 - the log records the failure, then the card gets the real error
+        if log is not None:
+            log.add("service", service="deepal.set_charge_schedule", entities=[], data={**request, "result": "failed", "error": str(err)})
+        raise
+    if log is not None:
+        # The bus listener already wrote the attempt; this row says the car accepted it.
+        log.add("service", service="deepal.set_charge_schedule", entities=[], data={**request, "result": "accepted"})
     return {"ok": True}

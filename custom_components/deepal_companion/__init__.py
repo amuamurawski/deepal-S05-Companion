@@ -14,7 +14,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .api import register
-from .const import CARD_PANEL_URL, DOMAIN, FRONTEND_URL, PANEL_URL, SIGNAL, VERSION, FRONTEND_VERSION
+from .const import CARD_PANEL_URL, DOMAIN, FRONTEND_URL, PANEL_URL, SIGNAL, VERSION, FRONTEND_VERSION, FRONTEND_REVISION
 from .database import Database
 from .runtime import VehicleRuntime
 
@@ -122,7 +122,7 @@ async def _register_card_panel(hass, hub):
         hass, frontend_url_path=CARD_PANEL_URL, webcomponent_name="deepal-companion-card-panel",
         sidebar_title="Deepal Card" if hub.card_panel_in_sidebar else None,
         sidebar_icon="mdi:car-electric-outline" if hub.card_panel_in_sidebar else None,
-        module_url=FRONTEND_URL + "/companion-card-panel.js?v=" + FRONTEND_VERSION,
+        module_url=FRONTEND_URL + "/companion-card-panel.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION,
         require_admin=False,
     )
     hub._card_panel_registered = True
@@ -157,14 +157,16 @@ async def async_setup(hass, config):
     hub.setting_keys = set(keys)
     hass.data[DOMAIN] = hub
     register(hass)
+    # Every URL below carries ?v=<version>&rev=<revision>, so Home Assistant may cache the files for its static
+    # lifetime (31 days). A frontend change must advance FRONTEND_REVISION, or a browser keeps the old file.
     await hass.http.async_register_static_paths([
-        StaticPathConfig(FRONTEND_URL, str(Path(__file__).parent / "frontend"), False),
+        StaticPathConfig(FRONTEND_URL, str(Path(__file__).parent / "frontend"), True),
     ])
-    add_extra_js_url(hass, FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION)
+    add_extra_js_url(hass, FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION)
     await async_register_panel(
         hass, frontend_url_path=PANEL_URL, webcomponent_name="deepal-companion-panel",
         sidebar_title="Deepal Companion", sidebar_icon="mdi:car-electric",
-        module_url=FRONTEND_URL + "/companion-panel.js?v=" + FRONTEND_VERSION,
+        module_url=FRONTEND_URL + "/companion-panel.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION,
         require_admin=False,
     )
     try:
@@ -191,7 +193,7 @@ async def async_setup(hass, config):
     resources = getattr(lovelace, "resources", None)
     if resources is not None and hasattr(resources, "async_create_item"):
         await resources.async_get_info()
-        url = FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION
+        url = FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION
         existing = next((r for r in resources.async_items() if r.get("url", "").split("?")[0] == url.split("?")[0]), None)
         if existing is None:
             await resources.async_create_item({"res_type": "module", "url": url})

@@ -32,9 +32,11 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
     def test_fuel_follows_the_vehicle_type_then_the_fuel_sensors(self):
         module = importlib.import_module("companion_lifecycle.runtime")
         def car(mode, present=()):
-            states = {entity: object() for entity in present}
-            return types.SimpleNamespace(config={"powertrain": mode, "prefix": "s05"}, entities={"fuel": "sensor.s05_fuel_level"},
-                                         hass=types.SimpleNamespace(states=types.SimpleNamespace(get=states.get)))
+            states = {entity: types.SimpleNamespace(state="50") for entity in present}
+            obj = types.SimpleNamespace(config={"powertrain": mode, "prefix": "s05"}, entities={"fuel": "sensor.s05_fuel_level"},
+                                        hass=types.SimpleNamespace(states=types.SimpleNamespace(get=states.get)))
+            obj.capability = lambda: Runtime.capability(obj)
+            return obj
         registry = types.SimpleNamespace(async_get=lambda entity: None)
         with patch.object(module.er, "async_get", lambda hass: registry, create=True):
             self.assertFalse(Runtime.has_fuel(car("ev", ["sensor.s05_fuel_level"])))  # an explicit choice wins

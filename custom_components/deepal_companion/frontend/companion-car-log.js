@@ -32,7 +32,7 @@ const styles=`
 .carlog-range{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .carlog-meta-row{flex-basis:100%;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
 /* selected chip: source/companion-shared.css */
-.carlog-end{display:flex;align-items:center;justify-content:center;gap:6px;margin:14px 0 0;font-size:12px;color:var(--ds-muted,var(--secondary-text-color))}.carlog-end ha-icon{--mdc-icon-size:16px}
+.carlog-end{display:flex;align-items:center;justify-content:center;gap:6px;margin:14px 0 0;font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}.carlog-end ha-icon{--mdc-icon-size:16px}
 .carlog-more{display:block;margin:18px auto 6px;padding:8px 18px;border:1px solid var(--ds-line);border-radius:999px;background:var(--ds-card);color:var(--ds-fg);font:inherit;cursor:pointer;min-height:36px}
 .carlog-dg{border-top:1px solid var(--ds-line)}
 .carlog-dg:last-of-type{border-bottom:1px solid var(--ds-line)}

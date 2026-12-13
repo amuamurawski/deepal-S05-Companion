@@ -17,8 +17,8 @@ module.exports = async page => {
   const commands0 = await ev('(window.serviceCalls||[]).length');
   const writes0 = (await ev(`(window.calls||[]).filter(c => /_(set|save|start|stop|create|remove|test)$/.test(c.op||'')).length`));
 
-  await ev(`${P}.navigateMode('control-center')`);
-  await page.waitForFunction(`!!${P}.controlCenter`); await ev(`${C}.go('overview')`);
+  await ev(`void ${P}.navigateMode('control-center')`);
+  await page.waitForFunction(`!!${P}.controlCenter`); await ev(`void ${C}.go('overview')`);
   await page.waitForFunction(`!!${q('.w-energy')}`);
 
   /* 1. Overview geometry at every width. */
@@ -35,6 +35,7 @@ module.exports = async page => {
     out.clipped=clipped.slice(0,8);
     const esc=[];for(const w of R.querySelectorAll('.cc-grid > *')){const b=box(w);for(const n of w.querySelectorAll('*')){const r=box(n);if(!r.width||!r.height||getComputedStyle(n).visibility==='hidden')continue;if(r.right>b.right+1||r.left<b.left-1)esc.push((n.className||n.tagName)+'');}}
     out.escaped=esc.slice(0,8);return out;})()`);
+  console.log('VISUAL_VERIFICATION: overview');
   const widths = [320, 390, 430, 768, 1024, 1280, 1440, 1920];
   const overview = {};
   for (const width of widths) {
@@ -59,12 +60,13 @@ module.exports = async page => {
   }
 
   /* 2. Popups: one width per size, accessible header buttons, no horizontal overflow. */
+  console.log('VISUAL_VERIFICATION: popups');
   const kinds = ['alerts', 'quiet', 'comfort', 'schedules', 'protection', 'charge', 'charger-setup', 'maintenance', 'activity', 'diagnostics', 'energy', 'plan', 'attention', 'tariffs', 'data', 'card', 'sessions'];
   const sheets = {};
   for (const width of [320, 390, 768, 1280, 1920]) {
     await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(250);
     for (const kind of kinds) {
-      await ev(`${C}.open('${kind}')`);
+      await ev(`void (${C}.open('${kind}').catch(() => {}))`);
       await page.waitForFunction(`!!${q('.cc-sheet[data-kind="' + kind + '"] .sh-body')}`, null, { timeout: 15000 }).catch(() => {});
       await page.waitForTimeout(kind === 'card' || kind === 'sessions' || kind === 'energy' ? 700 : 250);
       const m = await ev(`(()=>{const s=${q('.cc-sheet[data-kind="' + kind + '"]')};if(!s)return null;const b=s.getBoundingClientRect(),body=s.querySelector('.sh-body');
@@ -79,10 +81,11 @@ module.exports = async page => {
   }
   if (report) report.sheets = sheets;
   /* Car logs: the timestamps of one timeline form one aligned column (same right edge), at phone and desktop width. */
+  console.log('VISUAL_VERIFICATION: car logs');
   const carLog = {};
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: width < 700 ? 844 : 1000 }); await page.waitForTimeout(250);
-    await ev(`${C}.open('activity')`); await page.waitForFunction(`!!(${q('.cc-sheet[data-kind=activity] .canon')})?.shadowRoot?.querySelector('.tl-top time')`, null, { timeout: 15000 });
+    await ev(`void (${C}.open('activity').catch(() => {}))`); await page.waitForFunction(`!!(${q('.cc-sheet[data-kind=activity] .canon')})?.shadowRoot?.querySelector('.tl-top time')`, null, { timeout: 15000 });
     await page.waitForTimeout(400);
     carLog[width] = await ev(`(()=>{const s=${q('.cc-sheet[data-kind=activity] .canon')}.shadowRoot;const edge=sel=>[...s.querySelectorAll(sel)].filter(n=>n.getBoundingClientRect().width).map(n=>Math.round(n.getBoundingClientRect().right));
       const card=s.querySelector('.tl-card');return {top:edge('.tl-top time'),steps:edge('.tl-steps time'),cards:[...s.querySelectorAll('.tl-card')].map(n=>Math.round(n.getBoundingClientRect().right)),open:!!card}})()`);
@@ -116,12 +119,14 @@ module.exports = async page => {
   assert.deepEqual(problems, [], 'popup geometry');
 
   /* 3. Safe-area rules are present for the bottom sheet, the toast and the sheet body. */
+  console.log('VISUAL_VERIFICATION: rules');
   const src = fs.readFileSync(path.join(__dirname, '..', 'custom_components', 'deepal_companion', 'frontend', 'companion-control-center.js'), 'utf8');
   for (const needle of ['--safe-top', 'padding-bottom:env(safe-area-inset-bottom', 'calc(24px + env(safe-area-inset-bottom', 'var(--safe-bottom,env(safe-area-inset-bottom'])
     assert(src.includes(needle), 'safe-area rule present: ' + needle);
 
   /* 4. The default history period is short. */
-  await ev(`${C}.open('battery-history')`); await page.waitForFunction(`!!${q('.cc-sheet[data-kind=battery-history] .canon')}`); await page.waitForTimeout(600);
+  console.log('VISUAL_VERIFICATION: history');
+  await ev(`void (${C}.open('battery-history').catch(() => {}))`); await page.waitForFunction(`!!${q('.cc-sheet[data-kind=battery-history] .canon')}`); await page.waitForTimeout(600);
   const chartPeriod = await ev(`(()=>{const r=${q('.cc-sheet[data-kind=battery-history] .canon')}.shadowRoot;const on=r.querySelector('.history-line-chart .en-nav [data-period].on');return on&&on.dataset.period})()`);
   assert.equal(chartPeriod, '7', 'the battery history chart starts on the short 7-day period');
   await ev(`${C}.closeSheet(false,false,true)`);

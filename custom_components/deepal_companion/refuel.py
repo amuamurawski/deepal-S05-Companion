@@ -330,21 +330,25 @@ def check_time(value, now=None):
     return seconds
 
 
-def summarise(rows):
+def summarise(rows, home_currency=""):
     """Totals of fuel purchased (never consumed). The average price uses priced refuellings only:
-    sum(total) / sum(litres of priced refuellings). Unpriced litres stay unpriced, never zero."""
+    sum(total) / sum(litres of priced refuellings). Unpriced litres stay unpriced, never zero.
+    Refuellings in different currencies never give a cost or an average; each row keeps its own currency."""
     kept = [r for r in rows if not r.get("deleted") and r.get("status") != "dismissed"]
     priced = [r for r in kept if r.get("total") is not None and r.get("litres")]
     litres = sum(r.get("litres") or 0 for r in kept)
     priced_litres = sum(r["litres"] for r in priced)
-    cost = sum(r["total"] for r in priced)
+    currencies = {r.get("currency") or home_currency for r in priced}
+    mixed = len(currencies) > 1
+    cost = sum(r["total"] for r in priced) if priced and not mixed else None
     unpriced = [r for r in kept if r.get("total") is None]
     corrected = sum(1 for r in kept if r.get("litres_corrected") is not None or r.get("source") == "manual")
     return {
-        "count": len(kept), "litres": round(litres, 3), "cost": round(cost, 4) if priced else None,
+        "count": len(kept), "litres": round(litres, 3), "cost": round(cost, 4) if cost is not None else None,
+        "currency": next(iter(currencies)) if len(currencies) == 1 else None, "mixed": mixed,
         "priced_litres": round(priced_litres, 3), "priced_count": len(priced), "unpriced_count": len(unpriced),
         "unpriced_litres": round(sum(r.get("litres") or 0 for r in unpriced), 3),
-        "average_price": cost / priced_litres if priced_litres else None,
+        "average_price": cost / priced_litres if cost is not None and priced_litres else None,
         "cost_coverage": len(priced) / len(kept) if kept else None,
         "quantity_coverage": corrected / len(kept) if kept else None,
     }

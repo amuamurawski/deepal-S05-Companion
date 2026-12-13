@@ -9,10 +9,21 @@ const UI = {
     if (/^\d+(\.\d+)?$/.test(t)) { const m = Math.round(Number(t)); return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); }
     return raw ?? "";
   },
+  /* The stored Companion charging target as it acts: 0 (off), 1–99 (including a value saved by an older version),
+     or 100 (full, never an early stop). A new save still uses 0 or 50–100 in steps of 5. */
+  chargeTargetValue(raw) {
+    const v = Number(raw);
+    return Number.isFinite(v) && Number.isInteger(v) && v >= 0 && v <= 100 ? v : 0;
+  },
+  /* True for a working limit that the old range allowed but a new save refuses (45, 77, 97, …). */
+  chargeTargetLegacy(raw) {
+    const v = UI.chargeTargetValue(raw);
+    return v > 0 && v < 100 && (v < 50 || v % 5 !== 0);
+  },
   /* Charging target (advisory). Returns the goal, whether it is already reached and, while charging, an estimated time to reach it. The estimate assumes the car's remaining time runs to 100 % at a steady rate; charging slows near the top, so it is never a promise. Null when no goal is set. */
   chargeTarget(battery, charging, remaining, target, now = Date.now()) {
-    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
-    if (!Number.isFinite(goal) || goal < 50 || goal > 100 || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
+    const goal = UI.chargeTargetValue(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
+    if (!goal || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
     const level = Math.min(100, Math.max(0, pct)), reached = level >= goal;
     let eta = null;
     if (charging && !reached && level < 100 && m) {

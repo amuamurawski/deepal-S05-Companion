@@ -10,14 +10,10 @@ import unittest
 from zoneinfo import ZoneInfo
 
 # The permission constants the notification action handler reads lazily, as the real Home Assistant provides them.
-_ha = ModuleType("homeassistant")
-_auth_pkg = ModuleType("homeassistant.auth")
-_permissions = ModuleType("homeassistant.auth.permissions")
-_const = ModuleType("homeassistant.auth.permissions.const")
-_const.POLICY_READ, _const.POLICY_CONTROL = "read", "control"
-_ha.auth, _auth_pkg.permissions, _permissions.const = _auth_pkg, _permissions, _const
-sys.modules.update({"homeassistant": _ha, "homeassistant.auth": _auth_pkg,
-                    "homeassistant.auth.permissions": _permissions, "homeassistant.auth.permissions.const": _const})
+# The shared set is additive, so another module cannot remove them (DR-11).
+from ha_fixtures import install_defaults  # noqa: E402
+
+install_defaults()
 
 package = ModuleType("dcpkg")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/deepal_companion")]
@@ -339,6 +335,23 @@ class ScheduleTests(Base):
         runs = pc.occurrences(s, self.tz, T0 - 86400, T0 + 86400)
         self.assertEqual(len(runs), 1)
         self.assertEqual(datetime.fromtimestamp(runs[0][0], self.tz).strftime("%H:%M"), "08:55")
+
+    def test_next_run_keeps_a_one_time_schedule_far_ahead(self):
+        s = self.sched(repeat="once", date="2026-12-31")
+        now = datetime(2026, 11, 16, 7, 0, tzinfo=self.tz).timestamp()
+        run = pc.next_run(s, self.tz, now)
+        self.assertIsNotNone(run, "a one-time schedule 45 days ahead still shows its next run")
+        self.assertEqual(datetime.fromtimestamp(run[0], self.tz).date().isoformat(), "2026-12-31")
+
+    def test_next_run_ready_by_far_ahead_moves_the_start_earlier(self):
+        s = self.sched(repeat="once", date="2026-12-31", mode="ready_by")
+        run = pc.next_run(s, self.tz, T0)
+        local = datetime.fromtimestamp(run[0], self.tz)
+        self.assertEqual((local.date().isoformat(), local.strftime("%H:%M")), ("2026-12-31", "08:55"))
+
+    def test_next_run_has_none_for_a_past_or_disabled_one_time_schedule(self):
+        self.assertIsNone(pc.next_run(self.sched(repeat="once", date="2026-11-01"), self.tz, T0))
+        self.assertIsNone(pc.next_run(self.sched(enabled=False), self.tz, T0))
 
     def test_overnight_ready_by_starts_previous_day(self):
         s = self.sched(time="00:05", mode="ready_by", repeat="custom", days=[1])  # ready Tuesday 00:05

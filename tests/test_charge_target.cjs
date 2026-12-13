@@ -79,13 +79,20 @@ module.exports=async page=>{
   await setMode('complete');text=await chargeText();
   assert.match(text,/Reached/,'A battery at 100 % shows the goal as reached');
 
-  /* off, and values outside 50–100 are not shown */
+  /* off is not shown; a legacy stored value (45, 77, 97) is shown because the backend still enforces it */
   await setMode('ac');
-  for(const off of [0,45]){
-   await setTarget(off);text=await chargeText();
-   assert.doesNotMatch(text,/Target/,'Target '+off+' must not show a chip');
-   assert.equal(await ringTicks(),0,'Target '+off+' must not show a ring tick');
-  }
+  await setTarget(0);text=await chargeText();
+  assert.doesNotMatch(text,/Target/,'Target 0 must not show a chip');
+  assert.equal(await ringTicks(),0,'Target 0 must not show a ring tick');
+  await preview.evaluate(card=>{card._c={...card._c,charge_target:45};card._force();});
+  await new Promise(r=>setTimeout(r,80));text=await chargeText();
+  assert.match(text,/Target/,'A legacy stored target 45 still shows its target item');
+  assert.equal(await ringTicks(),1,'A legacy stored target 45 still shows its ring tick');
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(45)),45,'45 stays a working legacy target');
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(97)),97,'97 stays a working legacy target');
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(45)),true);
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(80)),false);
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(100)),100,'100 is a valid full target');
 
   /* reaching the goal while charging shows no toast: the Energy tile text and the charging notification carry it */
   await setMode('plugged');await setTarget(80);
@@ -97,5 +104,5 @@ module.exports=async page=>{
   await page.evaluate(value=>{window.views=value.views;if(value.selection===null)localStorage.removeItem('deepal-companion-selection:admin');else localStorage.setItem('deepal-companion-selection:admin',value.selection);},snapshot);
   await setMode('live').catch(()=>{});
  }
- console.log('PASS: charging target shows a chip with an estimate while charging, a ring tick, a reached state, ignores values outside 50–100, saves with the profile and shows no toast when reached.');
+ console.log('PASS: charging target shows a chip with an estimate while charging, a ring tick, a reached state, keeps a legacy value visible, saves with the profile and shows no toast when reached.');
 };

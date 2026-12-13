@@ -253,7 +253,7 @@ export function mountLive({q, getState, getUrl, setUrl, getDevices, getHass, req
   cardTap.type = 'button'; cardTap.dataset.liveCardTap = ''; cardTap.textContent = 'Card only page';
   syncCardTap = () => {
     const on = (getUrl() || '') === CARD_PAGE;
-    cardTap.className = 'px-3.5 py-1.5 rounded-full text-[11px] border ' + (on ? 'bg-emerald-400 text-slate-950 font-bold border-transparent' : 'bg-[#151619] border-[#282a30] text-gray-300');
+    cardTap.className = 'px-3.5 py-1.5 rounded-full text-[11px] border ' + (on ? 'bg-[var(--cp-accent)] text-[var(--cp-ink)] font-bold border-transparent' : 'bg-[var(--ds-soft)] border-[var(--ds-line)] text-[var(--cp-muted-text)]');
     cardTap.setAttribute('aria-pressed', on ? 'true' : 'false'); cardTap.disabled = !!busy();
   };
   cardTap.addEventListener('click', () => { if (busy()) return; const on = (getUrl() || '') === CARD_PAGE; setUrl(on ? '' : CARD_PAGE); tapPicker.value = on ? '' : CARD_PAGE; syncCardTap(); changed(); });

@@ -223,11 +223,6 @@ def next_service_items(rows):
              "lead": r is lead} for r in [lead, *chosen]]
 
 
-def next_scheduled(rows):
-    """Next scheduled service of the overview: the general service when enabled, else the most urgent enabled item."""
-    return summarize(rows, True)
-
-
 # ---------------------------------------------------------------- validation
 def clean_config(value):
     """A saved configuration, tolerant of old or partial data: unknown keys are dropped, bad values fall back to defaults."""

@@ -1,0 +1,115 @@
+/* Vehicle location: the Ambient Map (Embedded), the Location Strip (Expandable), the Hero Map view and the card's
+ * framing of the shared window (source/companion-location.js). The window carries its own rules with its markup, so
+ * the same window renders in the card and in the Control Center from one source; only the card's own surface is here.
+ * No colours of its own: every tone is a design token or a Home Assistant theme colour, so light and dark follow. */
+.locsec { position:relative; display:block; min-width:0; padding:0; border:0; background:none; }
+.locsec[hidden] { display:none; }
+.loc-note { display:grid; place-items:center; gap:2px; margin:0; min-height:96px; padding:12px; border-radius:var(--ds-tr); background:var(--ds-soft); color:var(--ds-fg2); font-size:13px; text-align:center; }
+
+/* Shared small parts */
+.loc-ic { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:11px; background:color-mix(in srgb, var(--card-background-color) 70%, transparent); color:rgb(var(--ds-info)); }
+.loc-ic ha-icon { --mdc-icon-size:19px; width:19px; height:19px; }
+.locsec.muted .loc-ic { color:var(--ds-fg2); }
+.loc-tx { display:flex; flex-direction:column; gap:1px; min-width:0; flex:1; text-align:start; }
+.loc-tx b { font-size:16px; font-weight:700; line-height:1.2; overflow-wrap:anywhere; }
+.loc-tx small { font-size:11.5px; color:var(--ds-fg2); overflow-wrap:anywhere; }
+.loc-tx small:empty { display:none; }
+
+/* ── Embedded: the Ambient Map ──
+ * The native map is the surface; a soft gradient in the card's own colour makes the text readable on light and on dark
+ * tiles. It stays at the top and the bottom edges, so most of the preview is undimmed. There is no border, no shadow
+ * and no nested card, so the map blends into the vehicle card. */
+.locamb { position:relative; height:140px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); isolation:isolate; }
+.locamb > .loc-map { position:absolute; inset:0; height:auto; border-radius:0; }
+.locamb-g { position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 46%, transparent) 0%, transparent 22%),
+    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
+.locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
+.locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
+.locamb-k { flex-basis:100%; font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:var(--ds-fg2); }
+.locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
+.locamb-c:empty, .locamb-c[hidden] { display:none; }
+
+/* ── Expandable: the Location Strip ──
+ * A compact row on the card's own surface, about 68 px high. The map is created only when the row opens. */
+.loc-strip-w { display:flex; flex-direction:column; min-width:0; }
+.loc-strip { display:flex; align-items:center; gap:10px; width:100%; min-height:68px; padding:0 12px; box-sizing:border-box; border:0; border-radius:var(--ds-tr); background:var(--ds-soft); color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.loc-strip:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
+.loc-strip:hover { background:color-mix(in srgb, var(--ds-soft) 70%, var(--card-background-color)); }
+.loc-chev { flex:none; width:9px; height:9px; margin:0 6px 3px 2px; border-right:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(45deg); opacity:.65; transition:transform .2s ease; }
+.loc-strip[aria-expanded="true"] .loc-chev { transform:rotate(225deg); margin-bottom:-2px; }
+.loc-body { display:flex; flex-direction:column; min-width:0; margin-top:6px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); }
+.loc-body .loc-map { border-radius:0; }
+.loc-body .loc-go.wide { margin-top:0; height:40px; border:0; border-top:1px solid var(--ds-line); border-radius:0; background:transparent; }
+.loc-cap { margin:0; padding:6px 2px 0; font-size:11.5px; color:var(--ds-fg2); text-align:center; }
+.loc-cap[hidden] { display:none; }
+.loc-go { display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0; border:1px solid var(--ds-line); border-radius:10px; background:none; color:var(--ds-fg2); cursor:pointer; }
+.loc-go ha-icon { --mdc-icon-size:18px; width:18px; height:18px; }
+.loc-go.wide { display:flex; align-items:center; justify-content:center; gap:6px; width:100%; height:36px; margin-top:8px; font:inherit; font-size:12.5px; border-radius:var(--ds-tr); }
+.loc-go:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:2px; }
+
+/* ── One map surface ──
+ * The native engine fills its box; the fallback card is stripped of its frame with Home Assistant's own card
+ * variables, so no shadow DOM is touched. */
+.loc-map { position:relative; width:100%; height:200px; overflow:hidden; border-radius:14px; background:var(--ds-soft); }
+.loc-map > * { display:block; width:100%; height:100%; }
+.loc-map > ha-map { display:block; width:100%; height:100%; border:0; border-radius:inherit; background:transparent; }
+.loc-map > hui-map-card, .loc-map > ha-map-card { --ha-card-border-width:0; --ha-card-border-radius:0; --ha-card-border-color:transparent; --ha-card-box-shadow:none; --ha-card-background:transparent; }
+/* The Appearance Studio's stand-in: no map tiles are requested for a synthetic position. */
+.loc-map-demo { display:grid; place-items:center; background:repeating-linear-gradient(45deg, var(--ds-soft), var(--ds-soft) 10px, transparent 10px, transparent 20px); }
+.loc-map-tag { display:inline-flex; align-items:center; min-height:28px; padding:0 10px; border:1px dashed var(--ds-line); border-radius:999px; background:var(--card-background-color); color:var(--ds-fg2); font-size:11.5px; font-weight:600; }
+
+/* ── Hero Map: the vehicle area shows the map instead of the vehicle ──
+ * The hero keeps its size. The vehicle layers and the status lines fade out, the map fades in over the same box.
+ * Map View has one overlay system only: the map, its own localized edge fades and the two lines of text. The hero's
+ * decorative shades are hidden, because they sit above the map (z-index 5) and dimmed it and its text. */
+.hmap { position:absolute; inset:0; z-index:2; overflow:hidden; opacity:0; pointer-events:none; background:var(--card-background-color); transition:opacity .24s ease; }
+.hero[data-hmap="1"] .hmap { opacity:1; pointer-events:auto; }
+.hmap[hidden] { display:none; }
+.hmap-map { position:absolute; inset:0; background:var(--card-background-color); }
+/* A map that is loading or unavailable keeps the hero's size and gets a neutral surface of its own: one compact line,
+   never the vehicle's blue artwork behind disconnected words. */
+.hmap .loc-nomap { position:absolute; inset:0; display:grid; place-items:center; margin:0; min-height:0; padding:16px 18px; border-radius:0; background:var(--ds-soft); color:var(--ds-fg2); font-size:13px; text-align:center; }
+.hmap-map > * { display:block; width:100%; height:100%; }
+.hmap-map > ha-map { border:0; border-radius:inherit; background:transparent; }
+.hmap-map > hui-map-card, .hmap-map > ha-map-card { --ha-card-border-width:0; --ha-card-border-radius:0; --ha-card-border-color:transparent; --ha-card-box-shadow:none; --ha-card-background:transparent; }
+/* One coherent overlay: a short fade under the header and a localized fade behind the location text. Nothing covers
+   the middle of the map, the native zoom control (top left) or the attribution (bottom right). */
+.hmap-veil { position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 62%, transparent) 0%, transparent 24%),
+    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 94%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 82%, transparent) 32%, transparent 52%); }
+.hmap-info { position:absolute; left:18px; right:62px; bottom:14px; z-index:4; display:grid; gap:2px; color:var(--primary-text-color); }
+/* The label sits over map tiles: the primary token, slightly soft, stays readable on light and on dark tiles. */
+.hmap-k { font-size:10px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hmap-info b { font-size:clamp(18px, 4.8vw, 22px); font-weight:750; line-height:1.15; overflow-wrap:anywhere; }
+.hmap.muted .hmap-info b { font-size:clamp(16px, 4.2vw, 19px); font-weight:650; }
+.hmap-info small { font-size:12px; line-height:1.35; color:var(--ds-fg2); overflow-wrap:anywhere; }
+.hmap-info small:empty { display:none; }
+.hmap-open { position:absolute; right:14px; bottom:14px; z-index:4; display:grid; place-items:center; width:34px; height:34px; padding:0; white-space:nowrap; border:1px solid var(--ds-line); border-radius:999px; background:color-mix(in srgb, var(--card-background-color) 82%, transparent); color:var(--primary-text-color); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+.hmap-open ha-icon { --mdc-icon-size:16px; width:16px; height:16px; }
+/* The toolbar switch reads as selected while Map View is on: the same subtle green the card uses for an active state. */
+.hero .meta .rfs.locbtn.on { background: rgba(var(--ds-ok), .26) !important; border:1px solid rgba(var(--ds-ok), .55) !important; color: rgb(var(--ds-ok)); }
+.hmap-open:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:2px; }
+/* Every vehicle and decoration layer leaves Map View: the shades and the sky would darken the native map, and the
+   settings action would share the bottom-right slot with the Expand Map action. visibility (not just opacity) also
+   takes the hidden action out of the tab order and out of the pointer path. The title goes too: the native zoom
+   control sits in the top-left corner, and a white title over a bright map has no contrast. */
+.hero[data-hmap="1"] .hbox, .hero[data-hmap="1"] .status, .hero[data-hmap="1"] .tells, .hero[data-hmap="1"] .fxs,
+.hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
+.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
+.hero[data-hmap="1"] .foot { display:none; }
+.hero[data-hmap="1"] .total { display:none; }
+@media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
+@media (max-width: 380px) {
+  .meta .rfs { width:28px; height:28px; }
+  .locamb { height:124px; }
+  .loc-map { height:170px; }
+  .hmap-info b { font-size:19px; }
+}
+
+/* ── The shared window in the card's own box ──
+ * The map is the surface, so the box gives it every pixel: no padding, no gap, no separate card around it. */
+.box.loc { padding:0; gap:0; }
+.box.loc.wide { max-width:720px; }
+/* A section on the card follows the same width and edges as the other sections. */
+ha-card[data-pad="none"] > .locsec { margin-inline:3px; }

@@ -5,7 +5,7 @@
  * Every place reads and writes the same backend settings (precondition_get / precondition_set), so a toggle changed
  * in one place is what the others show. Commands go only to the backend controller: no retries or timers here
  * decide anything about the vehicle. */
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.1&rev=20261208-05";
+import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.2&rev=20261213-02";
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 /* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
@@ -39,7 +39,7 @@ const STYLE=`
 .pc.q section.q-man{border:0;padding:0;background:none;gap:12px}
 .pc.q .q-man .q-tag{display:block;margin-top:2px;font-size:11.5px;font-weight:500;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
 .pc.q .q-why{margin:0;font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
-.pc.q .q-why.bad{color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.pc.q .q-why.warn{color:var(--cp-warn,rgb(var(--ds-warn,250,204,21)))}
+.pc.q .q-why.bad{color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.pc.q .q-why.warn{color:rgb(var(--ds-warn,250,204,21))}
 .pc{display:grid;gap:12px;color:var(--ds-fg,var(--primary-text-color));font-size:13px;min-width:0}
 .pc section{display:grid;gap:10px;box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg);min-width:0}
 .pc h4{margin:0;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}.pc h4 ha-icon{--mdc-icon-size:18px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}
@@ -56,12 +56,12 @@ const STYLE=`
 .pc button:disabled{opacity:.5;cursor:default}.pc button ha-icon{--mdc-icon-size:18px}
 /* Segmented choices (repeat, mode) keep the Settings .seg button size and look, not the generic .pc button above. */
 .pc .seg>button{min-height:0;padding:7px 6px;border:0;border-radius:11px;background:transparent;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));line-height:inherit}
-.pc button.go{background:var(--cp-accent);border-color:transparent;color:var(--pc-on-accent,rgb(var(--ds-ac-ink,16,21,18)))}.pc button.stop{background:rgba(var(--ds-bad,248,113,113),.14);color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--ds-bad,248,113,113),.35)}
+.pc button.go{background:var(--cp-accent);border-color:transparent;color:var(--cp-ink,rgb(var(--ds-ac-ink,16,21,18)))}.pc button.stop{background:rgba(var(--ds-bad,248,113,113),.14);color:color-mix(in srgb,rgb(var(--ds-bad,248,113,113)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--ds-bad,248,113,113),.35)}
 .pc .actions{display:flex;gap:8px;flex-wrap:wrap}.pc .actions>button{flex:1;min-width:130px}
 .pc .subgrp{display:grid;gap:12px;min-width:0}.pc .f:has(>.pills){gap:8px}
 .pc .subgrp.off{opacity:.4;filter:grayscale(1);pointer-events:none;transition:opacity .2s}/* switch, press feedback and pills: source/companion-shared.css */
 .pc .sched{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:10px;border-radius:12px;background:var(--ds-card,rgba(127,127,127,.06))}.pc .sched b{display:block;font-size:13px}.pc .sched small{color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)));font-size:11.5px;overflow-wrap:anywhere}
-.pc .days{display:flex;gap:4px;flex-wrap:wrap}.pc .days label{position:relative}.pc .days input{position:absolute;opacity:0;inset:0}.pc .days span{display:grid;place-items:center;min-width:40px;height:36px;border-radius:10px;border:1px solid var(--ds-line,var(--divider-color));font-size:12px;font-weight:600}.pc .days input:checked+span{background:var(--cp-accent);color:var(--pc-on-accent,rgb(var(--ds-ac-ink,16,21,18)));border-color:transparent}.pc .days input:focus-visible+span{outline:2px solid rgb(var(--ds-info,121,173,255))}
+.pc .days{display:flex;gap:4px;flex-wrap:wrap}.pc .days label{position:relative}.pc .days input{position:absolute;opacity:0;inset:0}.pc .days span{display:grid;place-items:center;min-width:40px;height:36px;border-radius:10px;border:1px solid var(--ds-line,var(--divider-color));font-size:12px;font-weight:600}.pc .days input:checked+span{background:var(--cp-accent);color:var(--cp-ink,rgb(var(--ds-ac-ink,16,21,18)));border-color:transparent}.pc .days input:focus-visible+span{outline:2px solid rgb(var(--ds-info,121,173,255))}
 .pc .editor{display:grid;gap:10px;padding:12px;border-radius:12px;border:1px dashed var(--ds-line,var(--divider-color))}
 .pc .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
 .pc details summary{cursor:pointer;min-height:36px;line-height:36px;font-weight:600}
@@ -156,7 +156,7 @@ const STYLE=`
 .pc.q hr{border:0;border-top:1px solid var(--ds-line,var(--divider-color));margin:0;width:100%}
 .pc.q .q-dur{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.pc.q .q-dur>div{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-tag{padding:2px 8px;border-radius:8px;background:var(--ds-card,rgba(127,127,127,.1));font-size:10.5px}.pc.q .q-dur b{font-size:14px;color:var(--ds-fg,var(--primary-text-color))}
 .pc.q .q-segd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:4px;border-radius:14px;background:var(--ds-card,rgba(127,127,127,.08));border:1px solid var(--ds-line,rgba(127,127,127,.3))}
-.pc.q .q-segd button{min-height:36px;border:0;border-radius:10px;background:transparent;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-segd button[aria-pressed=true]{background:var(--cp-accent);color:var(--pc-on-accent,rgb(var(--ds-ac-ink,16,21,18)))}
+.pc.q .q-segd button{min-height:36px;border:0;border-radius:10px;background:transparent;font-size:12.5px;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color)))}.pc.q .q-segd button[aria-pressed=true]{background:var(--cp-accent);color:var(--cp-ink,rgb(var(--ds-ac-ink,16,21,18)))}
 .pc.q .q-go{width:100%;min-height:48px;border-radius:var(--ctl-cta,16px);font-size:14px}
 .pc.q .q-wait,.pc.q .q-live{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 12px;border-radius:16px;overflow:hidden;border:1px solid var(--ds-line,var(--divider-color));background:var(--ds-card,rgba(127,127,127,.06))}
 .pc.q .q-wait{justify-content:center;font-weight:600}.pc.q .q-live{border-color:color-mix(in srgb,var(--cp-accent) 35%,transparent)}.pc.q .q-fill{position:absolute;inset:0 auto 0 0;background:color-mix(in srgb,var(--cp-accent) 16%,transparent);transition:width 1s linear;pointer-events:none}
@@ -596,7 +596,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const shared=PAGE||mode==='notifications'?window.__DEEPAL_COMPANION_UI?.confirm:null;if(shared)return shared(title,text,label);
     return new Promise(resolve=>{
       const d=document.createElement('dialog');d.className='pc-confirm';
-      d.innerHTML='<style>.pc-confirm{box-sizing:border-box;width:min(420px,calc(100vw - 24px));margin:auto;padding:18px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));font-family:inherit}.pc-confirm::backdrop{background:rgba(0,0,0,.55)}.pc-confirm h2{margin:0 0 8px;font-size:16px;font-weight:600}.pc-confirm p{margin:0 0 16px;font-size:13px;line-height:1.5;color:var(--ds-muted,var(--secondary-text-color,#aaa))}.pc-confirm .acts{display:flex;gap:10px;justify-content:flex-end}.pc-confirm button{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--ds-line,var(--divider-color,#444));background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.pc-confirm [data-yes]{background:rgba(var(--ds-danger,239,83,80),.18);border-color:rgba(var(--ds-danger,239,83,80),.55)}</style><h2></h2><p></p><div class="acts"><button type="button" data-no></button><button type="button" data-yes></button></div>';
+      d.innerHTML='<style>.pc-confirm{box-sizing:border-box;width:min(420px,calc(100vw - 24px));margin:auto;padding:18px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));font-family:inherit}.pc-confirm::backdrop{background:rgba(0,0,0,.55)}.pc-confirm h2{margin:0 0 8px;font-size:16px;font-weight:600}.pc-confirm p{margin:0 0 16px;font-size:13px;line-height:1.5;color:var(--ds-fg2,var(--secondary-text-color,#aaa))}.pc-confirm .acts{display:flex;gap:10px;justify-content:flex-end}.pc-confirm button{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--ds-line,var(--divider-color,#444));background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.pc-confirm [data-yes]{background:rgba(var(--ds-bad,248,113,113),.18);border-color:rgba(var(--ds-bad,248,113,113),.55)}</style><h2></h2><p></p><div class="acts"><button type="button" data-no></button><button type="button" data-yes></button></div>';
       d.querySelector('h2').textContent=title;d.querySelector('p').textContent=text;
       d.querySelector('[data-no]').textContent=T('Cancel');d.querySelector('[data-yes]').textContent=label;
       const done=v=>{d.remove();resolve(v);};

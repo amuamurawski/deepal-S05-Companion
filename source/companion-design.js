@@ -7,7 +7,7 @@ const companionDesign = (config={},name="") => {
 };
 /* Refuelling strip and fuel history (companion-refuel.js); the Energy sheet adds the same text to its own styles. */
 const companionFuelCss=`
-.fuel-strip,.fh-x{--fuel-warn:light-dark(#a85a06,#ffcb66);--fuel-ok:light-dark(#0b7a4b,#4ade80)}
+.fuel-strip,.fh-x{--fuel-warn:var(--series-unpriced);--fuel-ok:var(--series-free)}
 .fp-pump{color:var(--fuel-ok)}
 .fp-chip{flex:none;padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
 .fp-row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) 44px;gap:8px;align-items:stretch}
@@ -45,7 +45,9 @@ const companionFuelCss=`
 const companionDesignCss = `
 :host{width:100%;margin-inline:auto;container-type:inline-size}
 ha-card[data-companion-design]{position:relative}
-.sheet{pointer-events:none;background:transparent;overscroll-behavior:auto}
+/* The scrim is a real backdrop even when it is visually transparent: it covers the viewport, takes the tap that dismisses
+   the popup, and keeps the wheel and the touches from reaching the card and the dashboard behind it. */
+.sheet{pointer-events:auto;background:transparent;overscroll-behavior:contain}
 .sheet>.box{pointer-events:none;box-shadow:0 14px 60px #0009}.sheet.show>.box{pointer-events:auto}
 ha-card[data-companion-design=energy]{display:flex;flex-direction:column}
 ha-card[data-companion-design=energy]>.hero{order:1!important}

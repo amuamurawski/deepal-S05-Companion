@@ -13,10 +13,10 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
   },
   fmt(hass,currency){
     const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
-    const money=(value,digits)=>{try{return new Intl.NumberFormat(nums,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
+    const money=(value,digits,code)=>{const unit=code||cur;try{return new Intl.NumberFormat(nums,{style:'currency',currency:unit,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+unit;}};
     let symbol=cur;try{symbol=new Intl.NumberFormat(nums,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
     return {lang,money,symbol,
-      price:value=>Number.isFinite(value)?money(value,3)+'/L':'–/L',
+      price:(value,code)=>Number.isFinite(value)?money(value,3,code)+'/L':'–/L',
       litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
@@ -148,7 +148,7 @@ FUEL.mountHistory=async function(body,card,ctx={}){
   body.querySelectorAll('.fh-x').forEach(n=>n.remove());
   const fm=FUEL.fmt(hass,data.currency),admin=hass?.user?.is_admin!==false,box=document.createElement('div');box.className='fh-x';
   const sum=data.summary||{};
-  const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price):''].filter(Boolean).join(' · '):'';
+  const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price,sum.currency):'',sum.mixed?T('Different currencies are not added'):''].filter(Boolean).join(' · '):'';
   const acts=(admin?'<button type="button" class="cc-button fh-plus" data-fh="add">'+ico('plus')+esc(T('Add refuelling'))+'</button>':'')+(ctx.actions||'');
   /* ctx.merge (costs tab): one "This month" list, the caller's rows ({t, html}, display only) mixed with the refuellings by date, newest first */
   const merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
@@ -200,6 +200,6 @@ FUEL.mountHistory=async function(body,card,ctx={}){
 };
 FUEL.rowHtml=function(row,fm,admin){
   const mark=row.source==='manual'?'<span class="fh-mk">'+esc(T('manual'))+'</span>':row.litres_corrected!=null?'<span class="fh-mk c">'+esc(T('corrected'))+'</span>':'<span class="fh-mk">≈ '+esc(row.source==='fuel_percent'?T('from fuel level'):T('estimate'))+'</span>';
-  const value=row.total!=null?'<b>'+esc(fm.money(row.total))+'</b>'+(row.price_per_litre!=null?'<small>'+esc(fm.price(row.price_per_litre))+'</small>':''):'<span class="fh-pend">'+esc(T('Cost pending'))+'</span>';
+  const value=row.total!=null?'<b>'+esc(fm.money(row.total,2,row.currency))+'</b>'+(row.price_per_litre!=null?'<small>'+esc(fm.price(row.price_per_litre,row.currency))+'</small>':''):'<span class="fh-pend">'+esc(T('Cost pending'))+'</span>';
   return '<div class="fh-row" data-refuel="'+esc(row.id)+'"><span class="fh-ic">'+ico('fuel')+'</span><div class="fh-m"><b>'+esc(fm.when(row.t))+'</b><small>'+(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+esc(fm.litres(row.litres))+' '+mark+'</small></div><div class="fh-v">'+value+'</div>'+(admin?'<button type="button" class="fh-ed" data-fh-edit="'+esc(row.id)+'" aria-expanded="false" aria-label="'+esc(T('Edit refuelling'))+'" title="'+esc(T('Edit refuelling'))+'">'+ico('pen')+'</button>':'<span></span>')+'</div>';
 };

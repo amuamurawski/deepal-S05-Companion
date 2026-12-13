@@ -76,7 +76,7 @@ export async function mountCharger(panel,stage,options={}){
     +'<div class="cl-tile"><div class="cl-top"><h4 class="cl-title"></h4><span class="cl-chip" role="status"></span></div>'
     +'<div class="cl-ring-wrap"><div class="cl-ring-box"><svg class="cl-ring" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle class="cl-track" cx="50" cy="50" r="'+RING_R+'"/><circle class="cl-arc" cx="50" cy="50" r="'+RING_R+'" pathLength="'+RING_LEN+'" transform="rotate(-90 50 50)" stroke-dasharray="0 '+RING_LEN+'"/></svg>'
     +'<div class="cl-centre"><span class="cl-ring-label"></span><b class="cl-tv"></b></div></div></div>'
-    +'<div class="cl-slide" data-r="target"><input type="range" id="cl-target" min="50" max="99" step="1" data-f="target"><div class="seg cl-pre" role="group" data-f="target"></div></div></div>'
+    +'<div class="cl-slide" data-r="target"><input type="range" id="cl-target" min="50" max="100" step="5" data-f="target"><div class="seg cl-pre" role="group" data-f="target"></div></div></div>'
     +'<div class="cl-right"><div class="cl-grid">'
     +'<div class="cl-row" data-r="device"><div class="cl-lh"><label for="cl-device"></label><span class="cl-val" data-val="device"></span></div><select id="cl-device" data-f="device_id"></select></div>'
     +'<div class="cl-row" data-r="profile"><div class="cl-lh"><label for="cl-profile"></label></div><select id="cl-profile" data-f="profile"></select></div>'

@@ -200,7 +200,8 @@ class Log(unittest.TestCase):
         log._service(self.service("deepal", "set_charge_schedule", {"start_time": "00:00", "end_time": "08:00", "enabled": True}))
         row = log.rows[0]
         self.assertEqual((row["event"], row["service"]), ("service", "deepal.set_charge_schedule"))
-        self.assertEqual(row["data"], {"start_time": "00:00", "end_time": "08:00", "enabled": True})
+        # The log marks the call as attempted: what the car answered is recorded by the plan sync, not here.
+        self.assertEqual(row["data"], {"start_time": "00:00", "end_time": "08:00", "enabled": True, "result": "attempted"})
 
     def test_untargeted_service_call_is_skipped_when_there_are_several_vehicles(self):
         log = self.log()

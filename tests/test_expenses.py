@@ -107,9 +107,40 @@ class Classification(unittest.TestCase):
     def test_two_currencies_are_never_added(self):
         out = summary(fuel=[{**FUEL[0], "currency": "USD"}])
         self.assertEqual((out["total"]["state"], out["total"]["mixed"], out["total"]["complete"]), ("mixed", True, False))
-        mixed_rows = summary(fuel=[FUEL[0], {**FUEL[0], "id": "r2", "currency": "USD"}])
+        self.assertIsNone(out["total"]["amount"], "a mixed total has no amount, never 70")
+        self.assertIsNone(out["total"]["currency"])
+        self.assertEqual((out["fuel"]["cost"], out["fuel"]["currency"], out["fuel"]["average_price"]), (50.0, "USD", 2.0),
+                         "one currency keeps its own fuel amount")
+        mixed_rows = summary(fuel=[FUEL[0], {**FUEL[0], "id": "r2", "currency": "USD", "t": ms(ATHENS, 2026, 5, 5, 9)}])
+        self.assertIsNone(mixed_rows["fuel"]["cost"], "two fuel currencies have no single fuel total")
         self.assertIsNone(mixed_rows["fuel"]["currency"])
+        self.assertIsNone(mixed_rows["fuel"]["average_price"])
+        self.assertIsNone(mixed_rows["total"]["amount"])
         self.assertTrue(mixed_rows["total"]["mixed"])
+        self.assertEqual([d["foreign_fuel"] for d in mixed_rows["days"] if d["day"] in ("2026-05-03", "2026-05-05")], [0, 1],
+                         "a foreign day is marked and never added to the home-currency daily fuel")
+
+    def test_euro_only_and_usd_only_keep_their_own_totals(self):
+        eur = summary()
+        self.assertEqual((eur["total"]["amount"], eur["total"]["currency"], eur["total"]["mixed"]), (51.72, "EUR", False))
+        usd = summary(fuel=[{**FUEL[0], "currency": "USD"}], currency="USD")
+        self.assertEqual((usd["total"]["amount"], usd["total"]["currency"], usd["total"]["mixed"]), (51.72, "USD", False))
+        self.assertEqual((usd["fuel"]["cost"], usd["fuel"]["currency"]), (50.0, "USD"))
+        self.assertEqual([d["foreign_fuel"] for d in usd["days"]], [0] * len(usd["days"]))
+
+    def test_a_missing_refuelling_currency_is_the_home_currency(self):
+        out = summary(fuel=[{**FUEL[0], "currency": None}])
+        self.assertEqual((out["total"]["amount"], out["fuel"]["currency"], out["total"]["mixed"]), (51.72, "EUR", False))
+
+    def test_a_zero_value_refuelling_is_a_confirmed_zero_not_mixed(self):
+        out = summary(fuel=[{**FUEL[0], "total": 0.0}])
+        self.assertEqual((out["fuel"]["cost"], out["total"]["amount"], out["total"]["mixed"]), (0.0, 1.72, False))
+
+    def test_a_mixed_previous_period_is_also_unavailable(self):
+        previous = summary(fuel=[{**FUEL[0], "currency": "USD"}])
+        current = summary()
+        self.assertEqual((current["total"]["amount"], previous["total"]["amount"]), (51.72, None))
+        self.assertEqual((current["total"]["state"], previous["total"]["state"]), ("priced", "mixed"))
 
 
 class CalendarEdges(unittest.TestCase):

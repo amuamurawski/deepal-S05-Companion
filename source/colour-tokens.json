@@ -1,5 +1,5 @@
 {
-  "_note": "Single source of the colours. Status colours: [R,G,B]. accents: the card's theme colour options (dark/light shade, text colour on it, hue shift and optional saturation for the baked green charging images). Edit here, then run npm run build; scripts/build-tokens.cjs writes them into the card and tests/test_accent_contrast.cjs checks readability.",
+  "_note": "Single source of the colours. Status colours: [R,G,B]. accents: the card's theme colour options (dark/light shade, text colour on it, hue shift and optional saturation for the baked green charging images). product: the fixed identity tone of a feature family ([dark R,G,B], [light R,G,B]); it never follows the selected accent. series: data-series colours as [light, dark] CSS colours (light-dark pairs). Edit here, then run npm run build; scripts/build-tokens.cjs writes them into the card, the panel, the Costs page and the Control Center.",
   "ok": [
     52,
     211,
@@ -20,6 +20,51 @@
     173,
     255
   ],
+  "product": {
+    "charge": [
+      [45, 212, 170],
+      [13, 148, 118]
+    ],
+    "climate": [
+      [96, 165, 250],
+      [37, 99, 235]
+    ],
+    "heat": [
+      [251, 146, 60],
+      [204, 92, 16]
+    ],
+    "security": [
+      [129, 161, 234],
+      [67, 97, 190]
+    ],
+    "finance": [
+      [167, 139, 250],
+      [109, 77, 220]
+    ],
+    "service": [
+      [236, 138, 96],
+      [190, 90, 50]
+    ],
+    "neutral": [
+      [148, 163, 184],
+      [90, 100, 115]
+    ],
+    "health": [
+      [52, 211, 153],
+      [16, 150, 100]
+    ]
+  },
+  "series": {
+    "drive": ["#2457c5", "#82acff"],
+    "parked": ["#8793a1", "#8693a5"],
+    "fuel": ["#6d3fd1", "#b79cff"],
+    "free": ["#087f5b", "#34e5a4"],
+    "paid": ["#2457c5", "#82acff"],
+    "unpriced": ["#a85a06", "#ffcb66"],
+    "missing": ["#8b949e", "#7d8590"]
+  },
+  "scrim": "rgba(0,0,0,.6)",
+  "shadow": "0 24px 60px rgba(0,0,0,.5)",
   "accents": [
     {
       "id": "green",

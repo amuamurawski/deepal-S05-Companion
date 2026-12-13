@@ -15,4 +15,37 @@ for (const a of accents) {
 }
 assert.strictEqual(accents[0].id, "green", "the first accent is the default and must be green");
 assert.deepStrictEqual(problems, [], "\n" + problems.join("\n"));
+
+// Shared switch (source/companion-shared.css): the knob and track are non-text UI, so each pair needs 3:1.
+// The knob follows the theme text colour when off and the accent ink when on; the track mixes 49% text into the card.
+const css = fs.readFileSync("source/companion-shared.css", "utf8");
+assert.ok(css.includes("background:var(--cp-sw-knob,var(--primary-text-color,#fff))"), "the off knob uses the adaptive token");
+assert.ok(css.includes("background:var(--cp-sw-knob-on,var(--cp-ink))"), "the on knob uses the accent ink");
+const builder = fs.readFileSync("scripts/build-tokens.cjs", "utf8");
+assert.ok(builder.includes("--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);"), "the knob tokens come from the shared builder");
+assert.ok(builder.includes("var(--cp-track-mix,49%)"), "the track uses the measured 49% mix");
+// The Control Center draws its own switch (.ccsw); the Alert Center uses the same markup. It must use the same two tokens.
+const cc = fs.readFileSync("custom_components/deepal_companion/frontend/companion-control-center.js", "utf8");
+const ccOff = cc.match(/\.ccsw \.sw::after\{[^}]*\}/), ccOn = cc.match(/\.ccsw input:checked\+\.sw::after\{[^}]*\}/);
+assert.ok(ccOff && ccOff[0].includes("background:var(--cp-sw-knob,"), "the Control Center off knob uses the adaptive token");
+assert.ok(ccOn && ccOn[0].includes("background:var(--cp-sw-knob-on,"), "the Control Center on knob uses the accent ink");
+assert.ok(!/\.ccsw [^}]*background:#fff/.test(cc), "no Control Center knob keeps a fixed white");
+const MIX = .49, SW_LIGHT_TEXT = [33, 33, 33], SW_DARK_TEXT = [225, 225, 225], SW_LIGHT_CARD = [255, 255, 255], SW_DARK_CARD = [28, 28, 30];
+const mixed = (fg, bg) => fg.map((v, i) => Math.round(v * MIX + bg[i] * (1 - MIX)));
+const switchProblems = [], off = {};
+for (const [theme, text, card] of [["light", SW_LIGHT_TEXT, SW_LIGHT_CARD], ["dark", SW_DARK_TEXT, SW_DARK_CARD]]) {
+  const track = mixed(text, card);
+  off[theme] = {knob: ratio(text, track), track: ratio(track, card)};
+  for (const [what, got] of [["knob / off track", off[theme].knob], ["off track / card", off[theme].track]]) {
+    if (got < 3) switchProblems.push(theme + ": " + what + " is " + got.toFixed(2) + ":1, needs 3:1");
+  }
+  for (const a of accents) {
+    const got = ratio(theme === "dark" ? a.ink : a.inkLight, theme === "dark" ? a.dark : a.light);
+    if (got < 3) switchProblems.push(a.id + " " + theme + ": on knob / accent is " + got.toFixed(2) + ":1, needs 3:1");
+  }
+}
+assert.deepStrictEqual(switchProblems, [], "\n" + switchProblems.join("\n"));
+const worstOn = Math.min(...accents.map((a) => Math.min(ratio(a.ink, a.dark), ratio(a.inkLight, a.light))));
 console.log("Accent contrast test passed (" + accents.length + " colours).");
+console.log("Switch contrast: OFF knob " + off.light.knob.toFixed(2) + ":1 light / " + off.dark.knob.toFixed(2) + ":1 dark; " +
+  "track " + off.light.track.toFixed(2) + ":1 light / " + off.dark.track.toFixed(2) + ":1 dark; worst ON " + worstOn.toFixed(2) + ":1.");

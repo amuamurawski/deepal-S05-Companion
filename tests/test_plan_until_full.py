@@ -239,17 +239,21 @@ class Permissions(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_invalid_input_sends_nothing(self):
-        for data in ({**DATA, "start_time": "25:00"}, {**DATA, "end_time": "23:10"}, {**DATA, "enabled": "yes"}, {**DATA, "until_full": "x"}):
+        # The minimum is 5 minutes: 4 is invalid, 5 is valid (see test_charge_plan_policy.py).
+        for data in ({**DATA, "start_time": "25:00"}, {**DATA, "end_time": "23:04"}, {**DATA, "enabled": "yes"}, {**DATA, "until_full": "x"}):
             error, calls = run_set(FakeUser(True, True), data)
             self.assertIsInstance(error, ValueError, data)
             self.assertEqual(calls, [])
 
-    def _no_end(self, data, entities=None, module=True):
+    def _no_end(self, data, entities=None, module=True, fail=False, reply=()):
         """Run a no-end save on an EV (no Until full switch) with a stand-in for Deepal Alternative's schedule function."""
         sent, logged = [], []
 
         async def fake_set(coordinator, vehicle, start, end, enabled, tz, **kw):
             sent.append((vehicle.car_id, start, end, enabled, tz))
+            if fail:
+                raise RuntimeError("the car refused the plan")
+            return reply
         names = ("custom_components", "custom_components.deepal", "custom_components.deepal.charge_schedule")
         saved = {name: sys.modules.get(name) for name in names}
         for name in names:
@@ -283,7 +287,20 @@ class Permissions(unittest.TestCase):
         self.assertEqual(result, {"ok": True})
         self.assertEqual(calls, [])
         self.assertEqual(sent, [("car", "0010", None, True, "GMT+01:00")])
-        self.assertEqual(logged, [("service", {"service": "deepal.set_charge_schedule", "entities": [], "data": {"enabled": True, "start_time": "00:10", "end_time": ""}})])
+        self.assertEqual(logged, [("service", {"service": "deepal.set_charge_schedule", "entities": [], "data": {"enabled": True, "start_time": "00:10", "end_time": "", "result": "accepted"}})])
+
+    def test_ev_log_keeps_the_strategy_deepal_reports(self):
+        result, _calls, _sent, logged = self._no_end({"start_time": "00:10", "enabled": True, "no_end": True}, reply=("add-plan", "GMT+01:00"))
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(logged[0][1]["data"], {"enabled": True, "start_time": "00:10", "end_time": "", "result": "accepted",
+                                               "strategy": "add-plan", "time_zone": "GMT+01:00"})
+
+    def test_ev_failed_save_is_logged_as_failed_and_raised(self):
+        result, _calls, sent, logged = self._no_end({"start_time": "00:10", "enabled": True, "no_end": True}, fail=True)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual([(event, fields["data"]["result"]) for event, fields in logged], [("service", "failed")])
+        self.assertIn("the car refused the plan", logged[0][1]["data"]["error"])
 
     def test_ev_no_end_ignores_an_end_time_that_is_too_close(self):
         result, calls, sent, _ = self._no_end({"start_time": "00:10", "end_time": "00:20", "enabled": True, "no_end": True})
@@ -298,6 +315,7 @@ class Permissions(unittest.TestCase):
     def test_no_end_is_refused_on_a_car_with_the_until_full_switch(self):
         result, calls, sent, _ = self._no_end({"start_time": "23:00", "enabled": True, "no_end": True}, entities=ENTITIES)
         self.assertIsInstance(result, ValueError)
+        self.assertEqual(str(result), "This car uses the Until full switch instead.")
         self.assertEqual((calls, sent), ([], []))
 
     def test_no_end_needs_a_start_time_and_a_deepal_that_supports_it(self):

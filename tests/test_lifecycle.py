@@ -164,6 +164,41 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.runtime.config["charge_spike_jump"] = bad
             self.assertEqual(self.runtime.spike_jump(), 20)
 
+    async def test_frontend_files_are_registered_with_cache_headers(self):
+        """Versioned frontend URLs may be cached; the static path must ask Home Assistant for the cache header."""
+        self.assertTrue(await integration.async_setup(self.hass, {}))
+        self.assertEqual(len(self.hass.static_paths), 1)
+        self.assertIs(self.hass.static_paths[0][2], True, "cache_headers is enabled for the versioned frontend path")
+
+    async def test_r19_summary_sensor_survives_a_storage_failure(self):
+        """R-19: a failed archive read must not escape setup or the update task, and the last value stays."""
+        sensor_module = importlib.import_module("companion_lifecycle.sensor")
+        class Runtime:
+            vehicle = "car"
+            entry = types.SimpleNamespace(title="Car")
+            hass = self.hass
+            def __init__(self):
+                self.fail = True
+                self.calls = 0
+            async def summary_values(self):
+                self.calls += 1
+                if self.fail:
+                    raise OSError("storage read failed")
+                return {"sessions": 2, "battery_kwh": 10.0, "cost": 5.0, "unpriced": 0}
+        runtime = Runtime()
+        sensor = sensor_module.CompanionSensor(runtime, "sessions")
+        sensor.hass = self.hass
+        sensor.async_on_remove = lambda fn: None
+        await sensor.async_added_to_hass()  # a storage failure at setup must not stop the platform
+        await asyncio.sleep(0.05)
+        self.assertIsNone(getattr(sensor, "_attr_native_value", None))
+        sensor._attr_native_value = 7
+        await sensor._update()  # a failure during an update must not escape the task
+        self.assertEqual(sensor._attr_native_value, 7, "the last good value is kept")
+        runtime.fail = False
+        await sensor._update()
+        self.assertEqual(sensor._attr_native_value, 2, "the next update recovers")
+
     async def test_registered_fuel_sensor_without_a_state_still_means_plug_in_hybrid(self):
         self.assertTrue(await integration.async_setup(self.hass, {}))
         self.assertTrue(await integration.async_setup_entry(self.hass, self.entry))

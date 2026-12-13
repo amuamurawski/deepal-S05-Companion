@@ -50,7 +50,12 @@ module.exports = async page => {
   const ev = s => page.evaluate(s);
   const failures = [];
   const check = async (name, run) => {
-    try { await run(); } catch (error) { failures.push(name + ': ' + String(error.message).split('\n')[0] + (Array.isArray(error.actual) ? ' ' + JSON.stringify(error.actual) : '')); }
+    console.log('IOS_CHECK', name);
+    let timer;
+    try {
+      await Promise.race([run(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('check timed out after 90 s')), 90000); })]);
+    } catch (error) { failures.push(name + ': ' + String(error.message).split('\n')[0] + (Array.isArray(error.actual) ? ' ' + JSON.stringify(error.actual) : '')); }
+    finally { clearTimeout(timer); }
     await ev(`${C}.closeSheet(false,false,true)`); await page.waitForTimeout(120);
   };
   const size = async (width, height = 844) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(300); };
@@ -430,7 +435,9 @@ module.exports = async page => {
   await check('BF-004 card preview', async () => {
     await open('card', '.cc-sheet .canon');
     await page.waitForFunction(`!!${q('.cc-sheet .canon')}.shadowRoot.querySelector('deepal-companion-card')`, null, { timeout: 10000 });
-    assert.deepEqual(await ev(`(()=>{const s=getComputedStyle(${q('.cc-sheet .canon')}.shadowRoot.querySelector('deepal-companion-card').shadowRoot.querySelector('ha-card'));return ['ink-keep','accent-keep','muted-keep','track-mix'].map(n=>s.getPropertyValue('--cp-'+n).trim())})()`), ['100%', '100%', '100%', '22%'], 'the preview is the real card');
+    /* 49 % is the measured switch track (3.11:1 light / 4.14:1 dark, DEVELOPMENT_CHANGELOG 2026-12-10): the token
+       was raised from 22 % so the off track stays visible in both themes. The preview must carry the card's values. */
+    assert.deepEqual(await ev(`(()=>{const s=getComputedStyle(${q('.cc-sheet .canon')}.shadowRoot.querySelector('deepal-companion-card').shadowRoot.querySelector('ha-card'));return ['ink-keep','accent-keep','muted-keep','track-mix'].map(n=>s.getPropertyValue('--cp-'+n).trim())})()`), ['100%', '100%', '100%', '49%'], 'the preview is the real card');
   });
 
   /* BF-018: the chart hints name the input the device has, and follow a change. */

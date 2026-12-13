@@ -1,0 +1,144 @@
+"""The one Companion Charge Plan policy at the execution boundary (plan_health.set_plan).
+
+All vehicle services are mocked; nothing is sent to a car.
+"""
+import asyncio
+import sys
+import types
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from test_plan_health import plan_health
+
+# The permission constant set_plan imports lazily, as Home Assistant provides it.
+for name in ("homeassistant.auth", "homeassistant.auth.permissions", "homeassistant.auth.permissions.const"):
+    sys.modules.setdefault(name, types.ModuleType(name))
+sys.modules["homeassistant.auth.permissions.const"].POLICY_CONTROL = "control"
+
+INFO = {"entities": {"switch": "switch.plan", "start": "time.plan_start", "end": "time.plan_end",
+                     "full": "switch.plan_full"},
+        "times": {"start": "07:00", "end": "07:20"}, "plan": {}, "coordinator": None, "car_id": None}
+
+
+class Permissions:
+    def __init__(self, allow=True):
+        self.allow = allow
+
+    def check_entity(self, entity, policy):
+        return self.allow
+
+
+class User:
+    is_admin = False
+
+    def __init__(self, allow=True):
+        self.permissions = Permissions(allow)
+
+
+def doubles(allow=True):
+    calls, state = [], SimpleNamespace(state="on", attributes={})
+
+    async def call(domain, service, data, blocking=True, context=None):
+        calls.append((domain, service, data))
+
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda entity: state), services=SimpleNamespace(async_call=call))
+    return hass, User(allow), calls
+
+
+async def save(data, allow=True, info=None):
+    hass, user, calls = doubles(allow)
+    runtime = SimpleNamespace(plan_log=None)
+    with patch.object(plan_health, "plan_info", lambda runtime: info or INFO):
+        await plan_health.set_plan(hass, runtime, user, data, None)
+    return calls
+
+
+class PlanPolicy(unittest.IsolatedAsyncioTestCase):
+    async def test_a_stored_window_shorter_than_the_policy_can_always_be_switched_off(self):
+        info = {**INFO, "times": {"start": "07:00", "end": "07:03"}}
+        calls = await save({"start_time": "07:00", "end_time": "07:03", "enabled": False}, info=info)
+        self.assertEqual(calls, [("deepal", "set_charge_schedule",
+                                  {"start_time": "07:00", "end_time": "07:03", "enabled": False})])
+
+    async def test_until_full_plan_uses_the_transport_end_only(self):
+        # The service needs an end; the car keeps its Until full switch. Start + 8 h is never a user value.
+        calls = await save({"start_time": "07:00", "enabled": False, "until_full": True})
+        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "15:00", "enabled": False})
+        self.assertEqual(calls[1][0], "switch", "the Until full switch follows its own value")
+
+    async def test_start_only_disable_uses_the_transport_end_only(self):
+        info = {**INFO, "entities": {key: value for key, value in INFO["entities"].items() if key != "full"}}
+        calls = await save({"start_time": "23:30", "enabled": False, "no_end": True}, info=info)
+        self.assertEqual(calls, [("deepal", "set_charge_schedule",
+                                  {"start_time": "23:30", "end_time": "07:30", "enabled": False})])
+
+    async def test_a_fixed_window_never_uses_the_fallback(self):
+        calls = await save({"start_time": "07:00", "end_time": "09:00", "enabled": True})
+        self.assertEqual(calls[0][2]["end_time"], "09:00")
+
+    async def test_a_five_minute_plan_is_valid(self):
+        calls = await save({"start_time": "07:00", "end_time": "07:05", "enabled": True})
+        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "07:05", "enabled": True})
+
+    async def test_four_minutes_is_refused_with_the_minimum_message(self):
+        with self.assertRaises(ValueError) as raised:
+            await save({"start_time": "07:00", "end_time": "07:04", "enabled": True})
+        self.assertIn("at least 5 minutes", str(raised.exception))
+
+    async def test_equal_times_have_their_own_message(self):
+        with self.assertRaises(ValueError) as raised:
+            await save({"start_time": "07:00", "end_time": "07:00", "enabled": True})
+        self.assertIn("different from the start time", str(raised.exception))
+
+    async def test_an_overnight_window_is_valid(self):
+        calls = await save({"start_time": "23:50", "end_time": "00:20", "enabled": True})
+        self.assertEqual(calls[0][2]["end_time"], "00:20")
+
+    async def test_the_longest_window_is_1435_minutes(self):
+        calls = await save({"start_time": "00:00", "end_time": "23:55", "enabled": True})
+        self.assertEqual(calls[0][2]["end_time"], "23:55")
+
+    async def test_1436_minutes_is_refused(self):
+        with self.assertRaises(ValueError) as raised:
+            await save({"start_time": "00:00", "end_time": "23:56", "enabled": True})
+        self.assertIn("at most 1435 minutes", str(raised.exception))
+
+    async def test_until_full_needs_no_end_and_no_duration_check(self):
+        calls = await save({"start_time": "07:00", "end_time": "07:01", "enabled": True, "until_full": True})
+        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "07:01", "enabled": True})
+        self.assertEqual(calls[1], ("switch", "turn_on", {"entity_id": "switch.plan_full"}))
+
+    async def test_disabling_an_endless_plan_sends_the_transport_end(self):
+        info = {**INFO, "entities": {k: v for k, v in INFO["entities"].items() if k != "full"}}
+        calls = await save({"start_time": "07:00", "end_time": "", "enabled": False, "no_end": True}, info=info)
+        self.assertEqual(calls, [("deepal", "set_charge_schedule",
+                                  {"start_time": "07:00", "end_time": "15:00", "enabled": False})])
+
+    async def test_entity_control_permission_is_still_enforced(self):
+        with self.assertRaises(PermissionError):
+            await save({"start_time": "07:00", "end_time": "08:00", "enabled": True}, allow=False)
+
+
+class ClockText(unittest.TestCase):
+    """DR-10: only HH:MM gets a gap, whichever caller asks."""
+
+    def test_malformed_clock_text_has_no_gap(self):
+        for start, end in (("24:00", "01:00"), ("7:00", "08:00"), ("07:60", "08:00"),
+                           ("", "08:00"), (None, "08:00"), (700, "08:00"), ("07:00", None)):
+            with self.subTest(start=start, end=end):
+                self.assertIsNone(plan_health.plan_gap(start, end))
+                self.assertEqual(plan_health.plan_window_error(start, end), "Choose a start and end time")
+
+    def test_real_times_still_work(self):
+        self.assertEqual(plan_health.plan_gap("23:50", "00:20"), 30)
+        self.assertEqual(plan_health.plan_gap("07:00", "07:05"), 5)
+        self.assertEqual(plan_health.plan_window_error("07:00", "07:05"), "")
+
+    def test_the_transport_end_is_never_a_shown_end(self):
+        described = plan_health.describe_plan("on", "07:00", None, "on", [], True)
+        self.assertIsNone(described["end"], "Until full shows no end, so start + 8 h cannot appear as one")
+
+
+if __name__ == "__main__":
+    unittest.main()

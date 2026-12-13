@@ -37,6 +37,10 @@ Images of a black Deepal S05 used as the hero and dashboard images. They were cr
 AI image generator and are released under the same GPLv3 licence as the project’s own artwork.
 They depict a real vehicle model; Deepal and Changan names and designs remain the property of their owners.
 
+## Drag and drop (SortableJS)
+
+- **SortableJS 1.15.7**, All contributors to Sortable: `custom_components/deepal_companion/frontend/sortable.min.js` is the unmodified minified library, distributed under the **MIT** licence. The copyright and licence notice is in `custom_components/deepal_companion/licenses/Sortable-MIT.txt` and is shipped inside the integration folder. It is used for the drag-and-drop order of card sections, buttons, tiles and Overview widgets.
+
 ## Trademarks
 
 Deepal, Changan and related names are trademarks of their respective owners. This project is independent and

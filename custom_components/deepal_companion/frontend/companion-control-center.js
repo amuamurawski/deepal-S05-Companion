@@ -4,24 +4,41 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.1&rev=20261208-05";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.1&rev=20261208-05";
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.1&rev=20261208-05";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.2&rev=20261213-02";
+import { carLogGroup } from "./companion-car-log.js?v=2.1.2&rev=20261213-02";
+import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.2&rev=20261213-02";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
-/* Keep in step with source/colour-tokens.json (the card's single colour source; dark and light shades). */
-const ACCENTS = {
-  green: [[52, 211, 153], [52, 211, 153]], blue: [[0, 145, 255], [0, 92, 190]], violet: [[160, 105, 255], [105, 35, 210]],
-  amber: [[255, 191, 0], [200, 120, 0]], rose: [[255, 50, 125], [205, 15, 95]], cyan: [[0, 200, 235], [0, 115, 140]],
-  lime: [[130, 225, 0], [95, 155, 0]], coral: [[255, 99, 71], [205, 65, 40]], orange: [[255, 145, 0], [200, 100, 0]],
-};
+/* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
+   Do not edit here; edit the token file and run npm run build. */
+/*accentcopy:begin*/const ACCENTS = {
+  "green": [[52, 211, 153], [52, 211, 153]],
+  "blue": [[0, 145, 255], [0, 92, 190]],
+  "violet": [[160, 105, 255], [105, 35, 210]],
+  "amber": [[255, 191, 0], [200, 120, 0]],
+  "rose": [[255, 50, 125], [205, 15, 95]],
+  "cyan": [[0, 200, 235], [0, 115, 140]],
+  "lime": [[130, 225, 0], [95, 155, 0]],
+  "coral": [[255, 99, 71], [200, 55, 20]],
+  "orange": [[255, 140, 0], [190, 84, 0]],
+};/*accentcopy:end*/
 /* Fixed product colours (dark, light): the identity of a feature family, independent of the selected accent and of the
    semantic ok/warn/bad colours. The accent stays for primary actions, selection, switches and focus. */
-const PRODUCT = {
-  charge: [[45, 212, 170], [13, 148, 118]], climate: [[96, 165, 250], [37, 99, 235]], heat: [[251, 146, 60], [204, 92, 16]],
-  security: [[129, 161, 234], [67, 97, 190]], finance: [[167, 139, 250], [109, 77, 220]], service: [[236, 138, 96], [190, 90, 50]],
-  neutral: [[148, 163, 184], [90, 100, 115]], health: [[52, 211, 153], [16, 150, 100]],
-};
+/*product:begin*/const PRODUCT = {
+  charge: [[45, 212, 170], [13, 148, 118]],
+  climate: [[96, 165, 250], [37, 99, 235]],
+  heat: [[251, 146, 60], [204, 92, 16]],
+  security: [[129, 161, 234], [67, 97, 190]],
+  finance: [[167, 139, 250], [109, 77, 220]],
+  service: [[236, 138, 96], [190, 90, 50]],
+  neutral: [[148, 163, 184], [90, 100, 115]],
+  health: [[52, 211, 153], [16, 150, 100]],
+};/*product:end*/
+/* The Overview's movable widget groups in factory order. The ids are stable: they never come from a translated name, a DOM
+   index or a position, so a saved layout survives languages, updates and re-renders. */
+const WIDGET_IDS = ["kpis", "agenda", "energy", "precondition", "charging", "sessions", "activity", "alerts", "maintenance", "location"];
+const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Vehicle location" };
+const FLEXIBLE_WIDGETS = ["energy", "precondition", "charging", "sessions", "activity"];
 const STATUS_TEXT = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
 const STATUS_TONE = { ok: "ok", due_soon: "warn", due: "warn", overdue: "bad", setup_required: "off", unavailable: "off", disabled: "off" };
 const CAT_ICON = { security: "mdi:shield-check-outline", charging: "mdi:ev-station", others: "mdi:alert-outline" };
@@ -53,7 +70,7 @@ const STYLE = `
 :host{display:block;color:var(--primary-text-color);color-scheme:var(--deepal-scheme,dark)}
 /* The accent is the Companion accent (--ds-ac, set on this element by the panel's palette or by build()); it drives the
    gauge, the switches, the call-to-action buttons and the selected states, never a fixed green. */
-:host{--cc-ac-rgb:var(--ds-ac,52,211,153);--cc-ac:rgb(var(--cc-ac-rgb));--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-accent:var(--cc-ac);--cp-accent-text:color-mix(in srgb,var(--cc-ac) var(--cp-accent-keep,100%),var(--primary-text-color));--cp-on-edge:color-mix(in srgb,var(--cc-ac) var(--cp-edge-keep,100%),var(--primary-text-color));--cc-ink:var(--cp-ink);--cc-track:var(--cp-track,color-mix(in srgb,var(--primary-text-color,#fff) 22%,transparent));--cc-line:var(--cp-off-line,var(--divider-color))}
+:host{--cc-ac-rgb:var(--ds-ac,52,211,153);--cc-ac:rgb(var(--cc-ac-rgb));--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-accent:var(--cc-ac);--cp-accent-text:color-mix(in srgb,var(--cc-ac) var(--cp-accent-keep,100%),var(--primary-text-color));--cp-on-edge:color-mix(in srgb,var(--cc-ac) var(--cp-edge-keep,100%),var(--primary-text-color));--cc-ink:var(--cp-ink);--cc-track:var(--cp-track,color-mix(in srgb,var(--primary-text-color,#fff) 49%,transparent));--cc-line:var(--cp-off-line,var(--divider-color))}
 .cc{--pad:16px;--gap:12px;--wpad:14px;--wr:16px;max-width:1600px;margin:0 auto;padding:0 0 28px;font-size:14px}
 .cc *{box-sizing:border-box}
 .cc-sheet{box-sizing:border-box}
@@ -185,9 +202,9 @@ const STYLE = `
 .ccsw{position:relative;display:block;flex:none;width:var(--cp-sw-w,44px);height:var(--cp-sw-h,24px);cursor:pointer;touch-action:manipulation}
 .ccsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;z-index:1}
 .ccsw .sw{--k:var(--cp-sw-k,20px);position:absolute;inset:0;display:block;border-radius:999px;background:var(--cc-track);box-shadow:inset 0 0 0 1px var(--cc-line);transition:background-color .22s ease,box-shadow .22s ease}
-.ccsw .sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--k)) / 2);left:calc((var(--cp-sw-h,24px) - var(--k)) / 2);width:var(--k);height:var(--k);border-radius:999px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease}
+.ccsw .sw::after{content:"";position:absolute;top:calc((var(--cp-sw-h,24px) - var(--k)) / 2);left:calc((var(--cp-sw-h,24px) - var(--k)) / 2);width:var(--k);height:var(--k);border-radius:999px;background:var(--cp-sw-knob,var(--primary-text-color,#fff));box-shadow:0 1px 3px rgba(0,0,0,.35);transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease}
 .ccsw input:checked+.sw{background:var(--cc-ac);box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)}
-.ccsw input:checked+.sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--k) - var(--cp-sw-h,24px) + var(--cp-sw-k,20px)))}
+.ccsw input:checked+.sw::after{transform:translateX(calc(var(--cp-sw-w,44px) - var(--k) - var(--cp-sw-h,24px) + var(--cp-sw-k,20px)));background:var(--cp-sw-knob-on,var(--cp-ink))}
 .ccsw:active .sw{--k:calc(var(--cp-sw-k,20px) + 5px)}
 .ccsw input:disabled+.sw{opacity:.45}
 .ccsw input:focus-visible+.sw{outline:2px solid var(--cc-ac);outline-offset:2px}
@@ -241,18 +258,25 @@ const STYLE = `
 .cat small{font-size:11.5px;line-height:1.45;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .cat em{font-style:normal;font-size:11px;font-weight:600;color:var(--cc-ac);margin-top:auto}
 .dock{display:none}
-.cc-veil{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.6);backdrop-filter:blur(2px)}
+/* One sheet layer for every window: the veil fades in, the sheet rises a few pixels, and both leave the same way. The
+   layer is kept mounted (and blocking) until the exit transition has finished. */
+.cc-veil{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:var(--cp-scrim);backdrop-filter:blur(2px);overscroll-behavior:contain;opacity:0;transition:opacity var(--cc-sheet-t,.24s) cubic-bezier(.22,.8,.24,1)}
+.cc-veil[data-open]{opacity:1}
+.cc-veil[data-closing]{pointer-events:auto}
 .cc-veil[hidden]{display:none}
-.cc-sheet{display:flex;flex-direction:column;width:min(720px,100%);max-height:min(92dvh,1040px);min-height:0;border:1px solid var(--divider-color);border-radius:20px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden}
+.cc-sheet{display:flex;flex-direction:column;width:min(720px,100%);max-height:min(92dvh,1040px);min-height:0;border:1px solid var(--divider-color);border-radius:20px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:var(--cp-shadow);overflow:hidden;opacity:0;transition:opacity var(--cc-sheet-t,.24s) cubic-bezier(.22,.8,.24,1)} /* only the opacity changes: the window is laid out exactly where it stays, so a pointer gesture never starts against a moving target */
+.cc-veil[data-open] .cc-sheet{opacity:1}
+.cc-veil[data-closing] .cc-sheet{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.cc-veil,.cc-sheet{transition:none}}
 .cc-sheet[data-size=compact]{width:min(480px,100%)}
 .cc-sheet[data-size=wide]{width:min(1100px,100%)}
 .cc-sheet[data-size=task]{width:min(800px,100%)}
 .cc-sheet[data-size=full]{width:min(1420px,100%);height:min(92dvh,1040px)}
 .cc-sheet .sh{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--divider-color);flex:none}
 .cc-sheet{--tone-rgb:var(--cc-ac-rgb);background:radial-gradient(90% 60% at 0% 0%,rgba(var(--tone-rgb),.08),transparent 70%),var(--card-background-color)}
-.cc-sheet[data-tone=charge]{--tone-rgb:var(--pc-charge,45,212,170)}.cc-sheet[data-tone=climate]{--tone-rgb:var(--pc-climate,96,165,250)}.cc-sheet[data-tone=heat]{--tone-rgb:var(--pc-heat,251,146,60)}
-.cc-sheet[data-tone=security]{--tone-rgb:var(--pc-security,129,161,234)}.cc-sheet[data-tone=finance]{--tone-rgb:var(--pc-finance,167,139,250)}.cc-sheet[data-tone=service]{--tone-rgb:var(--pc-service,236,138,96)}
-.cc-sheet[data-tone=neutral]{--tone-rgb:var(--pc-neutral,148,163,184)}.cc-sheet[data-tone=health]{--tone-rgb:var(--pc-health,52,211,153)}
+.cc-sheet[data-tone=charge]{--tone-rgb:var(--pc-charge)}.cc-sheet[data-tone=climate]{--tone-rgb:var(--pc-climate)}.cc-sheet[data-tone=heat]{--tone-rgb:var(--pc-heat)}
+.cc-sheet[data-tone=security]{--tone-rgb:var(--pc-security)}.cc-sheet[data-tone=finance]{--tone-rgb:var(--pc-finance)}.cc-sheet[data-tone=service]{--tone-rgb:var(--pc-service)}
+.cc-sheet[data-tone=neutral]{--tone-rgb:var(--pc-neutral)}.cc-sheet[data-tone=health]{--tone-rgb:var(--pc-health,52,211,153)}
 :host{--cc-attn:245,158,11}:host([data-scheme=light]){--cc-attn:200,110,0}
 .cc-sheet[data-tone=attention]{--tone-rgb:var(--cc-attn)}.cc-sheet[data-tone=attention-bad]{--tone-rgb:var(--ds-bad,248,113,113)}
 /* Health overview */
@@ -263,13 +287,17 @@ const STYLE = `
 .hz-ring svg{width:100%;height:100%;filter:drop-shadow(0 0 14px rgba(var(--h),.35))}
 .hz-track{fill:none;stroke:rgba(var(--h),.14);stroke-width:10}
 .hz-arc{fill:none;stroke:rgb(var(--h));stroke-width:10;stroke-linecap:round}
-.hz-mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:3px;text-align:center}
-.hz-mid>ha-icon{--mdc-icon-size:24px;color:var(--secondary-text-color);margin-bottom:1px}
+.hz-mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:2px;text-align:center}
+.hz-mid>ha-icon{--mdc-icon-size:20px;color:var(--secondary-text-color)}
 .hz-ring[data-tone=warn] .hz-mid>ha-icon,.hz-ring[data-tone=bad] .hz-mid>ha-icon{color:rgb(var(--h))}
 .hz-mid span{font-size:12px;color:var(--secondary-text-color)}
-.hz-mid b{display:inline-flex;align-items:center;gap:5px;max-width:132px;font-size:15px;line-height:1.2;font-weight:750;text-wrap:balance;color:rgb(var(--h))}
+.hz-mid b{display:inline-flex;align-items:center;gap:5px;max-width:132px;font-size:15px;line-height:1.15;font-weight:750;text-wrap:balance;color:rgb(var(--h))}
 .hz-mid b ha-icon{--mdc-icon-size:18px}
-.hz-mid small{max-width:124px;font-size:10.5px;line-height:1.25;text-wrap:balance;color:var(--secondary-text-color)}
+/* The ring keeps its text inside the inner circle by geometry: a wider line leaves each corner further out, so the
+   summary stays in a narrower column and wraps instead of reaching the ring. With a two-line status word the last line
+   used to poke out by a few pixels on narrow phones. */
+.hz-mid small{max-width:112px;font-size:10.5px;line-height:1.2;text-wrap:balance;color:var(--secondary-text-color)}
+@media(max-width:360px){.hz-ring{width:208px;height:208px}.hz-mid small{font-size:10px}}
 .hz-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .hz-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:38px;padding:4px 10px 4px 8px;border-radius:12px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025)}
 .hz-gi{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:rgba(var(--pc-health,52,211,153),.12);color:rgb(var(--pc-health,52,211,153))}
@@ -316,7 +344,7 @@ const STYLE = `
 .at-t{display:grid;gap:5px;min-width:0;padding-left:6px}
 .at-t h3{font-size:18px;font-weight:750;letter-spacing:-.01em;margin:0}
 .at-t p{margin:0;font-size:13.5px;line-height:1.5;color:var(--secondary-text-color)}
-.cc-sheet .at-go{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px 0 16px;border:0;border-radius:12px;background:rgb(var(--a));color:#1b1206;font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.cc-sheet .at-go{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px 0 16px;border:0;border-radius:12px;background:rgb(var(--a));color:var(--cp-ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
 .at-go ha-icon{--mdc-icon-size:18px}
 .cc-sheet .at-ack{grid-column:1/-1;justify-self:end;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 16px;border:1px solid var(--cc-line);border-radius:12px;background:transparent;color:var(--primary-text-color);font:inherit;font-size:13.5px;font-weight:650;cursor:pointer}.at-ack:disabled{opacity:.6}.at-ack ha-icon{--mdc-icon-size:18px}
 .at-ok{display:flex;align-items:center;gap:10px;padding:18px;border-radius:16px;border:1px solid var(--cc-line);color:rgb(var(--ds-ok,52,211,153));font-weight:600}
@@ -391,8 +419,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .kpi-ico ha-icon{--mdc-icon-size:21px}
 .kpi[data-tone=warn] .kpi-ico{background:rgba(var(--ds-warn,250,204,21),.14);color:rgb(var(--ds-warn,250,204,21))}
 .kpi[data-tone=bad] .kpi-ico{background:rgba(var(--ds-bad,248,113,113),.14);color:rgb(var(--ds-bad,248,113,113))}
-.kpi[data-tone=finance] .kpi-ico{background:rgba(var(--pc-finance,167,139,250),.15);color:rgb(var(--pc-finance,167,139,250))}
-.kpi[data-k=service]:not([data-tone]) .kpi-ico{background:rgba(var(--pc-service,236,138,96),.15);color:rgb(var(--pc-service,236,138,96))}
+.kpi[data-tone=finance] .kpi-ico{background:rgba(var(--pc-finance),.15);color:rgb(var(--pc-finance))}
+.kpi[data-k=service]:not([data-tone]) .kpi-ico{background:rgba(var(--pc-service),.15);color:rgb(var(--pc-service))}
 .kpi small{display:block;font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .kpi-main{display:grid;gap:1px;flex:1;min-width:0}
 .kpi-top{font-size:12px}
@@ -430,6 +458,15 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .seg button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.18);color:var(--cc-ac);box-shadow:inset 0 0 0 1px rgba(var(--cc-ac-rgb),.25)}
 /* Energy Insights */
 .en-ctl{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+/* The applied custom range keeps the shared date-range look even before that module's own stylesheet is in this root
+   (a saved range is painted on the first load, before anyone opens the calendar): one row, one 34 px square edit button
+   with its 18 px icon in the middle. */
+.en-dr{width:100%;min-width:0}
+.en-dr .dr-row{display:flex;align-items:center;gap:10px;width:100%;min-width:0;box-sizing:border-box;padding:8px 10px;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-soft);color:var(--primary-text-color)}
+.en-dr .dr-row>.dr-cal{flex:none;color:var(--cc-ac)}
+.en-dr .dr-row>b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.en-dr .dr-row>button{flex:none;display:grid;place-items:center;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;box-sizing:border-box;border:1px solid var(--cc-line);border-radius:9px;background:transparent;color:var(--secondary-text-color);cursor:pointer}
+.en-dr .dr-row>button svg{display:block}
 .hero2{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .hero b{font-size:44px}
 .hero em{font-size:18px;color:var(--primary-text-color);font-weight:650}
@@ -484,8 +521,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .qa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .qa{display:grid;gap:3px;align-content:start;padding:11px 12px;border-radius:13px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
 .qa-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:5px}
-.qa-top>ha-icon{--mdc-icon-size:18px;display:grid!important;place-items:center;width:34px;height:34px;border-radius:10px;background:rgba(var(--pc-neutral,148,163,184),.12);color:var(--secondary-text-color)}
-.qa[data-on=true] .qa-top>ha-icon{background:rgba(var(--pc-security,121,173,255),.15);color:rgb(var(--pc-security,121,173,255))}
+.qa-top>ha-icon{--mdc-icon-size:18px;display:grid!important;place-items:center;width:34px;height:34px;border-radius:10px;background:rgba(var(--pc-neutral),.12);color:var(--secondary-text-color)}
+.qa[data-on=true] .qa-top>ha-icon{background:rgba(var(--pc-security),.15);color:rgb(var(--pc-security))}
 .qa strong{font-size:13px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
 .qa small{font-size:11px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .ccsw{width:44px;height:44px;display:grid;align-items:center}
@@ -530,7 +567,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .w-pre .wd span{height:24px;font-size:10.5px;border-radius:6px}
   .w-pre .nr-facts{font-size:15px;white-space:nowrap}
   .w-pre .nr-top .chip{font-size:10px;padding:2px 7px}
-  .w-pre .foot .note{flex:1 1 100%}
+  .w-pre .foot .note{flex:1 1 auto;min-width:0}
   .kpi{position:relative;align-items:flex-start;flex-direction:column;gap:6px;padding:11px}
   .kpi>.chip{position:absolute;top:10px;right:10px}
   .kpi-top{font-size:11px}
@@ -569,9 +606,12 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 @media(max-width:700px){
   .cc{--gap:12px;padding-bottom:calc(var(--dock-h) + 14px + var(--safe-bottom))}
   .cc-page h2,.cc-page p{display:block}
-  .cc-page{padding:2px 2px 12px;flex-wrap:nowrap}
+  .cc-page{padding:2px 2px 12px;flex-wrap:wrap;gap:10px 14px}
+  .cc-page>div{min-width:0}
   .cc-page h2{font-size:28px}
   .cc-page p{font-size:12px}
+  .cc-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}
+  .cc-actions .cc-select{flex:0 1 140px;min-width:0;max-width:100%;text-overflow:ellipsis}
   .cc-actions .ghost span{display:none}
   .cc-actions .ghost{width:40px;justify-content:center;padding:8px}
   .kpis .kpi[data-k]{display:flex}
@@ -583,10 +623,9 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .chip-health span{font-size:12px}
   .chip-health .hc-l{display:none}
   .chip-attn{padding:6px 10px;min-height:36px}
-  .cc-actions{flex-wrap:nowrap}
   .dock button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.15)}
 }
-@media(max-width:360px){.cc-page{flex-wrap:wrap;gap:8px}.cc-page>div{min-width:0}.cc-page h2{font-size:24px}.cc-actions{flex-wrap:wrap}}
+@media(max-width:360px){.cc-page{gap:8px}.cc-page h2{font-size:24px}}
 @media(prefers-reduced-motion:reduce){.gauge .g-arc{transition:none}}
 /* ===== Overlay host ===== */
 .cc-veil{padding:16px}
@@ -617,9 +656,9 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .sr{position:relative;width:min(300px,78vw);aspect-ratio:1}
 .sr svg{display:block;width:100%;height:100%}
 .sr-seg{fill:rgba(var(--rgb-primary-text-color,255,255,255),.09)}
-.sr-seg.on{fill:rgb(var(--pc-charge,45,212,170));opacity:var(--o,1);filter:drop-shadow(0 0 3px rgba(var(--pc-charge,45,212,170),.35))}
+.sr-seg.on{fill:rgb(var(--pc-charge));opacity:var(--o,1);filter:drop-shadow(0 0 3px rgba(var(--pc-charge),.35))}
 .sr-mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:2px;pointer-events:none}
-.sr-mid ha-icon{--mdc-icon-size:34px;color:rgb(var(--pc-charge,45,212,170));margin-bottom:6px}
+.sr-mid ha-icon{--mdc-icon-size:34px;color:rgb(var(--pc-charge));margin-bottom:6px}
 .sr-mid b{font-size:64px;line-height:1;font-weight:780;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
 .sr-mid b i{font-style:normal;font-size:40px;letter-spacing:-.02em;margin-left:2px}
 .sr-mid span{font-size:15px;color:var(--secondary-text-color)}
@@ -628,16 +667,16 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ct-lim{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:4px}
 .ct-lim span{font-size:15px;font-weight:700}
 .ct-lim b{font-size:17px;font-weight:750;font-variant-numeric:tabular-nums}
-.rng.ct-rng{--cc-ac:rgb(var(--pc-charge,45,212,170))}
-.rng.ct-rng::-webkit-slider-runnable-track{height:8px;background:linear-gradient(90deg,rgb(var(--pc-charge,45,212,170)) var(--p),rgba(var(--rgb-primary-text-color,255,255,255),.12) var(--p))}
-.rng.ct-rng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge,45,212,170),.45),0 2px 8px rgba(0,0,0,.4)}
-.rng.ct-rng::-moz-range-progress{background:rgb(var(--pc-charge,45,212,170))}
-.rng.ct-rng::-moz-range-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge,45,212,170),.45)}
+.rng.ct-rng{--cc-ac:rgb(var(--pc-charge))}
+.rng.ct-rng::-webkit-slider-runnable-track{height:8px;background:linear-gradient(90deg,rgb(var(--pc-charge)) var(--p),rgba(var(--rgb-primary-text-color,255,255,255),.12) var(--p))}
+.rng.ct-rng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45),0 2px 8px rgba(0,0,0,.4)}
+.rng.ct-rng::-moz-range-progress{background:rgb(var(--pc-charge))}
+.rng.ct-rng::-moz-range-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45)}
 .ct-presets{padding:5px;gap:5px;border-radius:16px}
 .ct-presets button{min-height:46px;border-radius:12px;font-size:15px;font-weight:650}
 .ct-presets button[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.16);color:var(--primary-text-color);box-shadow:inset 0 0 0 2px var(--cc-ac)}
 .ct-info{display:flex;align-items:flex-start;gap:12px;margin:0;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.03);font-size:13.5px;line-height:1.5}
-.ct-info ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge,45,212,170))}
+.ct-info ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge))}
 .ct-info[data-tone=warn]{border-color:rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.07)}
 .ct-info[data-tone=warn] ha-icon{color:rgb(var(--ds-warn,250,204,21))}
 .ct-info[data-tone=bad]{border-color:rgba(var(--ds-bad,248,113,113),.35);background:rgba(var(--ds-bad,248,113,113),.07)}
@@ -645,14 +684,17 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ct-info[data-tone=off] ha-icon{color:var(--secondary-text-color)}
 .ct-link{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:14px;border:1px solid transparent;background:transparent;font:inherit;color:inherit;text-align:left}
 .ct-link:hover{border-color:var(--cc-line)}
-.ct-link>ha-icon:first-child{--mdc-icon-size:20px;color:rgb(var(--pc-charge,45,212,170))}
+.ct-link>ha-icon:first-child{--mdc-icon-size:20px;color:rgb(var(--pc-charge))}
 .ct-link span{flex:1;min-width:0;font-size:13.5px;font-weight:650}
 .ct-link small{display:block;font-size:12px;font-weight:400;color:var(--secondary-text-color)}
 .ct-link>ha-icon:last-child{--mdc-icon-size:18px;color:var(--secondary-text-color)}
 .cc-sheet[data-kind=charge] .sh-foot{border-top:0;background:transparent;padding-top:4px}
+/* The footer sits on the bottom edge and already carries the safe-area inset: the body adds no second gap below
+   the last row, so Cancel and Save target stay close to the content on a phone. */
+.cc-sheet[data-kind=charge] .sh-body{padding-bottom:12px}
 @media(max-width:700px){.sr{width:min(250px,70vw)}.sr-mid b{font-size:52px}.sr-mid b i{font-size:32px}.ct-presets button{min-height:42px;font-size:14px;padding:4px}}
 /* ===== Schedule editor ===== */
-.se{display:grid;gap:12px;--se-cool:var(--pc-climate,96,165,250);--se-neutral:var(--ds-ok,52,211,153);--se-warm:var(--pc-heat,251,146,60)}
+.se{display:grid;gap:12px;--se-cool:var(--pc-climate);--se-neutral:var(--ds-ok,52,211,153);--se-warm:var(--pc-heat)}
 .se-name{display:flex;align-items:center;gap:14px;margin:0}
 .se-name span{flex:none;font-size:13px;color:var(--secondary-text-color)}
 .se-name input,.se-tile input{flex:1;min-width:0;font:inherit;color:inherit;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-soft);padding:10px 12px;font-size:14px;color-scheme:var(--deepal-scheme,dark)}
@@ -686,14 +728,14 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .se-pm ha-icon{--mdc-icon-size:20px}
 .se-trng{grid-column:2/-1}
 /* One fixed temperature scale (cool, comfortable, warm) along the whole track; the part above the value is dimmed. */
-.rng.se-trng::-webkit-slider-runnable-track{background:linear-gradient(90deg,transparent calc(var(--p) + .1%),color-mix(in srgb,var(--card-background-color,#1e1e1e) 72%,transparent) calc(var(--p) + .1%)),linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%)}
+.rng.se-trng::-webkit-slider-runnable-track{background:linear-gradient(90deg,transparent calc(var(--p) + .1%),color-mix(in srgb,var(--card-background-color) 72%,transparent) calc(var(--p) + .1%)),linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%)}
 .rng.se-trng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--se-tone,var(--se-cool)),.5),0 2px 8px rgba(0,0,0,.4)}
 .rng.se-trng::-moz-range-track{background:linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%);opacity:.35}
 .rng.se-trng::-moz-range-progress{background:transparent}
-.se-dur .se-ico{color:rgb(var(--pc-charge,45,212,170))}
+.se-dur .se-ico{color:rgb(var(--pc-charge))}
 .se-dur{grid-template-columns:auto auto minmax(0,1fr) auto}
-.rng.se-drng{--cc-ac:rgb(var(--pc-charge,45,212,170))}
-.rng.se-drng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge,45,212,170),.45),0 2px 8px rgba(0,0,0,.4)}
+.rng.se-drng{--cc-ac:rgb(var(--pc-charge))}
+.rng.se-drng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45),0 2px 8px rgba(0,0,0,.4)}
 .se-pill{min-width:84px;padding:8px 12px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);text-align:center;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
 .se-cmf{grid-template-columns:auto minmax(0,1fr);align-items:start}
 .se-cmf>strong{align-self:center}
@@ -703,8 +745,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cmf-g.mid{padding:0 18px;border-left:1px solid var(--cc-line);border-right:1px solid var(--cc-line)}
 .cmf-g>span{font-size:12.5px;color:var(--secondary-text-color)}
 .cmf-g>div{display:flex;gap:10px}
-.cmf{--c:var(--pc-heat,251,146,60);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:64px;height:60px;padding:0;border-radius:16px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color);transition:background .2s,border-color .2s,color .2s}
-.cmf.cool{--c:var(--pc-climate,96,165,250)}
+.cmf{--c:var(--pc-heat);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:64px;height:60px;padding:0;border-radius:16px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color);transition:background .2s,border-color .2s,color .2s}
+.cmf.cool{--c:var(--pc-climate)}
 .cmf[aria-pressed=true]{border-color:rgba(var(--c),.7);background:rgba(var(--c),.14);color:rgb(var(--c))}
 .cmf .ci{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cmf .ci .k{fill:currentColor;stroke:none}
@@ -725,30 +767,66 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .se-name{flex-direction:column;align-items:stretch;gap:6px}
   .cc-sheet[data-kind=schedule-edit] .sh-foot .btn1,.cc-sheet[data-kind=schedule-edit] .sh-foot .btn2{font-size:13.5px;padding:8px 10px;white-space:nowrap}
 }
-/* Preconditioning widget: next run, then the schedules with their own switches (no analogue clock) */
-.w-pre .w-head{align-items:center}
-.nr2{display:grid;gap:8px;padding:12px 14px;border-radius:14px;border:1px solid var(--cc-line);background:rgba(var(--pc-climate,96,165,250),.06)}
-.nr2-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--secondary-text-color)}
-.nr2-main{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.nr2-main b{font-size:24px;font-weight:740;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.nr2-cal{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color);padding:0}
-.nr2-cal ha-icon{--mdc-icon-size:19px}
-.nr2-facts{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:13px;font-weight:600}
-.nr2-facts span{display:inline-flex;align-items:center;gap:6px}
-.nr2-facts ha-icon{--mdc-icon-size:17px;color:rgb(var(--pc-climate,96,165,250))}
-.nr2-facts .nr2-name{font-weight:400;color:var(--secondary-text-color);margin-left:auto}
-.nr2-empty strong{font-size:13.5px;font-weight:600}
-.sq-list{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;min-width:0}
-.sq{display:flex;align-items:center;gap:12px;min-width:0;min-height:46px;padding:4px 2px;border-bottom:1px solid var(--cc-line)}
-.sq:last-child{border-bottom:0}
-.sq-t{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px}
-.sq-t b{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
-.sq-t small{min-width:0;font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}
-.sq[data-on=false] .sq-t b{color:var(--secondary-text-color)}
+/* Preconditioning widget: header status, one Next Run surface, structured schedule rows, the protection bar */
+.w-pre .w-head{align-items:center;gap:10px}
+.w-pre{padding:12px;gap:12px}
+.w-pre .foot{border-top:1px solid var(--cc-line);padding-top:12px;gap:8px 10px}
+.w-pre .w-ico{color:rgb(var(--pc-climate));background:rgba(var(--pc-climate),.15)}
+.pre-stat{display:flex;align-items:center;gap:6px;margin:2px 0 0;font-size:11.5px;line-height:1.2;font-weight:500;color:var(--secondary-text-color);min-width:0;overflow-wrap:anywhere}
+.pdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--secondary-text-color);opacity:.6}
+.pre-stat[data-tone=ok] .pdot{background:rgb(var(--ds-ok));opacity:1}
+.pre-stat[data-tone=warn] .pdot{background:rgb(var(--ds-warn));opacity:1}
+.pre-stat[data-tone=bad] .pdot{background:rgb(var(--ds-bad));opacity:1}
+.pre-stat[data-tone=info] .pdot{background:rgb(var(--ds-info));opacity:1}
+.w-pre[data-climate=on] .pre-fan{animation:pre-spin 2.6s linear infinite}
+.w-pre[data-climate=on] .pre-stat[data-tone=ok] .pdot{animation:pre-pulse 1.8s ease-in-out infinite}
+@keyframes pre-spin{to{transform:rotate(360deg)}}
+@keyframes pre-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+@media(prefers-reduced-motion:reduce){.w-pre .pre-fan,.w-pre .pdot{animation:none!important}}
+.nr2{display:grid;gap:6px;min-height:92px;box-sizing:border-box;padding:12px;border-radius:14px;border:1px solid var(--cc-line);background:rgba(var(--pc-climate),.06)}
+.nr2-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.nr-k{font-size:10.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--secondary-text-color)}
+.nr2-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;min-width:0;min-height:30px}
+.nr2-main .pill{flex:none;white-space:nowrap}
+.nr-time2{font-size:20px;font-weight:720;letter-spacing:-.01em;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
+.nr-time2.nr-clock{font-size:26px;letter-spacing:-.02em}
+.nr-time2.nr-say{flex:1 1 60%;font-size:17px;font-weight:650;line-height:1.35;letter-spacing:0;color:var(--secondary-text-color)}
+.nr-sub{margin:0;min-height:16px;font-size:12px;line-height:16px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.sq-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+.sq{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft)}
+.sq-t{flex:1;min-width:0;display:grid;gap:2px}
+.sq-time{font-size:23px;font-weight:720;letter-spacing:-.01em;line-height:1.15;font-variant-numeric:tabular-nums}
+.sq-t small{min-width:0;font-size:11.5px;line-height:1.3;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.sq[data-on=false] .sq-time{color:var(--secondary-text-color)}
+.sq[data-expired=true] .sq-time{color:var(--secondary-text-color)}
+.pre-prot{display:grid;gap:8px;box-sizing:border-box;width:100%;padding:12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.pp-top{display:flex;align-items:center;gap:8px;min-width:0}
+.pp-ico{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:rgb(var(--ds-ok))}
+.pp-lab{flex:1;min-width:0;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.pp-val{flex:none;display:inline-flex;align-items:baseline;gap:4px;font-size:14px;font-weight:720;font-variant-numeric:tabular-nums;color:rgb(var(--ds-ok))}
+.pp-lim{font-size:13px;font-weight:650;letter-spacing:0;text-transform:none;color:inherit}
+.pp-bar{position:relative;display:block;height:5px;border-radius:999px;background:color-mix(in srgb,var(--secondary-text-color) 22%,transparent);overflow:hidden}
+.pp-bar i{display:block;height:100%;border-radius:999px;background:rgb(var(--ds-ok))}
+.pre-prot[data-state=blocked] .pp-ico,.pre-prot[data-state=blocked] .pp-val{color:rgb(var(--ds-warn))}
+.pre-prot[data-state=blocked] .pp-bar i{background:rgb(var(--ds-warn))}
+.pre-prot[data-state=off] .pp-ico,.pre-prot[data-state=off] .pp-val{color:var(--secondary-text-color)}
+.pre-prot[data-state=off] .pp-bar i{background:var(--secondary-text-color)}
+.pre-prot:focus-visible{outline:2px solid rgb(var(--cc-ac-rgb));outline-offset:2px}
+/* master off: the configured level stays, its colour does not claim an active policy. Only the bar fill is painted; the
+   icon keeps a transparent background, so a neutral shield stays a shield and never becomes a filled square. */
+.w-pre[data-master=off] .pp-ico{color:var(--secondary-text-color);background:none}
+.w-pre[data-master=off] .pp-bar i{background:var(--secondary-text-color)}
+/* Master switch off: a neutral, quieter widget, never a blanket opacity. The switches stay visible and usable. */
+.w-pre[data-master=off]{background:var(--card-background-color)}
+.w-pre[data-master=off] .w-ico{color:var(--secondary-text-color);background:color-mix(in srgb,var(--secondary-text-color) 12%,transparent)}
+.w-pre[data-master=off] .w-title h3,.w-pre[data-master=off] .nr-time2,.w-pre[data-master=off] .sq[data-inactive=true] .sq-time{color:var(--secondary-text-color)}
+.w-pre[data-master=off] .nr2{background:var(--cc-soft);border-color:var(--cc-line)}
+.w-pre[data-master=off] .sq[data-inactive=true] small{opacity:.85}
+.w-pre[data-master=off] .pre-fan,.w-pre[data-master=off] .pdot{animation:none}
 /* ===== Charge plan editor ===== */
 .pe{display:grid;gap:12px}
-.pe-card{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--cc-line);background:rgba(var(--pc-charge,45,212,170),.06)}
-.pe-ico{color:rgb(var(--pc-charge,45,212,170))}
+.pe-card{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--cc-line);background:rgba(var(--pc-charge),.06)}
+.pe-ico{color:rgb(var(--pc-charge))}
 .pe-t{flex:1;min-width:0;display:grid;gap:2px}
 .pe-t strong{font-size:15px}
 .pe-t small{font-size:12.5px;color:var(--secondary-text-color)}
@@ -759,11 +837,11 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cd-scope .cd-count{flex:none;white-space:nowrap}
 .pe-end{flex-direction:column;align-items:stretch;justify-content:center;gap:2px}.pe-endrow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.pe-endrow>input,.pe-endrow>.pe-full{flex:1;min-width:0}
 .pe-full{display:inline-flex;align-items:center;gap:8px;font-size:19px;font-weight:700;min-height:34px}
-.pe-full ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge,45,212,170))}
+.pe-full ha-icon{--mdc-icon-size:22px;color:rgb(var(--pc-charge))}
 .pe-fullbtn{flex:none;min-height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--cc-line);background:var(--cc-soft);font:inherit;font-size:12.5px;font-weight:650;color:var(--secondary-text-color)}
 .pe-fullbtn[aria-pressed=true]{background:rgba(var(--cc-ac-rgb),.18);border-color:rgba(var(--cc-ac-rgb),.5);color:var(--primary-text-color)}
 .pe-bar{position:relative;height:16px;border-radius:999px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden;margin-top:4px}
-.pe-bar i{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,rgba(var(--pc-charge,45,212,170),.75),rgb(var(--pc-charge,45,212,170)))}
+.pe-bar i{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,rgba(var(--pc-charge),.75),rgb(var(--pc-charge)))}
 .pe-bar em{position:absolute;top:0;bottom:0;width:24px;margin-left:-24px;background:linear-gradient(90deg,transparent,rgba(var(--rgb-primary-text-color,255,255,255),.08))}
 .pe-bar.off i{background:rgba(var(--rgb-primary-text-color,255,255,255),.22)}
 .pe-k2{margin-top:-4px}
@@ -783,8 +861,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .en-tabs button ha-icon{--mdc-icon-size:17px}
 .en-tabs button[aria-pressed=true],.en-period button[aria-pressed=true]{background:var(--cc-ac);color:var(--cc-ink);box-shadow:none}
 .en-kpis2{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.kpi2{--k:var(--pc-charge,45,212,170);display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:linear-gradient(150deg,rgba(var(--k),.08),transparent 60%),rgba(var(--rgb-primary-text-color,255,255,255),.025);min-width:0}
-.kpi2[data-tone=finance]{--k:var(--pc-finance,167,139,250)}.kpi2[data-tone=ok]{--k:var(--ds-ok,52,211,153)}.kpi2[data-tone=neutral]{--k:var(--pc-neutral,148,163,184)}
+.kpi2{--k:var(--pc-charge);display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;border:1px solid var(--cc-line);background:linear-gradient(150deg,rgba(var(--k),.08),transparent 60%),rgba(var(--rgb-primary-text-color,255,255,255),.025);min-width:0}
+.kpi2[data-tone=finance]{--k:var(--pc-finance)}.kpi2[data-tone=ok]{--k:var(--ds-ok,52,211,153)}.kpi2[data-tone=neutral]{--k:var(--pc-neutral)}
 .kpi2 .kpi2-ico{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:13px;background:rgba(var(--k),.14);color:rgb(var(--k))}
 .kpi2-ico ha-icon{--mdc-icon-size:22px}
 .kpi2>div{display:grid;gap:1px;min-width:0}
@@ -830,8 +908,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cl-hist .ed-row{min-height:48px}.cl-hrow{display:flex!important;align-items:center;gap:10px;min-width:0}.cl-hrow>ha-icon{--mdc-icon-size:20px;flex:none;color:var(--secondary-text-color)}.cl-hrow>span{display:grid;gap:2px;min-width:0}
 .en-step{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:11px;border:1px solid var(--divider-color);min-height:38px}
 .en-step b{min-width:150px;text-align:center;font-size:12.5px;font-weight:650;font-variant-numeric:tabular-nums}
-.en-stepb{display:grid;place-items:center;width:36px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--primary-text-color);cursor:pointer}
-.en-stepb:disabled{opacity:.35;cursor:default}.en-stepb ha-icon{--mdc-icon-size:20px}
+.en-stepb{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--primary-text-color);cursor:pointer}
+.en-stepb:disabled{opacity:.35;cursor:default}.en-stepb ha-icon{--mdc-icon-size:18px}
 .en-stepb:focus-visible,.en-tlink:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
 .en-view{margin-left:auto}.en-view button{display:grid;place-items:center;min-width:36px;padding:4px 8px}.en-view ha-icon{--mdc-icon-size:18px}
 .en-table-wrap{overflow-x:auto;border:1px solid var(--cc-line);border-radius:12px;flex:1 1 auto}
@@ -871,7 +949,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet .hz-area>summary .hz-sb{flex:none}.cc-sheet .hz-sb[data-status=warning]{color:rgb(var(--cc-attn));background:rgba(var(--cc-attn),.15)}.cc-sheet .hz-sb[data-status=error]{color:rgb(var(--ds-bad,248,113,113));background:rgba(var(--ds-bad,248,113,113),.15)}.cc-sheet .hz-sb[data-status=none],.cc-sheet .hz-sb[data-status=disabled],.cc-sheet .hz-sb[data-status=not_applicable]{color:var(--secondary-text-color);background:rgba(var(--rgb-primary-text-color,255,255,255),.07)}
 .en2 .en-foot .ghost{gap:7px}
 .en-empty{display:grid;justify-items:center;gap:10px;padding:56px 20px;border-radius:18px;border:1px dashed var(--cc-line);text-align:center;color:var(--secondary-text-color)}
-.en-empty>ha-icon{--mdc-icon-size:40px;color:rgb(var(--pc-neutral,148,163,184))}
+.en-empty>ha-icon{--mdc-icon-size:40px;color:rgb(var(--pc-neutral))}
 .en-empty strong{font-size:16px;color:var(--primary-text-color)}
 .en-empty span{max-width:420px;font-size:13px}
 .sd{display:grid;gap:14px;max-width:880px;margin:0 auto;width:100%}
@@ -993,7 +1071,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ag-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;min-width:0}
 .ag-item{display:flex;align-items:center;gap:10px;min-width:0;min-height:52px;padding:8px 12px;border:1px solid var(--cc-line);border-radius:14px;background:var(--cc-soft);text-align:left;font:inherit;color:inherit;cursor:pointer}
 .ag-item:hover{border-color:rgba(var(--cc-ac-rgb),.4)}
-.ag-ico{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:10px;background:rgba(var(--pc-neutral,148,163,184),.14);color:rgb(var(--pc-neutral,148,163,184))}
+.ag-ico{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:10px;background:rgba(var(--pc-neutral),.14);color:rgb(var(--pc-neutral))}
 .ag-ico ha-icon{--mdc-icon-size:18px}
 .ag-item[data-tone=climate] .ag-ico{background:rgba(var(--pc-climate),.14);color:rgb(var(--pc-climate))}
 .ag-item[data-tone=charge] .ag-ico{background:rgba(var(--pc-charge),.14);color:rgb(var(--pc-charge))}
@@ -1006,8 +1084,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .ag-t em{font-style:normal;font-size:11px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .ag-t .sk{height:14px}
 .ag-qa{display:grid;grid-template-columns:repeat(4,minmax(78px,1fr));gap:8px;min-width:0}
-.ag-qa .qa{--qt:var(--pc-neutral,148,163,184);position:relative;display:grid;justify-items:center;align-content:center;gap:5px;box-sizing:border-box;width:auto;min-width:0;min-height:72px;padding:10px 6px;border:1px solid rgba(var(--qt),.3);border-radius:14px;background:rgba(var(--qt),.1);color:var(--primary-text-color);font:inherit;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease,scale .2s ease}
-.ag-qa .qa[data-tone=climate]{--qt:var(--pc-climate,96,165,250)}.ag-qa .qa[data-tone=schedule]{--qt:var(--pc-finance,167,139,250)}.ag-qa .qa[data-tone=charge]{--qt:var(--pc-charge,45,212,170)}.ag-qa .qa[data-tone=service]{--qt:var(--pc-service,236,138,96)}
+.ag-qa .qa{--qt:var(--pc-neutral);position:relative;display:grid;justify-items:center;align-content:center;gap:5px;box-sizing:border-box;width:auto;min-width:0;min-height:72px;padding:10px 6px;border:1px solid rgba(var(--qt),.3);border-radius:14px;background:rgba(var(--qt),.1);color:var(--primary-text-color);font:inherit;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease,scale .2s ease}
+.ag-qa .qa[data-tone=climate]{--qt:var(--pc-climate)}.ag-qa .qa[data-tone=schedule]{--qt:var(--pc-finance)}.ag-qa .qa[data-tone=charge]{--qt:var(--pc-charge)}.ag-qa .qa[data-tone=service]{--qt:var(--pc-service)}
 .ag-qa .qa ha-icon{--mdc-icon-size:24px;color:rgb(var(--qt))}
 .ag-qa .qa span{position:static;width:auto;height:auto;overflow:visible;clip:auto;white-space:normal;font-size:12.5px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
 .ag-qa .qa:hover{border-color:rgba(var(--qt),.55);background:rgba(var(--qt),.16)}
@@ -1019,7 +1097,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 @container cc (max-width:719px){.w-agenda{gap:8px}.ag-head h3{font-size:11.5px}.ag-list{grid-template-columns:1fr;gap:6px}.ag-item{min-height:44px;padding:5px 10px;gap:9px;border-radius:12px}.ag-ico{width:28px;height:28px;border-radius:9px}.ag-ico ha-icon{--mdc-icon-size:16px}.ag-t{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex:1}.ag-t small{font-size:12px;flex:0 1 auto}.ag-t b{font-size:13.5px;flex:0 1 auto;min-width:0;max-width:62%;text-align:right}.ag-t em{display:none}.ag-t .sk{width:40%!important}.ag-qa{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.ag-qa .qa{min-height:64px;padding:8px 4px}.ag-qa .qa span{font-size:11.5px}}
 /* narrow phones: a long label keeps its words whole and the value moves under it; the view switches wrap instead of cutting */
 @container cc (max-width:479px){.ag-t{flex-wrap:wrap;row-gap:0;min-width:0}.ag-t b{max-width:100%;margin-left:auto}.ag-t small{overflow-wrap:break-word}}
-@container cc (max-width:719px){.en-ctl{flex-wrap:wrap}.en-ctl .seg{flex:1 1 auto;grid-auto-columns:minmax(max-content,1fr)}}
+@container cc (max-width:719px){.en-ctl{flex-wrap:wrap}.en-ctl .seg{flex:1 1 auto;min-width:0;grid-auto-columns:minmax(0,1fr)}.en-ctl .seg button{min-width:0;padding-left:6px;padding-right:6px}}
 @container cc (max-width:479px){.ag-qa{gap:4px}.ag-qa .qa{min-height:58px;gap:5px;padding:8px 1px;border-radius:12px;align-content:start}.ag-qa .qa ha-icon{--mdc-icon-size:19px}.ag-qa .qa span{font-size:10.5px;overflow-wrap:normal}.ag-qa .qa .qa-l{display:none}.ag-qa .qa .qa-s{display:block}}
 @container cc (max-width:359px){.ag-qa .qa span{font-size:9.5px;letter-spacing:-.01em}}
 .st-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -1039,19 +1117,28 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
    grid ≈ 42/26/32 %). The earlier stacked form put Preconditioning above Charging Control beside a two-row Energy
    widget, which stretched Energy to their combined height and left most of it empty. Heights stay natural (no fixed
    height anywhere); the row simply stretches the three to the tallest of them, so their edges line up. */
-.w-energy{grid-column:span 5}
-.w-pre{grid-column:span 3}
-.w-charge{grid-column:span 4}
-.w-sess,.w-activity{grid-column:span 6}
+.w-energy{grid-column:span var(--dspan,5)}
+.w-pre{grid-column:span var(--dspan,3)}
+.w-charge{grid-column:span var(--dspan,4)}
+.w-sess,.w-activity{grid-column:span var(--dspan,6)}
 .w-notify{grid-column:1/-1}
+.w-loc{grid-column:1/-1}
+.w-loc .loc-line{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.w-loc .loc-line:focus-visible{outline:2px solid rgb(var(--cc-ac-rgb));outline-offset:3px;border-radius:12px}
+.w-loc .loc-line .zico{display:grid;place-items:center;flex:none;width:36px;height:36px;min-height:0;border-radius:12px;background:rgba(var(--cc-ac-rgb),.16);color:rgb(var(--cc-ac-rgb))}
+.w-loc .loc-line .zico ha-icon{--mdc-icon-size:20px}
+.w-loc .loc-line .txt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.w-loc .loc-line b{font-size:15px;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+.w-loc .loc-line small{font-size:12px;line-height:1.35;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.w-loc .loc-line .chev{flex:none;--mdc-icon-size:20px;opacity:.55;color:var(--secondary-text-color)}
 .w-maint{grid-column:1/-1}
 .w-energy .en-plot{flex:1 1 auto;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;min-width:0}
 .w-energy .en-plot>.chart>svg{flex:none}
 .w-energy .en-plot>.empty{flex:1 1 auto;justify-content:center}
 .w-energy .cmb-alt{margin:0}
 .w-pre .foot,.w-charge .foot,.w-notify .foot,.w-activity .foot,.w-sess .foot{margin-top:auto}
-.w-sess{display:flex;flex-direction:column;gap:12px;--tone-rgb:var(--pc-charge,45,212,170)}
-.w-sess .w-ico{color:rgb(var(--pc-charge,45,212,170));background:rgba(var(--pc-charge,45,212,170),.15)}
+.w-sess{display:flex;flex-direction:column;gap:12px;--tone-rgb:var(--pc-charge)}
+.w-sess .w-ico{color:rgb(var(--pc-charge));background:rgba(var(--pc-charge),.15)}
 .w-sess .ss-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .w-sess .ss-stat{min-width:0;padding:10px 8px;border:1px solid var(--divider-color);border-radius:12px}
 .w-sess .ss-stat>span{display:block;font-size:11.5px;color:var(--secondary-text-color)}
@@ -1062,14 +1149,14 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-sess .ss-lrow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .w-sess .ss-lrow strong{display:block;font-size:14px}.w-sess .ss-lrow small{display:block;font-size:12px;color:var(--secondary-text-color)}
 .w-sess .ss-lnum{text-align:right}.w-sess .ss-lnum b{display:block;font-size:16px;font-variant-numeric:tabular-nums}
-.w-sess .ss-lnum small[data-state=free]{color:rgb(var(--pc-charge,45,212,170))}
+.w-sess .ss-lnum small[data-state=free]{color:rgb(var(--pc-charge))}
 .w-sess .ss-soc{position:relative;height:10px;border-radius:5px;background:rgba(var(--rgb-primary-text-color,255,255,255),.08);overflow:hidden}
-.w-sess .ss-soc i{position:absolute;top:0;bottom:0;left:0}.w-sess .ss-from{background:rgba(var(--pc-charge,45,212,170),.35)}.w-sess .ss-add{background:rgb(var(--pc-charge,45,212,170))}
+.w-sess .ss-soc i{position:absolute;top:0;bottom:0;left:0}.w-sess .ss-from{background:rgba(var(--pc-charge),.35)}.w-sess .ss-add{background:rgb(var(--pc-charge))}
 .w-sess .ss-socl{display:flex;justify-content:space-between;font-size:11.5px;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
 .w-sess .foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 /* Charging graphics are the fixed charging mint in every theme; the theme accent stays on the controls. */
-.w-charge .gauge .g-face{fill:rgba(var(--pc-charge,45,212,170),.07)}
-.w-charge .gauge .g-arc,.w-charge .gauge .g-tick.on{stroke:rgb(var(--pc-charge,45,212,170))}
+.w-charge .gauge .g-face{fill:rgba(var(--pc-charge),.07)}
+.w-charge .gauge .g-arc,.w-charge .gauge .g-tick.on{stroke:rgb(var(--pc-charge))}
 .w-charge .gauge-btn{margin-block:auto}
 /* §31: inside the shared row the Energy card is about 42 % wide, so its own blocks are tightened (the Energy workspace is
    unchanged): a slightly smaller hero, the two summary cards closer together, and the chart left at its natural aspect.
@@ -1077,6 +1164,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-energy{gap:6px}
 .w-energy .cmb{gap:8px}
 .w-energy .cmb .hero b{font-size:27px}
+.w-energy .cmb .hero-cost b{font-size:19px}
 .w-energy .cmb .hero small{font-size:11px}
 .w-energy .cmb-split{gap:8px}
 .w-energy .cmb-part{padding:8px 10px;border-radius:12px;gap:2px}
@@ -1091,7 +1179,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   /* §31: in the shared row the total sits beside the two summary cards instead of stacking three tall blocks; the
      "fuel bought, not consumed" note keeps its own line under the total, so nothing is hidden. */
   .w-energy .cmb{grid-template-columns:minmax(0,.95fr) minmax(0,1.15fr);align-items:center;column-gap:10px;row-gap:2px}
-  .w-energy .cmb>.hero{grid-column:1;grid-row:1}
+  .w-energy .cmb>.cmb-top{grid-column:1;grid-row:1}
   .w-energy .cmb>.cmb-split{grid-column:2;grid-row:1/span 2}
   .w-energy .cmb>.cmb-note{grid-column:1;grid-row:2}
   /* the three widgets' inner blocks lose a few pixels so the shared row lands in the compact band (no content removed) */
@@ -1124,10 +1212,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 @container wn (max-width:400px){.w-notify .qa-grid{grid-template-columns:minmax(0,1fr)}}
 @container wn (min-width:900px){.w-notify .qa-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container wn (min-width:700px){.w-notify .qa-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.w-notify .qat{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 12px;min-height:56px;height:auto;position:static;--qc:var(--pc-neutral,148,163,184)}
-.w-notify .qat[data-g=charge]{--qc:var(--pc-charge,45,212,170)}.w-notify .qat[data-g=security]{--qc:var(--pc-security,121,173,255)}
+.w-notify .qat{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 12px;min-height:56px;height:auto;position:static;--qc:var(--pc-neutral)}
+.w-notify .qat[data-g=charge]{--qc:var(--pc-charge)}.w-notify .qat[data-g=security]{--qc:var(--pc-security)}
 .w-notify .qat[data-g=tyres]{--qc:var(--ds-warn,250,204,21)}.w-notify .qat[data-g=warning]{--qc:var(--ds-bad,248,113,113)}
-.w-notify .qat[data-g=battery]{--qc:var(--pc-heat,251,146,60)}
+.w-notify .qat[data-g=battery]{--qc:var(--pc-heat)}
 .w-notify .qat-ico{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:rgba(var(--qc),.14);color:rgb(var(--qc));position:static}
 .w-notify .qat-ico ha-icon{--mdc-icon-size:18px}
 .w-notify .qat[data-on=false] .qat-ico{opacity:.6}
@@ -1139,7 +1227,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-notify .foot{row-gap:4px}.w-notify .foot .lnk{min-width:0;text-align:start}
 
 /* Energy period navigation: previous | label | next in three fixed columns */
-.en-step{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;gap:4px}
+.en-step{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;align-items:center;gap:4px}
 .en-step b{min-width:0;text-align:center;overflow-wrap:anywhere;line-height:1.2}
 @container cc (min-width:720px){.en-step{min-width:230px}}
 /* the selected Energy mode and period: the interaction accent, filled, with a ring so it reads on any surface */
@@ -1148,9 +1236,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 /* Combined (PHEV) */
 .cmb{display:grid;gap:10px}
 .cmb .hero b{font-size:34px}
+.cmb .hero[data-state=empty] b{font-size:20px}
 .cmb-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .cmb-part{display:grid;gap:3px;align-content:start;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft);min-width:0}
-.cmb-part[data-k=elec]{--k:var(--pc-charge,45,212,170)}.cmb-part[data-k=fuel]{--k:var(--ds-info,121,173,255)}
+.cmb-part[data-k=elec]{--k:var(--pc-charge)}.cmb-part[data-k=fuel]{--k:var(--ds-info,121,173,255)}
 .cmb-l{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary-text-color)}.cmb-l ha-icon{--mdc-icon-size:16px;color:rgb(var(--k))}
 .cmb-part b{font-size:20px;font-weight:720;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .cmb-part small{font-size:11.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
@@ -1158,6 +1247,46 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .chart .c-flag{fill:var(--c-unpriced)}
 .en-cmb{display:grid;gap:14px}.en-cmb .en-foot{display:flex;gap:8px;flex-wrap:wrap}
 @container cc (max-width:420px){.cmb-split{grid-template-columns:minmax(0,1fr)}}
+
+/* ===== Customize dashboard: inline editing, drag handles, lift and drop placeholder =====
+   Every editing colour follows the Companion accent (--cc-ac) and each widget keeps its own tone, so the placeholder,
+   the active handle and the lift follow the selected accent in dark and light themes; no fixed green is written here. */
+.cc-customize{color:var(--secondary-text-color)}
+.cc-customize:hover,.cc-customize:focus-visible{color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.12)}
+.cc-editbar{position:sticky;top:var(--cc-edit-top,0px);z-index:22;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 2px 12px;padding:7px 9px;border-radius:13px;border:1px solid rgba(var(--cc-ac-rgb),.42);background:color-mix(in srgb,var(--card-background-color) 90%,transparent);box-shadow:0 10px 24px -16px rgba(0,0,0,.6)}
+.cc-editbar[hidden]{display:none}
+.cc-editbar .eb-hint{display:inline-flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;color:var(--secondary-text-color)}
+.cc-editbar .eb-hint ha-icon{--mdc-icon-size:17px;color:var(--cc-ac);flex:none}
+.cc-editbar .eb-hint span{overflow-wrap:anywhere}
+.cc-editbar .eb-actions{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+.cc-editbar .eb-actions button{min-height:36px;padding:7px 12px;border-radius:10px;border:1px solid var(--divider-color);background:transparent;font:inherit;font-size:12.5px;font-weight:650}
+.cc-editbar .eb-actions button:hover{background:rgba(var(--rgb-primary-text-color,255,255,255),.05)}
+.cc-editbar .eb-actions .cta{border:0;background:var(--cc-ac);color:var(--cc-ink);padding:7px 14px}
+.cc-editbar .eb-actions .cta:disabled{opacity:.55}
+.cc-editing .cc-grid>.kpis{position:relative}
+.cc-editing .cc-grid .w-head,.cc-editing .cc-grid .ag-head{padding-right:46px}
+.cc-editing .cc-grid .kpis .kpi:last-child{padding-right:44px}
+.drag-handle{position:absolute;top:4px;right:4px;z-index:3;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:14px;background:transparent;color:var(--secondary-text-color);touch-action:none;cursor:grab}
+.drag-handle::before{content:"";position:absolute;inset:8px;border-radius:10px;border:1px solid var(--cc-line);background:color-mix(in srgb,var(--card-background-color) 90%,transparent);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.drag-handle::after{content:"";position:relative;width:12px;height:18px;background-image:radial-gradient(circle,currentColor 1.6px,transparent 1.7px);background-size:6px 6px;background-repeat:repeat}
+.drag-handle:hover::before,.drag-handle[data-active]::before{border-color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.14)}
+.drag-handle:hover,.drag-handle[data-active]{color:var(--cc-ac)}
+.drag-handle:active,.drag-handle[data-active]{cursor:grabbing}
+.drag-handle:focus-visible{outline:2px solid var(--cc-ac);outline-offset:2px}
+/* The floating copy the engine makes from the widget: the whole card — chart, icons, values, gradient, own tone and
+   radius — lifted above the dashboard, never a blank placeholder. The CSS scale property keeps the engine's own translate. */
+.cc-drag-ghost{opacity:1!important;border-radius:var(--wr);pointer-events:none;transition:scale .16s cubic-bezier(.2,.8,.25,1);box-shadow:0 30px 60px -22px rgba(0,0,0,.7),0 0 0 1px rgba(var(--cc-ac-rgb),.5)}
+/* The widget stays in the grid as the one destination: its own size and place, tinted in the accent, contents hidden. */
+.cc-drag-slot{background:rgba(var(--cc-ac-rgb),.1)!important;box-shadow:inset 0 0 0 2px rgba(var(--cc-ac-rgb),.5)!important}
+.cc-drag-slot>*{visibility:hidden}
+/* Phone: the destination is a compact accent line, so the list stays readable around the finger. The floating copy
+   already shows the widget; the empty card would only hide its neighbours. */
+.cc-grid[data-drag-compact] .cc-drag-slot{position:relative;height:36px!important;min-height:36px!important;max-height:36px!important;padding:0!important;overflow:hidden;border-color:transparent!important;background:transparent!important;box-shadow:none!important}
+.cc-grid[data-drag-compact] .cc-drag-slot>*{display:none}
+.cc-grid[data-drag-compact] .cc-drag-slot::after{content:"";position:absolute;left:8px;right:8px;top:50%;height:4px;margin-top:-2px;border-radius:999px;background:var(--cc-ac);box-shadow:0 0 0 4px rgba(var(--cc-ac-rgb),.16)}
+.cc-editing .cc-grid{touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.cc-grid[data-editing-drag]{cursor:grabbing}
+@media(prefers-reduced-motion:reduce){.cc-drag-ghost{transition:none;box-shadow:0 1px 2px rgba(0,0,0,.14)}}
 
 `;
 
@@ -1206,7 +1335,18 @@ class ControlCenter extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.data = {}; this.errors = {}; this.notices = {}; this.saving = {};
     this.view = "overview"; this.energyMode = null; this.period = "month";
+    /* The shared custom range (frontend/date-range.js): the applied window, its saved choice per workspace (insights for the
+       Overview, history for the Energy sheet) and the open calendar editor. */
+    this.custom = null; this.drOpen = false; this.drEditor = null; this.drSource = "insights"; this.drLoad = null;
+    this.prefLoaded = false; this.histPrefLoaded = false; this.keepRangeOnce = false;
+    /* the last custom dates each workspace applied (Custom opens them again after a preset) and a counter that drops a
+       saved choice which arrives after the user already chose something else */
+    this.lastCustom = { insights: null, history: null }; this.choiceSeq = 0;
     this.built = false; this.sheetOpen = false; this.sheetHandle = null; this.generation = 0; this.destroyed = false;
+    /* Personal widget order: the saved layout for this user and vehicle, and (while customizing) the editable draft. */
+    this.layout = this.normalizeLayout(null); this.layoutLoaded = false; this.edit = null; this.drag = null;
+    /* The ordering engine (SortableJS, lazily loaded) exists only while customizing; nothing of it runs outside. */
+    this.sortable = null; this.sortableLoad = null; this.sortFrame = 0; this.sortHandle = null;
   }
   set panel(value) { this.page = value; if (this.isConnected) this.build(); }
   get panel() { return this.page; }
@@ -1222,8 +1362,15 @@ class ControlCenter extends HTMLElement {
   connectedCallback() {
     this.build();
     this.watchConnection(); clearInterval(this.connPoll); this.connPoll = setInterval(() => this.watchConnection(), 5000);
-    if (!this.resizer && typeof ResizeObserver === "function") {
-      this.resizer = new ResizeObserver(() => { const narrow = this.narrow(); if (this.lastNarrow !== undefined && narrow !== this.lastNarrow && this.view === "overview") this.paint(); else this.queueFit(); this.lastNarrow = narrow; });
+    if (!this.resizer && !this.embedded && typeof ResizeObserver === "function") {
+      this.resizer = new ResizeObserver(() => { const narrow = this.narrow(), changed = this.lastNarrow !== undefined && narrow !== this.lastNarrow;
+        /* Record the width before any branch returns: an editing change used to leave the old width behind, so every later
+           notification looked like a new width and repainted the Overview again (a resize-notification loop). */
+        this.lastNarrow = narrow;
+        /* While customizing, a width change switches the active layout (mobile or desktop) unless a drag is running: the
+           active category is frozen during a drag, and the gesture finishes before the other layout is shown. */
+        if (this.edit?.active) { if (changed && !this.drag) { this.edit.category = narrow ? "mobile" : "desktop"; this.scheduleResizePaint(true); } else this.syncEditTop(); return; }
+        if (changed && this.view === "overview") this.scheduleResizePaint(false); else this.queueFit(); });
       this.resizer.observe(this);
     }
   }
@@ -1253,6 +1400,7 @@ class ControlCenter extends HTMLElement {
   build() {
     if (this.built || this.destroyed || !this.page) return;
     this.built = true;
+    if (this.embedded) return this.buildEmbedded();
     /* The panel's status line sits under the sheets, so while the Control Center is shown every status message (saving,
        saved, failed) is shown as a toast above them instead of the panel's own line (which keeps its state but is not shown,
        so one message never appears twice); destroy() restores it. */
@@ -1263,7 +1411,7 @@ class ControlCenter extends HTMLElement {
     this.paintAccent();
     this.productColours();
     this.shadowRoot.innerHTML = '<style data-cc-style></style><div class="cc"><header class="cc-head">' + this.headMarkup()
-      + '</header><main class="cc-body" tabindex="-1"></main></div><div class="cc-veil" hidden></div>'
+      + '</header><div class="cc-editbar" role="toolbar" hidden></div><main class="cc-body" tabindex="-1"></main></div><div class="cc-veil" hidden></div>'
       + '<nav class="dock" aria-label="' + escape(this.t("Control Center")) + '">' + this.dockMarkup() + '</nav>';
 
     this.styleInk = null; this.paintStyle();
@@ -1272,13 +1420,35 @@ class ControlCenter extends HTMLElement {
     this.shadowRoot.addEventListener("change", event => this.onChange(event));
     this.shadowRoot.addEventListener("input", event => { if (event.target.dataset?.ed) this.onEditorInput(event.target, false); else if (event.target.matches?.("[data-st-search]")) this.onSettingsSearch(event.target); });
     this.shadowRoot.addEventListener("keydown", event => this.onKey(event));
+    this.shadowRoot.addEventListener("pointerdown", event => this.trackBackdrop(event), true);
     this.shadowRoot.addEventListener("focusin", event => { const mark = event.target.closest?.(".c-bar[data-tip]"); if (mark) this.showTip(mark); });
     const keep = this.page.ccState; this.page.ccState = null;
     if (keep?.view === "settings") this.view = "settings";
     this.paint();
     this.load();
+    this.loadLayout();
     if (keep?.resume) this.open(keep.resume);
     const route = this.page.takeRoute?.(); if (route) this.openRoute(route);
+  }
+  /* Embedded: the vehicle card opens one window of this application over itself (mountChargeTarget below): only the sheet
+     layer is built (no header, dock or Overview, nothing is loaded), and the window is the very same code and markup as in the
+     Control Center. Closing it, by Cancel, the X, Escape or a save, removes the whole element again. */
+  buildEmbedded() {
+    this.paintAccent(); this.productColours();
+    this.shadowRoot.innerHTML = '<style data-cc-style></style><div class="cc-veil" hidden></div>';
+    this.styleInk = null; this.paintStyle();
+    this.shadowRoot.addEventListener("click", event => this.onClick(event));
+    this.shadowRoot.addEventListener("change", event => this.onChange(event));
+    this.shadowRoot.addEventListener("input", event => { if (event.target.dataset?.ed) this.onEditorInput(event.target, false); });
+    this.shadowRoot.addEventListener("keydown", event => this.onKey(event));
+    this.shadowRoot.addEventListener("pointerdown", event => this.trackBackdrop(event), true);
+    return this.open(this.embedded);
+  }
+  /* The embedded window is over: tell the card and remove the element. */
+  embeddedDone() {
+    if (this.embeddedClosed) return; this.embeddedClosed = true;
+    const done = this.page?.onClose; this.destroy(); this.remove();
+    try { done?.(); } catch (_) { /* the card must never be blocked by its own callback */ }
   }
   dockMarkup() {
     return '<button type="button" data-act="view:overview" data-view="overview"><ha-icon icon="mdi:view-grid-outline" aria-hidden="true"></ha-icon>' + escape(this.t("Overview")) + '</button>'
@@ -1294,6 +1464,7 @@ class ControlCenter extends HTMLElement {
     head.innerHTML = this.headMarkup(); dock.innerHTML = this.dockMarkup(); dock.setAttribute("aria-label", this.t("Control Center"));
     this.page.shadowRoot?.querySelector("[data-action=menu]")?.setAttribute("aria-label", this.t("Menu"));
     this.paint();
+    this.paintEditBar();
     const state = this.mountControlCenter();
     if (this.sheetOpen && !state.dirty && !state.busy && this.sheetSpec(this.sheetKind)) { const kind = this.sheetKind; this.closeSheet(true); this.openSheet(kind); }
   }
@@ -1317,6 +1488,7 @@ class ControlCenter extends HTMLElement {
       : '';
     return '<div class="cc-page"><div><h2 data-page-title>' + escape(this.t(this.view === "settings" ? "Settings" : "Overview")) + '</h2><p data-page-sub>' + escape(this.view === "settings" ? this.t("One configuration, shared across every entry point.") : this.t("Manage your schedules, energy and alerts.")) + '</p></div>'
       + '<div class="cc-actions">' + vehicleField
+      + (this.view === "overview" ? '<button type="button" class="ghost icon-only cc-customize" data-act="customize" aria-label="' + escape(this.t("Customize dashboard")) + '" title="' + escape(this.t("Customize dashboard")) + '">' + this.icon("mdi:view-dashboard-edit-outline") + '</button>' : '')
       + '<button type="button" class="chip-attn" data-attn data-act="open:attention" hidden><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span></span></button>'
       + '<button type="button" class="chip-health" data-health data-act="open:diagnostics" aria-label="' + escape(this.t("Health")) + '" data-tone="off"><ha-icon icon="mdi:heart-pulse" aria-hidden="true"></ha-icon><span>' + escape(this.t("Health")) + '</span></button>'
       + '<div class="cc-tabs" role="tablist"><button type="button" role="tab" data-act="view:overview" data-view="overview">' + escape(this.t("Overview")) + '</button><button type="button" role="tab" data-act="view:settings" data-view="settings">' + escape(this.t("Settings")) + '</button><button type="button" role="tab" data-act="open:diagnostics" data-nav-health>' + escape(this.t("Health")) + '</button></div>'
@@ -1355,8 +1527,11 @@ class ControlCenter extends HTMLElement {
     button.title = this.t("Open diagnostics");
     button.setAttribute("aria-label", this.t("Health") + ": " + button.textContent);
   }
-  paint() {
+  /* allowDuringEdit: entering, leaving or reordering the editor. Ordinary repaints (new data, a language change) never
+     rebuild the Overview while the user is customizing, so an active drag, the draft order and the handles survive. */
+  paint(allowDuringEdit = false) {
     if (this.destroyed) return;
+    if (this.edit?.active && !allowDuringEdit) return;
     this.paintAccent(); /* the Companion accent follows the selected theme colour, never a fixed green */
     this.productColours();
     this.paintStyle();
@@ -1364,19 +1539,100 @@ class ControlCenter extends HTMLElement {
     for (const button of this.shadowRoot.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === this.view));
     const body = this.shadowRoot.querySelector(".cc-body");
     if (!body) return;
+    this.releaseSortable(); /* a repaint during customization rebuilds the widgets: the engine is created again below */
     const focused = this.shadowRoot.activeElement?.dataset?.focusKey || null;
     /* A repaint (new data, a state change) never moves the page: keep the scroll position across the swap. */
     const box = this.scroller(), keep = box.scrollTop;
-    body.innerHTML = this.view === "settings" ? this.settingsMarkup() : this.overviewMarkup();
-    if (keep && box.scrollTop !== keep) box.scrollTop = keep;
+    /* The widget the reader is looking at: its distance from the top of the screen is the anchor a full rebuild must
+       keep, even when a height above it changed. */
+    const anchor = this.visibleAnchor();
+    /* Same widgets in the same place: rebuild each one in its own slot instead of the whole body. The scroll container
+       never becomes empty, so iOS cannot clamp or re-anchor it, every other widget (and its chart) stays untouched, and
+       only a widget whose markup really changed is replaced. A different set or order (a section, a language change)
+       keeps the full build below. */
+    const inPlace = this.view === "overview" && !this.edit?.active && this.paintWidgetSlots();
+    let target = keep;
+    if (!inPlace) {
+      body.innerHTML = this.view === "settings" ? this.settingsMarkup() : this.overviewMarkup();
+      /* an unavoidable rebuild keeps the visible widget under the eye, not only the raw offset */
+      if (anchor) { const again = body.querySelector('[data-widget="' + anchor.id + '"]'); if (again) { const shift = again.getBoundingClientRect().top - anchor.top; if (Math.abs(shift) > 1) target = keep + shift; } }
+    }
+    if (target && box.scrollTop !== target) box.scrollTop = target;
+    if (this.drOpen && this.drSource === "insights" && this.view === "overview") this.mountRangeEditor();
     if (this.view === "overview") this.queueFit();
+    this.paintEditBar();
+    if (this.edit?.active) this.mountSortable();
     if (focused) { const again = this.shadowRoot.querySelector('[data-focus-key="' + focused + '"]'); again?.focus?.({ preventScroll: true }); if (again?.setSelectionRange && again.value) try { again.setSelectionRange(again.value.length, again.value.length); } catch (_) { /* not a text field */ } }
+  }
+
+  /* One widget, in place. The switches of the Overview used to rebuild the whole grid for every write: the scroll
+     container lost and rebuilt its entire content (twice: once for the optimistic state, once for the backend answer),
+     which moves the page on a phone. Only the widget that changed is replaced here, so the scroller, its offset and
+     every other widget stay untouched. Returns false when the layout has no such widget (the caller paints fully). */
+  paintWidgets(ids, focusKey) {
+    if (this.destroyed || this.view !== "overview" || this.edit?.active) return false;
+    const body = this.shadowRoot.querySelector(".cc-body");
+    if (!body) return false;
+    const nodes = ids.map(id => [id, body.querySelector('[data-widget="' + id + '"]')]);
+    if (nodes.some(([, node]) => !node)) return false;
+    const key = focusKey || this.shadowRoot.activeElement?.dataset?.focusKey || null;
+    const keep = this.scroller().scrollTop;
+    for (const [id, node] of nodes) {
+      const span = node.style.getPropertyValue("--dspan") || "";
+      const wrap = document.createElement("div");
+      wrap.innerHTML = this.markWidget(this.widgetHtml(id), id, span);
+      const fresh = wrap.firstElementChild;
+      if (!fresh) return false;
+      /* the same markup needs no replacement: a repaint of unchanged data keeps the node, its chart and its state */
+      if (fresh.outerHTML !== node.outerHTML) node.replaceWith(fresh);
+    }
+    /* the same control keeps the focus; a disabled switch takes it back on the next paint */
+    if (key) { const again = body.querySelector('[data-focus-key="' + key + '"]'); if (again && !again.disabled) again.focus({ preventScroll: true }); }
+    const box = this.scroller();
+    if (box.scrollTop !== keep) box.scrollTop = keep;
+    this.paintEditBar();
+    return true;
+  }
+  /* The first widget of the scroller that is in view: its id and its top edge on the screen. The anchor of a full
+     rebuild, so the same content stays under the eye even when something above it changed height. */
+  visibleAnchor() {
+    const body = this.shadowRoot.querySelector(".cc-body");
+    const box = this.scroller();
+    if (!body || !box) return null;
+    const top = box.getBoundingClientRect?.().top ?? 0;
+    for (const node of body.querySelectorAll("[data-widget]")) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > top + 1) return { id: node.dataset.widget, top: rect.top };
+    }
+    return null;
+  }
+  /* Every widget of the Overview rebuilt in its own slot, in the saved order. False when the grid holds a different
+     set or order (the caller then builds the whole body). Used by the ordinary repaint, so a data refresh replaces no
+     container and no other widget. */
+  paintWidgetSlots() {
+    const grid = this.shadowRoot.querySelector(".cc-body .cc-grid");
+    if (!grid) return false;
+    const order = this.widgetOrder().filter(id => this.widgetShown(id));
+    const present = [...grid.querySelectorAll(":scope > [data-widget]")].map(node => node.dataset.widget);
+    if (present.length !== order.length || present.some((id, index) => id !== order[index])) return false;
+    return this.paintWidgets(order);
+  }
+  /* The Preconditioning widget and the Upcoming widget (it repeats the next run) after a switch write. */
+  paintPrecondition(focusKey) {
+    if (this.paintWidgets(["precondition", "agenda"], focusKey)) return;
+    this.paint();
   }
 
   /* §31: the three operational widgets share one row, so the Energy card no longer spans the other two and has no
      leftover height for the chart to fill. The chart keeps its natural aspect (≈175 px at a third of the width) and the
      row height comes from real content. This also removes the old stretch feedback, where a taller row handed the chart
      more height, which made the row taller again. */
+  /* A repaint from a ResizeObserver must not run inside the observer callback: the new content can change the observed size
+     again and produce a second notification in the same frame. One animation frame coalesces several notifications. */
+  scheduleResizePaint(allowDuringEdit) {
+    if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame);
+    this.resizeFrame = requestAnimationFrame(() => { this.resizeFrame = 0; if (!this.destroyed && this.isConnected) this.paint(allowDuringEdit); });
+  }
   queueFit() { if (!this.chartFitH) return; this.chartFitH = 0; const card = this.shadowRoot.querySelector(".w-energy"); if (card) this.repaintChart(card); }
   fitChart() { this.queueFit(); }
   repaintChart(card) {
@@ -1397,6 +1653,8 @@ class ControlCenter extends HTMLElement {
   }
   go(view) {
     if (view !== "overview" && view !== "settings") return;
+    /* Leaving the Overview never saves by itself: an unfinished draft is discarded and its listeners are removed. */
+    if (this.edit?.active) { this.releaseSortable(); this.edit = null; }
     const scroller = this.scroller();
     this.scrollPos = this.scrollPos || {};
     this.scrollPos[this.view] = scroller.scrollTop;
@@ -1437,6 +1695,13 @@ class ControlCenter extends HTMLElement {
     try { return new Intl.DateTimeFormat(locale, { ...options, ...(zone ? { timeZone: zone } : {}) }).format(new Date(ms)); }
     catch (_) { return ""; }
   }
+  /* The time of day in the Home Assistant display settings (the user's 12/24-hour choice), never a fixed pattern. */
+  clock(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value <= 0) return this.intl("time", value);
+    try { const format = this.fmt(); const out = format?.time?.format ? format.time.format(new Date(value)) : ""; if (out) return out; } catch (_) { /* the formatter is not ready */ }
+    return this.intl("time", value);
+  }
   dateTime(ms) {
     const value = Number(ms);
     if (!Number.isFinite(value) || value <= 0) return "";
@@ -1462,8 +1727,111 @@ class ControlCenter extends HTMLElement {
   dateOnly(iso) { const out = this.UI?.dateOnly?.(iso, this.hass) || this.fmt()?.dateOnly?.(iso); return out || (iso ? String(iso) : "–"); }
   /* The analysed period: this month or the last 30 days on the Overview; in the Energy sheet also a calendar week or a
      month, stepped back and forward with periodOffset (0 = the current one, never the future). */
+  /* ---------- the shared custom date range ---------- */
+  DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
+  drReady() {
+    if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.2&rev=20261213-02").catch(() => null);
+    return this.drLoad;
+  }
+  vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
+  /* the applied custom window: while the calendar is open the view keeps what it shows until Apply */
+  customRange() { return this.custom && !this.drOpen ? this.custom : null; }
+  rangeText(from, to) {
+    const DR = this.DR(), lang = this.hass?.locale?.language || "en";
+    if (!DR) return from + " – " + to;
+    return DR.label(from, to, lang, this.fmt()?.timeZone, String(from).slice(0, 4) !== String(to).slice(0, 4));
+  }
+  ensureDrStyle() {
+    const DR = this.DR();
+    if (!DR || this.shadowRoot.querySelector("style[data-dr]")) return;
+    const style = document.createElement("style"); style.dataset.dr = "1"; style.textContent = DR.CSS; this.shadowRoot.append(style);
+  }
+  /* the calendar editor and the applied row, shared with the Energy popup, the Costs popup and Battery & Petrol History */
+  async mountRangeEditor() {
+    const host = this.drSource === "history" ? this.shadowRoot.querySelector(".cc-sheet .en-bar [data-dr-host]") : this.shadowRoot.querySelector("[data-dr-host]");
+    if (!host) { this.drOpen = false; return; }
+    await this.drReady();
+    const DR = this.DR();
+    if (!DR || this.destroyed) { this.drOpen = false; return; }
+    this.ensureDrStyle();
+    this.drEditor?.destroy();
+    this.drEditor = DR.editor(host, {
+      t: (key, ...args) => this.t(key, ...args), lang: this.hass?.locale?.language || "en", tz: this.fmt()?.timeZone,
+      from: (this.custom || this.lastCustom[this.drSource])?.from || "", to: (this.custom || this.lastCustom[this.drSource])?.to || "",
+      onCancel: () => { this.drOpen = false; this.drEditor = null; this.drSource === "history" ? this.paintEnergy() : this.paint(); },
+      onApply: async (from, to) => {
+        try {
+          const w = await DR.resolve(this.hass, from, to);
+          this.choiceSeq++;
+          this.custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days, label: this.rangeText(w.from, w.to) };
+          this.lastCustom[this.drSource] = { from: this.custom.from, to: this.custom.to };
+          this.drOpen = false; this.drEditor = null; this.periodOffset = 0;
+          this.saveRangePreference(this.drSource, { mode: "custom", from: this.custom.from, to: this.custom.to });
+          await this.applyRange();
+          return true;
+        } catch (error) { return { error: this.UI?.tError?.(error?.message) || error?.message || String(error) }; }
+      },
+    });
+    this.drEditor?.focus?.();
+  }
+  openRangeEditor(workspace) {
+    this.drSource = workspace === "history" ? "history" : "insights";
+    this.drOpen = true;
+    this.ensureDrStyle();
+    if (this.drSource === "history") this.paintEnergy(); else this.paint();
+  }
+  closeRangeEditor() { this.drOpen = false; this.drEditor = null; }
+  /* Every historical read of the workspace is made again for the new window: the totals, the charts and the sessions. */
+  async applyRange() {
+    const state = this.energy;
+    if (state) { state.rows = []; state.all = null; state.next = null; state.more = false; state.loading = true; state.day = null; this.paintEnergy(); }
+    this.paint();
+    await this.load({ silent: true });
+    if (this.energy) await this.loadSessions();
+  }
+  async saveRangePreference(workspace, choice) {
+    const DR = this.DR(); if (!DR || !this.hass) return false;
+    return DR.save(this.hass, this.vehicleKey(), workspace === "history" ? "history" : "insights", choice);
+  }
+  /* A preset choice keeps the workspace's last custom dates beside it, so Custom opens them again. */
+  rangeChoice(workspace, choice) {
+    const DR = this.DR(); if (!DR) return choice;
+    return DR.withLast(choice, this.lastCustom?.[workspace === "history" ? "history" : "insights"] || null);
+  }
+  /* The saved choice of one workspace: a preset, or the last valid custom range. An unknown or obsolete saved range falls
+     back to the default of the workspace, never to an error. */
+  async restorePreference(workspace) {
+    const seq = this.choiceSeq; /* the state when it was asked for: a choice made while it loads wins */
+    await this.drReady();
+    const DR = this.DR(); if (!DR || !this.hass) return false;
+    const ws = workspace === "history" ? "history" : "insights";
+    let pick = null;
+    try { const all = await DR.load(this.hass, this.vehicleKey()); pick = all?.[ws] || null; } catch (_) { pick = null; }
+    if (this.choiceSeq !== seq || this.destroyed) return false; /* a choice made meanwhile wins over the saved one */
+    this.lastCustom[ws] = DR.lastOf(pick);
+    const before = JSON.stringify([this.period, this.periodOffset, this.custom && [this.custom.from, this.custom.to]]);
+    this.periodOffset = 0;
+    if (pick && pick.mode === "custom" && typeof pick.from === "string" && typeof pick.to === "string") {
+      try {
+        const w = await DR.resolve(this.hass, pick.from, pick.to);
+        this.custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days, label: this.rangeText(w.from, w.to) };
+      } catch (_) { this.custom = null; }
+    } else if (pick && ["month", "d30", "week"].includes(pick.mode)) { this.custom = null; this.period = pick.mode; }
+    return before !== JSON.stringify([this.period, this.periodOffset, this.custom && [this.custom.from, this.custom.to]]);
+  }
+  /* The applied calendar (or the presets under it) of the Overview's Energy Insights. */
+  rangeBlock() {
+    if (this.drOpen) return '<div class="en-dr" data-dr-host></div>';
+    const DR = this.DR();
+    if (!this.custom || !DR) return "";
+    this.ensureDrStyle(); /* the row is painted from the saved choice too, before the calendar was ever opened */
+    return '<div class="en-dr">' + DR.row({ t: (key, ...args) => this.t(key, ...args), text: this.rangeText(this.custom.from, this.custom.to) }) + '</div>';
+  }
   periodRange() {
     const now = Date.now(), offset = Math.min(0, Math.round(Number(this.periodOffset) || 0));
+    const custom = this.customRange();
+    if (custom) return { start: custom.start, end: Math.min(custom.end - 1, now), start_time: new Date(custom.start).toISOString(), end_time: new Date(Math.min(custom.end, now)).toISOString(), label: this.rangeText(custom.from, custom.to), offset: 0, custom: true, days: custom.days };
     const span = (start, end, label) => { const stop = Math.min(end, now); return { start, end: stop, start_time: new Date(start).toISOString(), end_time: new Date(stop).toISOString(), label, offset }; };
     /* BF-23: weeks, months and the 30 days are whole calendar days of the Home Assistant zone (the zone the backend and the
        daily chart bins use), not of the phone or browser, so no day is cut in half and every mode reads the same boundaries. */
@@ -1496,7 +1864,9 @@ class ControlCenter extends HTMLElement {
 
   req(op, data) { return this.page.request(op, data || {}, this.owner()); }
   async load(options = {}) {
-    if (!this.page?.selected?.vehicle_id || this.destroyed) return;
+    if (!this.page?.selected?.vehicle_id || this.destroyed || this.embedded) return;
+    /* the saved choice of Energy Insights, once: a preset or the last valid custom range */
+    if (!this.prefLoaded) { this.prefLoaded = true; await this.restorePreference("insights"); }
     const mine = this.generation = (this.generation || 0) + 1;
     const range = this.periodRange();
     this.loading = true;
@@ -1564,11 +1934,13 @@ class ControlCenter extends HTMLElement {
     this.applyState();
   }
   destroy() {
+    this.releaseSortable(); this.edit = null;
     this.unwatchLanguage?.(); this.unwatchLanguage = null;
     this.unwatchConnection?.(); clearInterval(this.connPoll);
     if (this.statusOrig && this.page) { this.page.status = this.statusOrig; this.statusOrig = null; }
     clearTimeout(this.toastTimer);
     this.resizer?.disconnect(); this.resizer = null;
+    if (this.resizeFrame) cancelAnimationFrame(this.resizeFrame); this.resizeFrame = 0;
     this.destroyed = true; this.generation = (this.generation || 0) + 1;
     /* Shared navigation state: the next Control Center (after a profile switch re-renders the panel, or when the user
        comes back from a Classic page) opens on the same view, and reopens the editor that asked to resume. */
@@ -1592,7 +1964,98 @@ class ControlCenter extends HTMLElement {
   /* Asymmetric bento: a compact fact strip, the analytical widget beside the operational one, three distinct widget
      families, then one horizontal service band. Grid placement lives in CSS (container queries), never inline. */
   widgets() {
-    return '<div class="cc-grid">' + this.kpiMarkup() + this.agendaMarkup() + this.energyMarkup() + this.preMarkup() + this.chargeMarkup() + this.sessionsMarkup() + this.activityMarkup() + this.notifyMarkup() + this.maintMarkup() + '</div>';
+    const order = this.widgetOrder(), category = this.edit ? this.edit.category : this.category();
+    const spans = category === "desktop" ? this.desktopSpans(order) : null;
+    return '<div class="cc-grid">' + order.filter(id => this.widgetShown(id)).map(id => this.markWidget(this.widgetHtml(id), id, spans?.[id])).join("") + '</div>';
+  }
+  /* The rendered order is the saved order, not a visual CSS order: the same markup is placed by the grid's own spans. */
+  widgetOrder() {
+    const category = this.edit ? this.edit.category : this.category();
+    return this.edit ? this.edit.draft[category] : this.layout[category + "_order"];
+  }
+  /* Vehicle location is an optional widget: it is in every saved order (so its place survives a switch off and on),
+     but it renders only when the saved card configuration enables the feature. A profile that never turned it on keeps
+     exactly its old Overview, and nothing is rendered behind it. */
+  widgetShown(id) {
+    if (id !== "location") return true;
+    return !!this.hass && !!this.UI?.location?.enabled?.(this.page?.config);
+  }
+  /* The vehicle's zone at a glance, on the card's own model: same zone name, same zone icon, same window. */
+  locationMarkup() {
+    const head = this.head("mdi:map-marker-radius", this.t("Vehicle location"), this.t("From your Home Assistant zones"));
+    const model = this.UI?.location, hass = this.hass, config = this.page?.config;
+    if (!model || !hass || !config) return '<section class="w w-loc">' + head + '<div class="sk" style="height:52px"></div></section>';
+    const read = model.read(hass, config), view = model.view(read);
+    /* The card's model names its icons with the card's own keys ("pin"), so the widget maps them to Material Design names. */
+    const zoneIcon = /^mdi:[a-z0-9-]{1,80}$/.test(String(view.icon || "")) ? view.icon : "mdi:map-marker";
+    const when = read.observed || read.updated, age = when ? Date.now() - Date.parse(when) : NaN;
+    const line = read.status === "ok" ? (read.zone ? this.t("Inside Home Assistant zone") : this.t("Outside Home Assistant zones")) : view.sub;
+    const reported = read.status === "ok" && Number.isFinite(age) ? this.t(read.observed ? "Last GPS fix" : "Last tracker update") + " · " + model.ago(age) : "";
+    return '<section class="w w-loc">' + head
+      + '<button type="button" class="loc-line" data-act="open:location">'
+      + '<span class="zico">' + this.icon(zoneIcon) + '</span>'
+      + '<span class="txt"><b>' + escape(view.text) + '</b><small>' + escape(line) + '</small></span>'
+      + this.icon("mdi:chevron-right", "chev") + '</button>'
+      + (reported ? '<p class="note">' + escape(reported) + '</p>' : '')
+      + '</section>';
+  }
+  vehicleName() { const owner = this.owner(); const car = (this.page?.vehicles || []).find(car => car.id === owner.vehicle_id); return car?.name || ""; }
+  widgetHtml(id) {
+    switch (id) {
+      case "kpis": return this.kpiMarkup();
+      case "agenda": return this.agendaMarkup();
+      case "energy": return this.energyMarkup();
+      case "precondition": return this.preMarkup();
+      case "charging": return this.chargeMarkup();
+      case "sessions": return this.sessionsMarkup();
+      case "activity": return this.activityMarkup();
+      case "alerts": return this.notifyMarkup();
+      case "location": return this.locationMarkup();
+      default: return this.maintMarkup();
+    }
+  }
+  /* The five widgets that share the middle rows keep one span each, and the span follows the slot in the order: any
+     arrangement still fills whole rows (5+3+4 and 6+6) instead of leaving holes or stretching a compact widget. The
+     factory order therefore keeps exactly the existing composition. */
+  desktopSpans(order) {
+    /* The flexible widgets form two rows, three then two. Row one always fills 5+4+3 and row two 6+6, so any order keeps
+       whole rows; inside row one the widest slot goes to the widget that needs it (Energy, then Sessions/Activity and
+       Charging), and the factory order therefore gives exactly 5 / 3 / 4 and 6 / 6. */
+    const rank = { energy: 3, sessions: 2, activity: 2, charging: 2, precondition: 1 };
+    const flexible = order.filter(id => FLEXIBLE_WIDGETS.includes(id)), spans = {};
+    const first = flexible.slice(0, 3).map((id, index) => ({ id, index })).sort((a, b) => rank[b.id] - rank[a.id] || a.index - b.index);
+    [5, 4, 3].forEach((span, index) => { if (first[index]) spans[first[index].id] = span; });
+    for (const id of flexible.slice(3, 5)) spans[id] = 6;
+    return spans;
+  }
+  /* Mobile and wide layouts are independent; the active one follows the real dashboard container width, never a device. */
+  category() { const width = this.getBoundingClientRect?.().width || 0; return width && width < 720 ? "mobile" : "desktop"; }
+  normalizeOrder(order) {
+    const seen = [];
+    for (const id of Array.isArray(order) ? order : []) if (WIDGET_IDS.includes(id) && !seen.includes(id)) seen.push(id);
+    for (const id of WIDGET_IDS) if (!seen.includes(id)) seen.push(id);
+    return seen;
+  }
+  normalizeLayout(value) {
+    const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    return { schema_version: 1, mobile_order: this.normalizeOrder(source.mobile_order), desktop_order: this.normalizeOrder(source.desktop_order) };
+  }
+  setLayout(value) { this.layout = this.normalizeLayout(value); this.layoutLoaded = true; }
+  async loadLayout() {
+    try {
+      const result = await this.req("layout_get", {});
+      if (this.destroyed || this.edit?.active) return;
+      this.setLayout(result?.layout);
+      this.paint(true);
+    } catch (_) { /* an older backend: the factory order stays until this user saves a layout */ }
+  }
+  dragHandle(id) {
+    const label = this.t("Move {0}", this.t(WIDGET_LABELS[id] || id));
+    return '<button type="button" class="drag-handle" data-drag="' + id + '" aria-label="' + escape(label) + '" title="' + escape(this.t("Drag to reorder")) + '"></button>';
+  }
+  markWidget(html, id, span) {
+    const marked = html.replace(/^<([a-z]+)([^>]*)>/, (match, tag, attrs) => '<' + tag + ' data-widget="' + id + '"' + (span ? ' style="--dspan:' + span + '"' : "") + attrs + '>');
+    return this.edit?.active ? marked.replace(/^([^>]+>)/, "$1" + this.dragHandle(id)) : marked;
   }
   buildBody() { return this.widgets(); }
   /* Upcoming: the next preconditioning run (the scheduler's own next_start), the car's daily charge plan window (as the
@@ -1694,9 +2157,7 @@ class ControlCenter extends HTMLElement {
     const charging = this.data.charging, fuel = this.data.fuel;
     const period = charging?.period || null;
     const seg = (group, items, current, attr) => '<div class="seg" role="group" aria-label="' + escape(group) + '">' + items.map(([value, label]) => '<button type="button" data-act="' + attr + ':' + value + '" aria-pressed="' + String(current === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>';
-    const legend = mode === "combined"
-      ? '<span><i style="background:rgb(var(--pc-charge,45,212,170))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
-      : mode === "fuel"
+    const legend = mode === "fuel"
       ? (fuel?.summary?.count ? '<span><i style="background:rgb(var(--ds-info,121,173,255))"></i>' + escape(this.t("Litres refuelled")) + '</span>' : "")
       : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>';
     const provenance = mode === "charging" && period?.battery_estimated ? this.t(period.battery_estimated === 1 ? "{0} charge uses estimated battery energy" : "{0} charges use estimated battery energy", period.battery_estimated)
@@ -1704,7 +2165,8 @@ class ControlCenter extends HTMLElement {
     return '<section class="w w-energy">'
       + this.head(mode === "fuel" ? "mdi:gas-station-outline" : mode === "combined" ? "mdi:car-electric-outline" : "mdi:lightning-bolt-outline", this.t("Energy Insights"), this.rangeLabel(range), this.link("open:" + (mode === "fuel" ? "fuel" : "energy"), this.t("Explore")))
       + '<div class="en-ctl">' + (fuelAvailable ? seg(this.t("Energy"), [["combined", "Combined"], ["charging", "Charging"], ["fuel", "Fuel"]], mode, "energy") : '<span></span>')
-      + seg(this.t("Period"), [["month", "This month"], ["d30", "30 days"]], this.period, "period") + '</div>'
+      + seg(this.t("Period"), [["month", "This month"], ["d30", "30 days"], ["custom", "Custom"]], this.custom || this.drOpen ? "custom" : this.period, "period") + '</div>'
+      + this.rangeBlock()
       + (mode === "combined" ? this.errorMarkup("charging") + this.errorMarkup("fuel") + this.errorMarkup("expenses") : this.errorMarkup(mode === "fuel" ? "fuel" : "charging"))
       + (mode === "combined" ? this.combinedHero() : mode === "fuel" ? this.fuelHero(fuel) : this.chargeHero(charging, period))
       + '<div class="en-plot">' + this.energyChartHtml(mode, range, true) + '</div>'
@@ -1723,9 +2185,9 @@ class ControlCenter extends HTMLElement {
     const elecCost = this.isAmount(period.cost) ? Number(period.cost) : 0, elecUnknown = Number(period.unpriced || 0);
     const fuelCount = hasFuel ? Number(summary.count || 0) : 0;
     const fuelCost = fuelCount && this.isAmount(summary.cost) ? Number(summary.cost) : 0, fuelUnknown = hasFuel ? Number(summary.unpriced || 0) : 0;
-    const mixed = !!e.total.mixed;
+    const mixed = !!e.total.mixed, fuelMissing = hasFuel && fuelCount > 0 && !this.isAmount(summary.cost);
     const elecText = elecUnknown && !elecCost ? "—" : this.approx(period.cost_estimated, this.money(elecCost, currency));
-    const fuelText = !fuelCount ? this.t("no records") : fuelUnknown && !fuelCost ? "—" : this.money(fuelCost, fuelCur);
+    const fuelText = !fuelCount ? this.t("no records") : fuelMissing || (fuelUnknown && !fuelCost) ? "—" : this.money(fuelCost, fuelCur);
     const parts = [this.t("Electricity") + " " + elecText]; if (hasFuel) parts.push(this.t("Fuel") + " " + fuelText);
     const unknown = Number(e.total.unknown || 0), sum = Number(e.total.amount || 0);
     let total, note, tone = unknown ? "warn" : "";
@@ -1734,7 +2196,7 @@ class ControlCenter extends HTMLElement {
       total = unknown ? (sum ? this.t("At least {0}", this.approx(period.cost_estimated, this.money(sum, currency))) : "—") : sum ? this.approx(period.cost_estimated, this.money(sum, currency)) : this.t("No expenses");
       note = unknown ? this.t("{0} not priced", this.n(unknown, 0)) + " · " + parts.join(" · ") : !sum ? (period.sessions ? this.t("Free charging") : hasFuel ? this.t("No charges or refuelling") : this.t("No charges")) : parts.join(" · ");
     }
-    return { total, note, tone, partial: unknown > 0, mixed, hasFuel, elecCost, elecUnknown, elecText, fuelCost, fuelUnknown, fuelText, fuelCount, currency, fuelCur, period, summary, averagePaid: period.average_paid_price, averageFuel: hasFuel ? summary.average_price : null };
+    return { total, note, tone, partial: unknown > 0, mixed, hasFuel, fuelMissing, elecCost, elecUnknown, elecText, fuelCost, fuelUnknown, fuelText, fuelCount, currency, fuelCur, period, summary, averagePaid: period.average_paid_price, averageFuel: hasFuel ? summary.average_price : null };
   }
   /* The Overview and Energy view mode: a plug-in hybrid starts on Combined unless the owner chose another view (kept
      in this browser); an electric car has Charging only. */
@@ -1744,7 +2206,9 @@ class ControlCenter extends HTMLElement {
     return ["combined", "charging", "fuel"].includes(saved) ? saved : "combined";
   }
   setEnergyView(mode) { this.energyMode = mode; try { localStorage.setItem("deepal_cc_energy_view", mode); } catch (_) { /* private mode: this visit only */ } }
-  /* Combined: recorded expenses first, then electricity and fuel side by side, each in its own unit. */
+  /* Combined: the energy taken in first (free charging included: this is Energy Insights, not only expenses), the recorded
+     expenses beside it, then electricity and fuel side by side, each in its own unit. kWh and litres are never added: a car
+     that charged leads with kWh and names the litres bought on the line below; one that only refuelled leads with litres. */
   combinedHero() {
     const ex = this.expenseTotals();
     if (!ex) return '<div class="hero2"><div class="hero"><b>' + this.skeleton("120px") + '</b></div></div>';
@@ -1752,11 +2216,40 @@ class ControlCenter extends HTMLElement {
     const paidPrice = this.isAmount(ex.averagePaid) && !p.unpriced ? this.money(ex.averagePaid, ex.currency) + "/kWh" : "";
     const fuelPrice = this.isAmount(s.average_price) ? this.money(s.average_price, ex.fuelCur) + "/L" : "";
     const part = (k, icon, label, value, lines) => '<div class="cmb-part" data-k="' + k + '"><span class="cmb-l">' + this.icon(icon) + escape(label) + '</span><b>' + escape(value) + '</b>' + lines.filter(Boolean).map(line => '<small>' + escape(line) + '</small>').join("") + '</div>';
-    return '<div class="cmb" data-partial="' + ex.partial + '"><div class="hero"><b>' + escape(ex.total) + '</b><small>' + escape(this.t("Total recorded expenses") + (ex.partial ? " · " + this.t("partial: {0} not priced", this.n(ex.elecUnknown + ex.fuelUnknown, 0)) : ex.mixed ? " · " + this.t("Different currencies are not added") : "")) + '</small></div>'
+    const sessions = Number(p.sessions || 0), litres = Number(s.litres || 0);
+    const sessionText = this.t(sessions === 1 ? "{0} session" : "{0} sessions", this.n(sessions, 0));
+    const fuelText = this.t(ex.fuelCount === 1 ? "{0} refuelling" : "{0} refuellings", this.n(ex.fuelCount, 0));
+    const energy = sessions
+      ? '<div class="hero cmb-energy"><b>' + this.n(p.energy, 1) + '</b><em>kWh</em><small>' + escape([this.t("Delivered") + " · " + sessionText, ex.fuelCount ? this.t("{0} L purchased", this.n(litres, 1)) + " · " + fuelText : ""].filter(Boolean).join(" · ")) + '</small></div>'
+      : ex.fuelCount
+      ? '<div class="hero cmb-energy"><b>' + this.n(litres, 1) + '</b><em>L</em><small>' + escape(this.t("Litres refuelled") + " · " + fuelText) + '</small></div>'
+      : '<div class="hero cmb-energy" data-state="empty"><b>' + escape(this.t("No charges or refuelling")) + '</b></div>';
+    /* nothing cost anything but something was recorded (free charging): a confirmed zero in currency, not "No expenses" */
+    const knownZero = !ex.partial && !ex.mixed && !Number(this.data.expenses?.total?.amount || 0) && (sessions > 0 || ex.fuelCount > 0);
+    const costValue = knownZero ? (this.money(0, ex.currency) || ex.total) : ex.total;
+    const freeShare = Number(p.energy) > 0 ? Math.round((Number(p.free_energy || 0) / Number(p.energy)) * 100) : 0;
+    const costNote = this.t("Total recorded expenses") + (ex.partial ? " · " + this.t("partial: {0} not priced", this.n(ex.elecUnknown + ex.fuelUnknown, 0)) : ex.mixed ? " · " + this.t("Different currencies are not added") : freeShare > 0 ? " · " + this.t("{0}% free charging", this.n(freeShare, 0)) : "");
+    const tone = ex.partial || ex.mixed ? "warn" : knownZero && sessions ? "ok" : "";
+    return '<div class="cmb" data-partial="' + ex.partial + '"><div class="hero2 cmb-top">' + energy + '<div class="hero hero-cost" data-tone="' + tone + '"><b>' + escape(costValue) + '</b><small>' + escape(costNote) + '</small></div></div>'
       + '<div class="cmb-split">'
-      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [p.sessions ? this.n(p.energy, 1) + " kWh · " + this.t(p.sessions === 1 ? "{0} session" : "{0} sessions", this.n(p.sessions, 0)) : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : p.free_sessions && p.free_sessions === p.sessions ? this.t("Free charging") : ""])
-      + part("fuel", "mdi:gas-station-outline", this.t("Fuel"), !ex.fuelCount ? this.t("No records") : ex.fuelUnknown && !ex.fuelCost ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), [ex.fuelCount ? this.t("{0} L purchased", this.n(s.litres || 0, 1)) + " · " + this.t(ex.fuelCount === 1 ? "{0} refuelling" : "{0} refuellings", this.n(ex.fuelCount, 0)) : this.t("No refuelling in this period"), ex.fuelUnknown ? this.t("{0} not priced", ex.fuelUnknown) : fuelPrice ? this.t("Average price") + " " + fuelPrice : ""])
+      + part("elec", "mdi:lightning-bolt-outline", this.t("Electricity"), this.costValue(p), [sessions ? this.n(p.energy, 1) + " kWh · " + sessionText : this.t("No charges in this period"), p.unpriced ? this.t("{0} not priced", p.unpriced) : paidPrice ? this.t("Average paid price") + " " + paidPrice : p.free_sessions && p.free_sessions === p.sessions ? this.t("Free charging") : ""])
+      + part("fuel", "mdi:gas-station-outline", this.t("Fuel"), !ex.fuelCount ? this.t("No records") : ex.fuelMissing || (ex.fuelUnknown && !ex.fuelCost) ? "—" : (ex.fuelUnknown ? "≥ " : "") + this.money(ex.fuelCost, ex.fuelCur), [ex.fuelCount ? this.t("{0} L purchased", this.n(litres, 1)) + " · " + fuelText : this.t("No refuelling in this period"), ex.fuelUnknown ? this.t("{0} not priced", ex.fuelUnknown) : fuelPrice ? this.t("Average price") + " " + fuelPrice : ex.fuelCur && ex.currency && ex.fuelCur !== ex.currency ? this.t("Different currencies are not added") : ""])
       + '</div><p class="note cmb-note">' + escape(this.t("Fuel bought, not fuel consumed. Litres and kWh are never added.")) + '</p></div>';
+  }
+  /* The Combined chart metric: Energy (default) or Cost, kept in this browser like the view. */
+  combinedMetric() {
+    let saved = this.combinedMetricChoice; if (!saved) { try { saved = localStorage.getItem("deepal_cc_combined_metric"); } catch (_) { saved = null; } }
+    return saved === "cost" ? "cost" : "energy";
+  }
+  setCombinedMetric(metric) { this.combinedMetricChoice = metric === "cost" ? "cost" : "energy"; try { localStorage.setItem("deepal_cc_combined_metric", this.combinedMetricChoice); } catch (_) { /* private mode: this visit only */ } }
+  /* Combined energy: electricity in kWh per day (free, paid and not priced, as on Charging) and, when the car refuelled, the
+     litres per day in a chart of their own below. The two units never share an axis and are never added. */
+  combinedEnergyChart(range) {
+    if (!this.data.charging || !this.data.fuel) return '<div class="chart sk" style="height:170px"></div>';
+    const charged = this.chargeRows(this.data.charging).length > 0;
+    const refuelled = (this.data.fuel?.rows || []).some(row => { if (!row || row.deleted || row.status === "dismissed") return false; const time = Number(row.t ?? row.time); return Number.isFinite(time) && time >= range.start && time <= range.end; });
+    if (!charged && !refuelled) return '<div class="empty">' + this.icon("mdi:chart-bar") + '<span>' + escape(this.t("No charges or refuelling")) + '</span></div>';
+    return (charged ? this.chargeChart(this.data.charging, range) : "") + (refuelled ? this.fuelChart(this.data.fuel, range) : "");
   }
   /* The one daily expense model (BF-23), computed by the backend (expenses_get): every Home Assistant calendar day of the period
      with the priced electricity and fuel amounts, the record counts and the records whose price is unknown (never counted as
@@ -1771,11 +2264,11 @@ class ControlCenter extends HTMLElement {
     const fuel = which === "fuel", source = fuel ? this.data.fuel : this.data.charging;
     if (!source) return '<div class="chart sk" style="height:170px"></div>';
     const ex = this.expenseTotals(), cur = fuel ? (ex?.fuelCur || this.currency()) : this.currency();
-    const days = this.dailyExpenses(range), count = d => fuel ? d.nFuel : d.nElec, amount = d => fuel ? d.fuel : d.elec, unknown = d => fuel ? d.unknownFuel : d.unknownElec;
+    const axis = this.periodBins(range), days = this.bucketDays(this.dailyExpenses(range), axis), count = d => fuel ? d.nFuel : d.nElec, amount = d => fuel ? d.fuel : d.elec, unknown = d => fuel ? d.unknownFuel : d.unknownElec;
     if (!days.some(d => count(d))) return '<div class="empty">' + this.icon(fuel ? "mdi:gas-station-outline" : "mdi:ev-station") + '<span>' + escape(this.t(fuel ? "No refuelling in this period" : "No charges in this period")) + '</span></div>';
     if (!days.some(d => amount(d) > 0 || unknown(d))) return '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>';
-    const colour = fuel ? "var(--c-paid)" : "rgb(var(--pc-charge,45,212,170))", label = this.t(fuel ? "Fuel" : "Electricity");
-    return this.barChart(days.map(d => ({ s: d.s, value: amount(d), flag: unknown(d) > 0, peak: amount(d) > 0 ? this.approx(!fuel && d.estimated, this.money(amount(d), cur)) : "", parts: [[amount(d), colour]],
+    const colour = fuel ? "var(--c-paid)" : "rgb(var(--pc-charge))", label = this.t(fuel ? "Fuel" : "Electricity");
+    return this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: amount(d), flag: unknown(d) > 0, peak: amount(d) > 0 ? this.approx(!fuel && d.estimated, this.money(amount(d), cur)) : "", parts: [[amount(d), colour]],
       tip: this.dateTime(d.s) + (count(d) ? " · " + label + " " + this.approx(!fuel && d.estimated, this.money(amount(d), cur)) + (unknown(d) ? " · " + (fuel ? this.t("{0} not priced", unknown(d)) : this.t("Not priced")) : "") : " · " + this.t(fuel ? "No refuelling" : "No charges")) })), cur, { money: true });
   }
   /* Quantity / Cost (Fuel) and Energy / Cost (Charging): the metric changes the chart only; period, vehicle and filters stay. */
@@ -1789,21 +2282,21 @@ class ControlCenter extends HTMLElement {
     const ex = this.expenseTotals();
     /* two currencies are never added: one money chart for each, still in currency (never kWh or litres) */
     if (ex?.mixed) return this.costChart("charging", range) + this.costChart("fuel", range);
-    const days = this.dailyExpenses(range);
+    const axis = this.periodBins(range), days = this.bucketDays(this.dailyExpenses(range), axis);
     if (!days.some(d => d.n)) return '<div class="empty">' + this.icon("mdi:chart-bar") + '<span>' + escape(this.t("No charges or refuelling")) + '</span></div>';
     const cur = ex?.currency || this.currency();
     /* BF-23: Combined is always money. Nothing cost anything (free charging, no refuelling): the axis stays in currency
        with an explicit note; delivered energy is never substituted (it has its own tab) and kWh never share an axis with money. */
     const none = !days.some(d => d.elec + d.fuel > 0 || d.unknown) ? '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>' : "";
-    return none + this.barChart(days.map(d => ({ s: d.s, value: d.elec + d.fuel, flag: d.unknown > 0, peak: d.elec + d.fuel > 0 ? this.approx(d.estimated, this.money(d.elec + d.fuel, cur)) : "",
-      parts: [[d.elec, "rgb(var(--pc-charge,45,212,170))"], [d.fuel, "var(--c-paid)"]],
+    return none + this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: d.elec + d.fuel, flag: d.unknown > 0, peak: d.elec + d.fuel > 0 ? this.approx(d.estimated, this.money(d.elec + d.fuel, cur)) : "",
+      parts: [[d.elec, "rgb(var(--pc-charge))"], [d.fuel, "var(--c-paid)"]],
       tip: this.dateTime(d.s) + (d.n ? " · " + this.t("Electricity") + " " + this.approx(d.estimated, this.money(d.elec, cur)) + (d.unknownElec ? " · " + this.t("Not priced") : "") + " · " + this.t("Fuel") + " " + this.money(d.fuel, cur) + (d.unknownFuel ? " · " + this.t("{0} not priced", d.unknownFuel) : "") : " · " + this.t("No charges or refuelling")) })), cur, { money: true });
   }
   /* compact: the Overview widget's chart is shorter (the shared desktop row stays compact); the Energy workspace keeps its full height. */
   energyChartHtml(mode, range, compact = false) {
     const charging = this.data.charging, fuel = this.data.fuel;
     this.chartCompact = compact;
-    try { return mode === "combined" ? this.combinedChart(range) : mode === "fuel" ? this.fuelChart(fuel, range) : this.chargeChart(charging, range); } finally { this.chartCompact = false; }
+    try { return mode === "combined" ? this.combinedEnergyChart(range) : mode === "fuel" ? this.fuelChart(fuel, range) : this.chargeChart(charging, range); } finally { this.chartCompact = false; }
   }
   /* One prominent delivered-energy figure; the cost and free share beside it; the session count as supporting text. */
   chargeHero(charging, period) {
@@ -1856,11 +2349,55 @@ class ControlCenter extends HTMLElement {
     try { const start = this.UI?.format?.(this.hass)?.dayStart?.(ms); if (Number.isFinite(start)) return start; } catch (_) { /* local fallback below */ }
     const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   }
-  /* Every day of the selected period, so the chart's x axis is the period itself (empty days stay empty, never invented). */
+  /* Every day of the selected period (the daily model's own list, one entry per calendar day, never truncated). A chart
+     does not draw one mark per day: it uses the buckets of periodBins. */
   periodDays(range) {
     const days = []; let key = this.dayKey(range.start); const last = this.dayKey(range.end); let guard = 0;
-    while (key <= last && guard++ < 40) { days.push(key); key = this.dayKey(key + DAY + 3 * 3600000); }
+    while (key <= last && guard++ < 400) { days.push(key); key = this.dayKey(key + DAY + 3 * 3600000); }
     return days;
+  }
+  /* The first day of the month of a timestamp, in Home Assistant's operational zone. */
+  monthStart(ms) {
+    try {
+      const F = this.UI?.format?.(this.hass);
+      if (F?.timeZone && Number.isFinite(F.dayStart(ms))) {
+        const num = Number(new Intl.DateTimeFormat("en-CA", { day: "numeric", timeZone: F.timeZone }).format(new Date(ms)));
+        return F.dayStart(ms, -(num - 1));
+      }
+    } catch (_) { /* local fallback below */ }
+    const d = new Date(this.dayKey(ms)); return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  }
+  /* The x axis of the selected period: a bucket per day up to 45 days, per week up to 120, per month beyond, so a year
+     stays readable. Buckets start on Home Assistant calendar days, so every row lands in exactly one bucket and every
+     total, count and extrema of the period is unchanged. Empty buckets stay empty (never invented). */
+  periodBins(range) {
+    const days = Math.round((this.dayKey(range.end) - this.dayKey(range.start)) / DAY) + 1;
+    const unit = days <= 45 ? "day" : days <= 120 ? "week" : "month";
+    const starts = []; let key = this.dayKey(range.start); const last = this.dayKey(range.end); let guard = 0;
+    while (key <= last && guard++ < 400) {
+      starts.push(key);
+      key = unit === "day" ? this.dayKey(key + DAY + 3 * 3600000) : unit === "week" ? this.dayKey(key + 7 * DAY) : this.monthStart(key + 32 * DAY);
+    }
+    /* the bucket a calendar day belongs to: the last start that is not after it */
+    const at = day => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= day) lo = mid; else hi = mid - 1; } return starts[lo]; };
+    return { unit, starts, at };
+  }
+  /* The daily expense model folded into the chart's buckets: amounts and counts add up, a bucket is estimated if any of
+     its days was, so switching a long period's axis never changes a figure. */
+  bucketDays(days, axis) {
+    const bins = new Map(axis.starts.map(start => [start, { s: start, elec: 0, fuel: 0, second: false, estimated: false, unknownElec: 0, unknownFuel: 0, unknown: 0, nElec: 0, nFuel: 0, n: 0 }]));
+    for (const d of days) {
+      const bin = bins.get(axis.at(d.s)); if (!bin) continue;
+      bin.elec += d.elec; bin.fuel += d.fuel; bin.estimated = bin.estimated || d.estimated;
+      bin.unknownElec += d.unknownElec; bin.unknownFuel += d.unknownFuel; bin.unknown += d.unknown;
+      bin.nElec += d.nElec; bin.nFuel += d.nFuel; bin.n += d.n;
+    }
+    return [...bins.values()];
+  }
+  /* the x label of a bucket: its day, or only the month on a monthly axis */
+  binLabel(ms, axis) {
+    if (axis?.unit !== "month") return this.shortDay(ms);
+    try { return new Intl.DateTimeFormat(this.hass?.locale?.language || undefined, { month: "short", ...(this.UI?.displayZone ? { timeZone: this.UI.displayZone(this.hass) } : {}) }).format(new Date(ms)); } catch (_) { return this.shortDay(ms); }
   }
   shortDay(ms) {
     let out = "";
@@ -1872,37 +2409,37 @@ class ControlCenter extends HTMLElement {
     if (!this.data.charging) return '<div class="chart sk" style="height:170px"></div>';
     const rows = this.chargeRows(charging);
     if (!rows.length) return '<div class="empty">' + this.icon("mdi:chart-bar") + '<span>' + escape(this.t("No charges in this period")) + '</span></div>';
-    const bins = new Map(this.periodDays(range).map(key => [key, { s: key, paid: 0, free: 0, unpriced: 0, cost: null, n: 0 }]));
+    const axis = this.periodBins(range);
+    const bins = new Map(axis.starts.map(key => [key, { s: key, paid: 0, free: 0, unpriced: 0, cost: null, n: 0 }]));
     for (const row of rows) {
-      const key = this.dayKey(row.s); const bin = bins.get(key) || { s: key, paid: 0, free: 0, unpriced: 0, cost: null, n: 0 };
+      const bin = bins.get(axis.at(this.dayKey(row.s))); if (!bin) continue;
       bin.paid += row.paid; bin.free += row.free; bin.unpriced += row.unpriced; bin.n++;
       if (row.cost !== null && row.cost !== undefined) bin.cost = (bin.cost || 0) + Number(row.cost);
       bin.estimated = bin.estimated || row.estimated;
-      bins.set(key, bin);
     }
     const currency = this.currency();
     return this.barChart([...bins.values()].sort((a, b) => a.s - b.s).map(bin => {
       const total = bin.paid + bin.free + bin.unpriced;
       const price = !bin.n ? "" : bin.unpriced > 0 ? this.t("Not priced") : bin.paid > 0 && bin.cost !== null ? this.approx(bin.estimated, this.money(bin.cost, currency)) : bin.free > 0 ? this.t("Free charging") : "";
-      return { s: bin.s, value: total, parts: [[bin.free, "var(--c-free)"], [bin.paid, "var(--c-paid)"], [bin.unpriced, "var(--c-unpriced)"]],
+      return { s: bin.s, label: this.binLabel(bin.s, axis), value: total, parts: [[bin.free, "var(--c-free)"], [bin.paid, "var(--c-paid)"], [bin.unpriced, "var(--c-unpriced)"]],
         tip: this.dateTime(bin.s) + (bin.n ? " · " + this.n(total, 1) + " kWh" + (price ? " · " + price : "") : " · " + this.t("No charges")) };
     }), "kWh");
   }
   fuelChart(fuel, range) {
     if (!this.data.fuel) return '<div class="chart sk" style="height:170px"></div>';
-    const bins = new Map(this.periodDays(range).map(key => [key, { s: key, litres: 0, cost: null, n: 0 }]));
+    const axis = this.periodBins(range);
+    const bins = new Map(axis.starts.map(key => [key, { s: key, litres: 0, cost: null, n: 0 }]));
     let any = false;
     for (const row of fuel?.rows || []) {
       if (!row || row.deleted || row.status === "dismissed") continue;
       const time = Number(row.t ?? row.time); if (!Number.isFinite(time) || time < range.start || time > range.end) continue;
-      const key = this.dayKey(time); const bin = bins.get(key) || { s: key, litres: 0, cost: null, n: 0 };
+      const bin = bins.get(axis.at(this.dayKey(time))); if (!bin) continue;
       bin.litres += Number(row.litres) || 0; bin.n++; any = true;
       if (row.total !== null && row.total !== undefined) bin.cost = (bin.cost || 0) + Number(row.total);
-      bins.set(key, bin);
     }
     if (!any) return '<div class="empty">' + this.icon("mdi:gas-station-outline") + '<span>' + escape(this.t("No refuelling in this period")) + '</span></div>';
     const currency = this.currency();
-    return this.barChart([...bins.values()].sort((a, b) => a.s - b.s).map(bin => ({ s: bin.s, value: bin.litres, parts: [[bin.litres, "var(--c-paid)"]],
+    return this.barChart([...bins.values()].sort((a, b) => a.s - b.s).map(bin => ({ s: bin.s, label: this.binLabel(bin.s, axis), value: bin.litres, parts: [[bin.litres, "var(--c-paid)"]],
       tip: this.dateTime(bin.s) + " · " + (bin.n ? this.n(bin.litres, 1) + " L" + (bin.cost !== null ? " · " + this.money(bin.cost, currency) : "") : this.t("No refuelling")) })), "L");
   }
   /* Rounded, date-labelled bars with a unit on the value axis. Every day with data is a focusable mark whose details show
@@ -1943,20 +2480,23 @@ class ControlCenter extends HTMLElement {
         if (valued <= 8) svg += '<text class="c-lab c-peak" x="' + cx.toFixed(1) + '" y="' + (base - 5).toFixed(1) + '" text-anchor="middle">' + escape(row.peak !== undefined ? row.peak : this.n(row.value, 1)) + '</text>';
       }
       if (row.flag) svg += '<circle class="c-flag" cx="' + cx.toFixed(1) + '" cy="' + (top + plotH - 4).toFixed(1) + '" r="3.2"><title>' + escape(row.tip) + '</title></circle>';
-      if (index % labelEvery === 0) svg += '<text class="c-lab" x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + escape(this.shortDay(row.s)) + '</text>';
+      if (index % labelEvery === 0) svg += '<text class="c-lab" x="' + cx.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + escape(row.label || this.shortDay(row.s)) + '</text>';
     });
     svg += '</svg>';
     return '<div class="chart">' + svg + '<p class="c-tip" aria-live="polite"></p></div>';
   }
 
   /* ---------- Preconditioning ---------- */
+  /* Header, Next Run, the schedules, Battery protection, footer. The master switch is the scheduler's own switch and
+     not the climate, so the header shows the climate state separately, and the fan and the status dot move only when
+     the car itself confirms that the climate is on. With the master switch off the whole widget turns to its disabled
+     presentation; the saved schedules and the protection level stay as they are. */
   preMarkup() {
     const data = this.data.precondition;
-    const head = this.head("mdi:fan", this.t("Preconditioning"), "");
-    if (this.errors.precondition) return '<section class="w w-pre" data-tone="info">' + head + this.errorMarkup("precondition") + '</section>';
-    if (!data) return '<section class="w w-pre" data-tone="info">' + head + '<div class="sk" style="height:34px"></div><div class="sk" style="height:96px"></div></section>';
-    const config = data.config || {}, upcoming = data.upcoming || [];
-    const schedules = config.schedules || [];
+    const header = (sub, tools) => '<div class="w-head"><div class="w-id"><span class="w-ico">' + this.icon("mdi:fan", "pre-fan") + '</span><div class="w-title"><h3>' + escape(this.t("Preconditioning")) + '</h3>' + sub + '</div></div>' + (tools ? '<div class="w-tools">' + tools + '</div>' : '') + '</div>';
+    if (this.errors.precondition) return '<section class="w w-pre" data-tone="info" data-master="off">' + header("") + this.errorMarkup("precondition") + '</section>';
+    if (!data) return '<section class="w w-pre" data-tone="info">' + header("") + '<div class="sk" style="height:34px"></div><div class="sk" style="height:96px"></div></section>';
+    const config = data.config || {}, upcoming = data.upcoming || [], schedules = config.schedules || [];
     const enabled = schedules.filter(item => item.enabled);
     const next = upcoming.filter(item => item.next_start && schedules.some(s => s.id === item.id && s.enabled)).sort((a, b) => a.next_start - b.next_start)[0];
     const schedule = next ? schedules.find(item => item.id === next.id) : null;
@@ -1966,29 +2506,58 @@ class ControlCenter extends HTMLElement {
     const verdict = data.battery?.blocked || null, blocked = verdict === "battery_low";
     const lowButOld = !blocked && (verdict === "battery_stale" || verdict === "battery_unavailable") && protect.enabled && Number(data.battery?.soc) <= Number(protect.min_soc);
     /* Stopped/Ready (the canonical resolver), the scheduler switch and the next run are three separate facts. */
-    const state = this.preState(data);
-    const status = this.t(state.label) + (state.label === "Stopped" ? " · " + this.t(blocked ? "START blocked" : "Ready") : "");
-    const tone = state.label === "Stopped" ? (blocked ? "warn" : "off") : state.tone === "ok" ? "ok" : state.tone === "bad" ? "bad" : "warn";
-    const master = config.scheduling_enabled === true;
-    const runMs = next ? next.next_start * 1000 : null;
-    /* Next run first: day and time, the cabin temperature and duration; then each schedule with its own switch, so a
-       disabled schedule is enabled right here. With the master switch off a schedule can still be enabled, and the
-       widget says plainly that nothing runs until the scheduler is on. */
-    const run = next && schedule
-      ? '<div class="nr2" data-next-run="' + (runMs || "") + '"><div class="nr2-top"><span>' + escape(this.t("Next schedule")) + '</span><span class="chip" data-tone="' + (master ? tone : "warn") + '">' + escape(master ? status : this.t("Paused")) + '</span></div>'
-        + '<div class="nr2-main"><b>' + escape(schedule.name || this.recurrence(schedule) || "–") + '</b>' + (this.admin() ? '<button type="button" class="nr2-cal" data-act="open:schedules" aria-label="' + escape(this.t("Schedules")) + '">' + this.icon("mdi:calendar-edit") + '</button>' : "") + '</div>'
-        + '<div class="nr2-facts"><span>' + this.icon("mdi:thermometer") + escape(this.n(schedule.temperature, 1) + " °C") + '</span><span>' + this.icon("mdi:timer-outline") + escape(this.t("{0} min", this.n(schedule.duration, 0))) + '</span><span class="nr2-name">' + escape(this.t(schedule.mode === "ready_by" ? "Ready by" : "Start") + " " + (schedule.time || "")) + '</span></div></div>'
-      : '<div class="nr2 nr2-empty"><div class="nr2-top"><span>' + escape(this.t("Next run")) + '</span><span class="chip" data-tone="' + tone + '">' + escape(status) + '</span></div><strong>' + escape(this.t(!schedules.length ? "No schedules yet." : enabled.length ? (master ? "No upcoming run" : "The schedule master switch is off; no schedule will run.") : "No schedule is enabled.")) + '</strong>'
-        + (this.admin() && !schedules.length ? '<button type="button" class="pill" data-act="open:schedule-new">' + this.icon("mdi:plus") + '<span>' + escape(this.t("Create schedule")) + '</span></button>' : '') + '</div>';
+    const state = this.preState(data), active = data.climate?.on === true, master = config.scheduling_enabled === true;
+    const runMs = next ? next.next_start * 1000 : null, idle = state.label === "Stopped" || state.label === "Active";
+    /* the header says what the car is doing; the badge says what the next run is doing, so they never repeat each other */
+    const statusText = active ? this.t("Running") + " · " + this.t("Climate active")
+      : blocked ? this.t("Stopped") + " · " + this.t("START blocked")
+      : idle ? this.t("Stopped") + " · " + this.t("Ready")
+      : this.t(state.label);
+    const dot = active ? "ok" : !master ? "off" : blocked ? "warn" : state.tone === "ok" ? "ok" : state.tone === "bad" ? "bad" : state.tone === "warn" ? "warn" : "info";
+    const badge = !master ? this.t("Idle") : blocked ? this.t("Blocked") : next ? this.t("Scheduled") : this.t("Idle");
+    const badgeTone = !master ? "off" : blocked ? "warn" : next ? "ok" : idle ? "off" : "info";
     const busy = this.saving.precondition || !this.admin();
-    const rows = schedules.slice(0, 3).map(item => '<div class="sq" data-on="' + item.enabled + '"><span class="sq-t"><b>' + escape(item.time || "–") + '</b><small>' + escape([item.name, this.t(item.mode === "ready_by" ? "Ready by" : "Start"), this.recurrence(item)].filter(Boolean).join(" · ")) + '</small></span>' + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy) + '</div>').join("");
-    return '<section class="w w-pre" data-tone="info">' + this.head("mdi:fan", this.t("Preconditioning"), "", this.switchMarkup("sched-master", this.t("Scheduled preconditioning"), master, busy))
-      + (!master && enabled.length ? '<div class="banner" data-tone="info">' + this.icon("mdi:pause-circle-outline") + '<span>' + escape(this.t("The schedule master switch is off; no schedule will run.")) + '</span></div>' : "")
+    /* Next Run: one compact surface whose height does not change between the ordinary states. */
+    let runMain = "", runSub = "", runSay = false;
+    if (active) { runMain = this.t("Running"); runSub = this.t("Climate active") + (schedule ? " · " + (schedule.name || "") : ""); }
+    else if (blocked) { runMain = this.t("START blocked"); runSub = ""; }
+    else if (!idle) { runMain = this.t(state.label); runSub = ""; }
+    else if (!master) { runMain = this.t("Scheduling paused"); runSub = ""; }
+    else if (runMs && schedule) { runMain = this.clock(runMs); runSub = [this.dayLabel(runMs), schedule.name, this.t(schedule.mode === "ready_by" ? "Ready by" : "Start")].filter(Boolean).join(" · "); }
+    else if (!schedules.length) { runMain = this.t("No schedules yet."); runSay = true; }
+    else if (!enabled.length) { runMain = this.t("No schedule is enabled."); runSay = true; }
+    else { runMain = this.t("No upcoming run"); runSay = true; }
+    const isClock = master && !active && idle && !!runMs && !!schedule;
+    const run = '<div class="nr2" data-next-run="' + (runMs || "") + '" data-tone="' + badgeTone + '">'
+      + '<div class="nr2-top"><span class="nr-k">' + escape(this.t("Next run")) + '</span><span class="chip" data-tone="' + badgeTone + '">' + escape(badge) + '</span></div>'
+      + '<div class="nr2-main"><b class="nr-time2' + (isClock ? ' nr-clock' : runSay ? ' nr-say' : '') + '">' + escape(runMain) + '</b></div>'
+      + (runSub ? '<p class="nr-sub">' + escape(runSub) + '</p>' : '<p class="nr-sub"></p>')
+      + '</div>';
+    /* One reusable row: the schedule's own time, then Start or Ready by with its date or weekdays, then its switch. */
+    const nowMs = Date.now();
+    const rows = schedules.slice(0, 3).map(item => {
+      const once = item.repeat === "once", date = once ? (item.date ? this.dateOnly(item.date) : this.t("Once")) : this.recurrence(item);
+      const expired = once && !!item.date && Date.parse(item.date + "T23:59:59") < nowMs;
+      return '<div class="sq" data-on="' + item.enabled + '"' + (expired ? ' data-expired="true"' : '') + (master ? '' : ' data-inactive="true"') + '>'
+        + '<span class="sq-t"><b class="sq-time">' + escape(item.time || "–") + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), date, expired ? this.t("Expired") : ""].filter(Boolean).join(" · ")) + '</small></span>'
+        + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy) + '</div>';
+    }).join("");
+    /* Battery protection: the configured minimum level as a thin bar, never the current battery reading. */
+    const level = protect.enabled && Number.isFinite(Number(protect.min_soc)) ? Math.max(0, Math.min(100, Number(protect.min_soc))) : null;
+    /* The card's own shield-check glyph (24×24, 1.6 stroke, round joins): the same shape in every theme, so a missing
+       icon set can never turn it into a filled square. */
+    const shield = '<svg class="pp-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6z"/><path d="m8 12 3 3 5-6"/></svg>';
+    const prot = '<button type="button" class="pre-prot" data-act="open:protection" data-state="' + (blocked ? "blocked" : level === null ? "off" : "on") + '">'
+      + '<span class="pp-top">' + shield + '<span class="pp-lab">' + escape(this.t("Battery protection")) + '</span><b class="pp-val">' + (level === null ? escape(this.t("Off")) : escape(this.n(level, 0) + "%") + ' <small class="pp-lim">' + escape(this.t("Limit")) + '</small>') + '</b></span>'
+      + '<span class="pp-bar" aria-hidden="true"><i style="width:' + (level === null ? 0 : level) + '%"></i></span>'
+      + '</button>';
+    return '<section class="w w-pre" data-tone="info" data-master="' + (master ? "on" : "off") + '" data-climate="' + (active ? "on" : "off") + '">'
+      + header('<p class="pre-stat" data-tone="' + dot + '"><i class="pdot" aria-hidden="true"></i>' + escape(statusText) + '</p>', this.switchMarkup("sched-master", this.t("Scheduled preconditioning"), master, busy))
       + (blocked ? '<div class="banner">' + this.icon("mdi:battery-alert-variant-outline") + '<span>' + escape(this.t("Battery protection blocks a start right now.")) + '</span></div>'
         : lowButOld ? '<div class="banner" data-tone="info">' + this.icon("mdi:battery-clock-outline") + '<span>' + escape(this.t("The last battery reading ({0}%) is old. A start first asks the car for a new reading and is blocked if the battery is still at or below {1}%.", this.n(data.battery.soc, 0), this.n(protect.min_soc, 0))) + '</span></div>' : "")
       + run
       + (rows ? '<div class="sq-list">' + rows + '</div>' : "")
-      + '<button type="button" class="line line-btn" data-act="open:protection"><span>' + escape(this.t("Protection") + " · " + (protect.enabled ? this.n(protect.min_soc, 0) + "%" : this.t("Off"))) + '</span>' + this.icon(protect.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline", "sh-ico") + '</button>'
+      + prot
       + '<div class="foot"><span class="note">' + escape(this.t(schedules.length === 1 ? "{0} of {1} schedule on" : "{0} of {1} schedules on", enabled.length, schedules.length)) + '</span>' + this.link("open:schedules", this.t("Schedules")) + '</div>'
       + '</section>';
   }
@@ -2031,7 +2600,23 @@ class ControlCenter extends HTMLElement {
       + '<path class="g-track" d="' + arc(36.5) + '" pathLength="100"></path><path class="g-arc" d="' + arc(36.5) + '" pathLength="100" stroke-dasharray="' + (on ? value : 0) + ' 100"></path>' + ticks + '</svg>'
       + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Charge target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured limit") : this.t("No charging target set")) + '</span></div></div>';
   }
-  chargeTarget() { const value = Number(this.page?.config?.charge_target ?? this.data.charger?.target); return Number.isFinite(value) ? value : null; }
+  /* The canonical range comes from the backend (const.SETTING_CONSTRAINTS through config_get); the local values
+     are only a fallback for an older backend. */
+  targetRange() {
+    const r = this.page?.config?.constraints?.charge_target;
+    return r && Number.isFinite(r.min) && Number.isFinite(r.max) && Number.isFinite(r.step) && r.step > 0
+      ? r : { min: 50, max: 100, step: 5 };
+  }
+  chargeTarget() {
+    const value = Number(this.page?.config?.charge_target ?? this.data.charger?.target);
+    if (!Number.isFinite(value)) return null;
+    /* The stored value as it acts: 0 (off), 1–99 (including a legacy 45/77/97) or 100 (full). New saves use the
+       canonical range; a legacy limit is shown as it is because the backend still enforces it. */
+    return window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(value) ?? value;
+  }
+  chargeTargetLegacy(target) {
+    return !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(target);
+  }
   chargeMarkup() {
     const snapshot = this.data.charger;
     const plan = this.data.plan;
@@ -2049,7 +2634,7 @@ class ControlCenter extends HTMLElement {
       + this.errorMarkup("charger")
       + '<button type="button" class="gauge-btn" data-act="open:charge"' + (this.admin() ? "" : " disabled") + ' aria-label="' + escape(this.t("Edit target") + ": " + (target ? this.n(target, 0) + "%" : this.t("Off"))) + '">' + this.gaugeMarkup(target, 204) + '</button>'
       + '<div class="charge-facts">' + (phase === "unavailable" || phase === "failed" ? '<button type="button" class="chip chip-btn" data-tone="' + phaseTone + '" data-act="open:attention" title="' + escape(this.chargerName()) + '">' + this.icon(phase === "failed" ? "mdi:alert-circle-outline" : "mdi:alert-outline") + escape(phaseText) + this.icon("mdi:chevron-right") + '</button>' : '<span class="chip" data-tone="' + phaseTone + '" title="' + escape(this.chargerName()) + '">' + escape(phaseText) + '</span>') + '<span class="note">' + escape(this.t("{0} mode", modeText)) + '</span></div>'
-      + (target >= 100 ? '<div class="banner" data-tone="info">' + this.icon("mdi:information-outline") + '<span>' + escape(this.t("A limit at 100% does nothing. Choose a lower target.")) + '</span></div>' : "")
+      + (target >= 100 ? '<div class="banner" data-tone="info">' + this.icon("mdi:information-outline") + '<span>' + escape(this.t("A target of 100% means full: the charger is not stopped early.")) + '</span></div>' : "")
       + '<button type="button" class="line line-btn" data-act="open:plan"><span>' + escape(this.t("Charge plan") + " · " + planText) + '</span>' + this.icon(plan?.mismatch ? "mdi:calendar-alert" : "mdi:calendar-clock-outline", plan?.mismatch ? "sh-ico warn" : "sh-ico") + '</button>'
       + '<div class="foot">' + (this.admin() ? this.link("open:charge", this.t("Edit target")) : '<span></span>') + this.link("open:plan", this.t("Plan"), "mdi:chevron-right") + '</div>'
       + '</section>';
@@ -2170,7 +2755,7 @@ class ControlCenter extends HTMLElement {
     }
   }
   healthShadow(box) {
-    const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css";
+    const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
     const root = box.attachShadow({ mode: "open" });
     root.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>:host{display:block;min-width:0;background:transparent!important;padding:0!important;min-height:0!important}[hidden]{display:none!important}.design-history{display:block;background:transparent}.design-history .activity-list{grid-template-columns:minmax(0,1fr)!important}</style>';
     return root;
@@ -2198,7 +2783,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.1&rev=20261208-05");
+        const { mountActivity } = await import("./notification-activity.js?v=2.1.2&rev=20261213-02");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2225,7 +2810,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05");
+        const module = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -2464,7 +3049,7 @@ class ControlCenter extends HTMLElement {
     const extra = [
       ["quiet", "mdi:weather-night", "Quiet hours", "Alerts wait until these hours end", "open:quiet", ""],
       ["schedules", "mdi:fan", "Preconditioning", "Warm or cool the car before you drive", "open:schedules", ""],
-      ["charge", "mdi:ev-plug-type2", "Charge target", "Set the maximum charge level for the vehicle", "open:charge", ""],
+      ["charge", "mdi:ev-plug-type2", "Charge target", "Target for the card and the Charger limit", "open:charge", ""],
       ["plan", "mdi:clock-outline", "Charge Plan", "Scheduled charging (vehicle)", "open:plan", ""],
       ["energy", "mdi:lightning-bolt", "Energy", "Charging, costs and session history", "open:energy", ""],
       ["activity", "mdi:history", "Car logs", "Vehicle activity timeline", "open:activity", ""],
@@ -2496,11 +3081,11 @@ class ControlCenter extends HTMLElement {
       protection: ["Automation Protection", "compact", null, "mdi:shield-check-outline", "Battery protection and advanced retry rules", "charge"],
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "Temperature, duration, seats and steering wheel", "climate"],
-      charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Set the maximum charge level for the vehicle", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.1&rev=20261208-05")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.1&rev=20261208-05")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.1&rev=20261208-05")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.1&rev=20261208-05")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.2&rev=20261213-02")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.2&rev=20261213-02")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.2&rev=20261213-02")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.2&rev=20261213-02")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -2534,6 +3119,8 @@ class ControlCenter extends HTMLElement {
         const studio = this.page.mountCardStudio(body, { onProfile: () => { this.resume = { kind: "card", at: Date.now() }; } });
         return { get dirty() { return false; }, widget: studio.widget, preview: studio.preview, destroy: () => studio.destroy() };
       }, "mdi:card-text-outline", "Layout, controls and preview", "neutral"],
+      /* Vehicle location: the card's own shared window, mounted here without its own header (the sheet has one). */
+      location: ["Vehicle location", "standard", async (body) => this.UI?.location?.mount(body, { head: false, hass: () => this.hass, config: () => this.page?.config || {}, vehicle: () => this.vehicleName() }) || null, "mdi:map-marker-radius", "From your Home Assistant zones", "neutral"],
     };
     const spec = modules[kind];
     if (!spec) return null;
@@ -2560,7 +3147,7 @@ class ControlCenter extends HTMLElement {
     header.closest(".cc-sheet").setAttribute("aria-label", head.title);
   }
   open(kind) {
-    if (kind === "alerts" || kind === "quiet" || kind === "comfort" || kind === "schedules" || kind === "protection" || kind === "charge" || kind === "charger-setup" || kind === "maintenance" || kind === "activity" || kind === "diagnostics" || kind === "energy" || kind === "fuel" || kind === "plan" || kind === "attention" || kind === "tariffs" || kind === "data" || kind === "card" || kind === "sessions" || kind === "battery-history") return this.openSheet(kind);
+    if (kind === "alerts" || kind === "quiet" || kind === "comfort" || kind === "schedules" || kind === "protection" || kind === "charge" || kind === "charger-setup" || kind === "maintenance" || kind === "activity" || kind === "diagnostics" || kind === "energy" || kind === "fuel" || kind === "plan" || kind === "attention" || kind === "tariffs" || kind === "data" || kind === "card" || kind === "sessions" || kind === "battery-history" || kind === "location") return this.openSheet(kind);
     if (kind === "record") return this.openSheet("maintenance", { record: true });
     if (kind === "live") return this.openSheet("alerts", { focus: kind });
     if (kind === "schedule-new") return this.openSheet("schedules", { create: true });
@@ -2593,11 +3180,14 @@ class ControlCenter extends HTMLElement {
     const sheet = veil.querySelector(".cc-sheet");
     const body = veil.querySelector(".sh-body");
     veil.querySelector('.x[data-act="dismiss"]').focus({ preventScroll: true });
+    this.sheetEnter(veil);
     if (kind === "energy" || kind === "fuel") {
       /* the Energy history opens on the current week (shortest useful period); a day picked on the Overview chart keeps
          the Overview's period so that day is in range */
-      const basePeriod = this.period, keep = this.keepPeriodOnce; this.keepPeriodOnce = false;
+      const basePeriod = this.period, keep = this.keepPeriodOnce || this.keepRangeOnce; this.keepPeriodOnce = false; this.keepRangeOnce = false;
       const view = this.energyView(), tab = kind === "fuel" ? "fuel" : view === "combined" ? "combined" : view === "fuel" ? "fuel" : "charging";
+      /* the Energy sheet has its own saved choice; Explore keeps the range chosen on the Overview */
+      if (!keep && !this.histPrefLoaded) { this.histPrefLoaded = true; await this.restorePreference("history"); }
       if (!keep && (this.period !== "week" || this.periodOffset)) { this.period = "week"; this.periodOffset = 0; this.load({ silent: true }); }
       this.energy = { tab, basePeriod, location: "", sort: "newest", rows: [], more: false, next: null, page: null, loading: true, error: "" }; this.paintEnergy(); await this.loadSessions(); return;
     }
@@ -2610,7 +3200,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.1&rev=20261208-05")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.1.2&rev=20261213-02")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -2628,8 +3218,8 @@ class ControlCenter extends HTMLElement {
     body.append(holder);
     if (kind === "charger-setup") body.insertAdjacentHTML("beforeend", '<div class="canon-note"><span>' + escape(this.t("The charge target has its own editor.")) + '</span>' + this.link("open:charge", this.t("Charge target"), "mdi:arrow-top-right") + this.diagLink("charger") + '</div>');
     const croot = holder.attachShadow({ mode: "open" });
-    const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css";
-    croot.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>' + sheetLoaderCss() + '.stage{display:block;min-width:0;border:0;background:transparent;padding:0}' + (kind === "charger-setup" ? '.cl .cl-tile{display:none!important}.cl .cl-box{grid-template-columns:minmax(0,1fr)!important}' : '') + (kind === "maintenance" ? '.stage,.mt:has(.ed),.mt-root:has(>.ed){display:flex;flex-direction:column;flex:1 0 auto}.mt .ed{display:flex;flex-direction:column;flex:1 0 auto}.mt .ed>*{flex:none}.mt .ed>.ed-foot{margin-top:auto;box-shadow:none}' : '') + (kind === "diagnostics" ? '.health-verdict,.health-tiles,.health-actions{display:none!important}' : '') + (kind === "card" ? STUDIO_CSS : '') + (kind === "sessions" ? '.archive>.page-head{display:none}.archive{margin:0}' : '') + (kind === "battery-history" ? '.history-line-card{margin:0}' : '') + (kind === "data" ? '.data-mgmt.box{border:0;padding:0;margin:0;background:transparent;box-shadow:none}.dm-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}.dm-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ds-line,var(--divider-color));border-radius:14px;background:var(--ds-card2,transparent)}.dm-item>ha-icon{--mdc-icon-size:22px;flex:none;color:var(--secondary-text-color)}.dm-item>div{flex:1 1 auto;min-width:0;display:grid;gap:3px}.dm-item strong{font-size:14px}.dm-item small{font-size:12px;line-height:1.45;color:var(--secondary-text-color)}.dm-item button{flex:none;min-height:40px;min-width:92px}.dm-note{font-size:12px;color:var(--secondary-text-color);margin:12px 2px 0}@media(max-width:520px){.dm-item{flex-wrap:wrap}.dm-item>div{flex:1 1 calc(100% - 40px)}.dm-item button{flex:1 1 100%;margin-left:34px}}' : '') + '</style>';
+    const href = this.page?.shadowRoot?.querySelector('link[rel=stylesheet]')?.href || "/deepal_companion/frontend/companion-panel.css" + new URL(import.meta.url).search;
+    croot.innerHTML = '<link rel="stylesheet" href="' + escape(href) + '"><style>' + sheetLoaderCss() + '.stage{display:block;min-width:0;border:0;background:transparent;padding:0}' + (kind === "charger-setup" ? '.cl .cl-tile{display:none!important}.cl .cl-box{grid-template-columns:minmax(0,1fr)!important}' : '') + (kind === "maintenance" ? '.stage,.mt:has(.ed),.mt-root:has(>.ed){display:flex;flex-direction:column;flex:1 0 auto}.mt .ed{display:flex;flex-direction:column;flex:1 0 auto}.mt .ed>*{flex:none}.mt .ed>.ed-foot{margin-top:auto;box-shadow:none}' : '') + (kind === "diagnostics" ? '.health-verdict,.health-tiles,.health-actions{display:none!important}' : '') + (kind === "card" ? STUDIO_CSS : '') + (kind === "sessions" ? '.archive>.page-head{display:none}.archive{margin:0}' : '') + (kind === "battery-history" ? '.history-line-card{margin:0}' : '') + (kind === "data" ? '.data-mgmt.box{border:0;padding:0;margin:0;background:transparent;box-shadow:none}.dm-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}.dm-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ds-line,var(--divider-color));border-radius:14px;background:var(--cp-block-bg,transparent)}.dm-item>ha-icon{--mdc-icon-size:22px;flex:none;color:var(--secondary-text-color)}.dm-item>div{flex:1 1 auto;min-width:0;display:grid;gap:3px}.dm-item strong{font-size:14px}.dm-item small{font-size:12px;line-height:1.45;color:var(--secondary-text-color)}.dm-item button{flex:none;min-height:40px;min-width:92px}.dm-note{font-size:12px;color:var(--secondary-text-color);margin:12px 2px 0}@media(max-width:520px){.dm-item{flex-wrap:wrap}.dm-item>div{flex:1 1 calc(100% - 40px)}.dm-item button{flex:1 1 100%;margin-left:34px}}' : '') + '</style>';
     const stage = document.createElement("section"); stage.className = "stage"; croot.append(stage);
     this.canonRoot = croot;
     try {
@@ -2641,10 +3231,37 @@ class ControlCenter extends HTMLElement {
       this.page.status?.(error?.message || String(error), "error");
     }
   }
+  /* The one entrance for every Control Center window (Charge target included): the markup is written with the veil faded
+     out and the sheet a few pixels low (CSS), the browser paints that state, and the next frame the visible state lands, so
+     the transition always runs. A sheet that replaces another one fades back in the same way. */
+  sheetEnter(veil) {
+    const gen = this._sheetGen = (this._sheetGen || 0) + 1;
+    clearTimeout(this._sheetTimer); this._sheetTimer = 0;
+    delete veil.dataset.closing;
+    if (!veil._chain) { /* a wheel on the backdrop must not scroll the page behind the window */
+      veil._chain = true;
+      veil.addEventListener("wheel", (event) => {
+        for (const node of event.composedPath()) {
+          if (node === veil) break;
+          if (!(node instanceof Element)) continue;
+          const oy = getComputedStyle(node).overflowY;
+          if ((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1) return;
+        }
+        if (event.cancelable) event.preventDefault();
+      }, { passive: false });
+    }
+    const show = () => { if (gen !== this._sheetGen || veil.hidden || !veil.querySelector(".cc-sheet")) return; veil.dataset.open = "1"; };
+    if (this.reduceMotion() || typeof requestAnimationFrame !== "function") return show();
+    delete veil.dataset.open;
+    void veil.offsetWidth; /* the start state (transparent, low) is computed before the visible one is applied */
+    requestAnimationFrame(show);
+  }
+  reduceMotion() { return !!(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
   /* Overview "Record Service": the Maintenance workspace opens straight in its own Record Service editor (one editor, one
      save path); leaving that editor returns to Maintenance, and closing Maintenance returns to the Overview. */
   /* The page behind an open sheet does not scroll or take touches; the saved position comes back on close. */
   lockScroll(on) {
+    if (this.embedded) return; /* the card keeps its own page scroll */
     const box = this.scroller();
     if (on) { if (this.scrollLock) return; this.scrollLock = { box, overflow: box.style.overflow }; box.style.overflow = "hidden"; }
     else if (this.scrollLock) { const { box: was, overflow } = this.scrollLock; was.style.overflow = overflow; this.scrollLock = null; }
@@ -2657,24 +3274,48 @@ class ControlCenter extends HTMLElement {
     const handle = this.sheetHandle; this.sheetHandle = null;
     try { handle?.destroy?.(); } catch (_) { /* a closed editor must never block the dashboard */ }
     const veil = this.shadowRoot.querySelector(".cc-veil");
-    if (veil) { veil.hidden = true; veil.replaceChildren(); }
+    /* The window leaves with the same transition it entered with; the layer stays mounted and blocking until it has gone,
+       so a tap during the exit never reaches the dashboard. A newer sheet invalidates this close. */
+    const gen = this._sheetGen = (this._sheetGen || 0) + 1;
+    clearTimeout(this._sheetTimer); this._sheetTimer = 0;
+    const animate = !!veil && !replacing && !fromDestroy && !this.reduceMotion();
+    if (veil) {
+      delete veil.dataset.open;
+      if (animate) veil.dataset.closing = "1";
+      else { veil.hidden = true; veil.replaceChildren(); delete veil.dataset.closing; }
+    }
     try { this.energy?.curve?.destroy?.(); } catch (_) { /* the chart goes with the sheet */ }
     this.dropClimateNow();
     for (const handle of this.healthHandles || []) { try { handle?.destroy?.(); } catch (_) { /* best effort */ } }
     this.healthHandles = [];
     /* the Overview shows this month or the last 30 days: a week or a past month chosen in the sheet stays in the sheet */
     if (this.energy && (this.period !== this.energy.basePeriod || this.periodOffset)) { this.period = this.energy.basePeriod === "week" ? "month" : this.energy.basePeriod || "month"; this.periodOffset = 0; }
+    /* the sheet's own choice stays in the sheet: the Overview's saved choice comes back */
+    this.histPrefLoaded = false; this.custom = null; this.drOpen = false; this.drEditor = null;
+    if (!this.embedded) this.restorePreference("insights").then(changed => { if (changed && !this.destroyed) this.load({ silent: true }); }).catch(() => {});
     this.energy = null; this.fuelMount = null; this.editor = null; this.parentSheet = null; this.sheetBack = null;
     if (replacing) return;
+    const settle = () => {
+      if (gen !== this._sheetGen) return; /* a newer sheet owns the layer now */
+      if (veil) { veil.hidden = true; veil.replaceChildren(); delete veil.dataset.closing; delete veil.dataset.open; }
+      if (this.embedded) { if (!fromDestroy) this.embeddedDone(); return; }
+      this.lockScroll(false);
+      if (!fromDestroy) { try { this.opener?.focus?.({ preventScroll: true }); } catch (_) { /* focus return is best effort */ } }
+    };
     const stack = this.sheetStack || [];
     if (!fromDestroy && !dismiss && stack.length) {
       const parent = stack.pop(); this.sheetStack = stack;
       this.openSheet(parent.kind, { ...parent.options, fromStack: true }); return;
     }
     this.sheetStack = [];
-    if (!fromDestroy && /^#control-center\/./.test(location.hash)) this.page.syncModeHash?.(null); /* the address names the open workspace only while it is open */
-    this.lockScroll(false);
-    if (!fromDestroy) { try { this.opener?.focus?.({ preventScroll: true }); } catch (_) { /* focus return is best effort */ } this.load({ silent: true }); }
+    /* the address and the dashboard's data change at the same moment they always did: only the visible layer waits for its
+       exit transition, never the state behind it */
+    if (!fromDestroy && !this.embedded) {
+      if (/^#control-center\/./.test(location.hash)) this.page.syncModeHash?.(null); /* the address names the open workspace only while it is open */
+      this.load({ silent: true });
+    }
+    if (animate) this._sheetTimer = setTimeout(settle, 260);
+    else settle();
   }
   /* Charge plan, read-only fallback (when the plan entities cannot be resolved): what Home Assistant requested beside what
      the car reports. */
@@ -2688,7 +3329,7 @@ class ControlCenter extends HTMLElement {
   /* Charge plan editor: Scheduled charging on/off, start, end or Until full, the window on a 24-hour bar and the car's time
      zone; below it what the car itself reports. Only what the Deepal plan supports: one daily window. */
   planEditorMarkup(ed) {
-    const ctl = this.planCtl, q = ed.draft, locked = ctl.planLocked(), hasFull = ctl.planFullHas(), denied = !this.planCan(), dis = locked || denied ? " disabled" : "";
+    const ctl = this.planCtl, q = ed.draft, locked = ctl.planLocked(), denied = !this.planCan(), dis = locked || denied ? " disabled" : "";
     const toMin = hhmm => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null; };
     const open = ctl.planEndless(q), a = toMin(q.start), b = q.full || open ? (a === null ? null : (a + 480) % 1440) : toMin(q.end);
     const seg = (x, y) => '<i style="left:' + (x / 14.4).toFixed(2) + '%;width:' + ((y - x) / 14.4).toFixed(2) + '%"></i>';
@@ -2700,7 +3341,7 @@ class ControlCenter extends HTMLElement {
       + '<div class="pe-card"><span class="se-ico pe-ico">' + this.icon("mdi:calendar-clock") + '</span><span class="pe-t"><strong>' + escape(this.t("Scheduled charging")) + '</strong><small data-pe-sub>' + escape(sub) + '</small></span>' + this.switchMarkup("pl-on", this.t("Scheduled charging"), q.on, !!dis) + '</div>'
       + '<div class="pe-two' + (q.on ? "" : " off") + '"><label class="se-tile"><span><small>' + escape(this.t("Start")) + '</small><input type="time" data-ed="pl-start" value="' + escape(q.start || "") + '"' + dis + '></span></label>'
       + '<div class="se-tile pe-end"><small>' + escape(this.t("End")) + '</small><div class="pe-endrow">' + (q.full ? '<b class="pe-full">' + this.icon("mdi:battery-charging-high") + escape(this.t("Until full")) + '</b>' : '<input type="time" data-ed="pl-end" value="' + escape(q.end || "") + '"' + dis + '>')
-      + (hasFull ? '<button type="button" class="pe-fullbtn" data-ed-set="pl-full" data-v="' + (q.full ? 0 : 1) + '" aria-pressed="' + !!q.full + '"' + dis + '>' + escape(this.t("Until full")) + '</button>' : "") + '</div></div></div>'
+      + ('<button type="button" class="pe-fullbtn" data-ed-set="pl-full" data-v="' + (q.full ? 0 : 1) + '" aria-pressed="' + !!q.full + '"' + dis + '>' + escape(this.t("Until full")) + '</button>') + '</div></div></div>'
       + '<div class="pe-bar' + (q.on ? "" : " off") + '" aria-hidden="true">' + bar + ((q.full || open) && a !== null ? '<em style="left:' + (((a + 480) % 1440) / 14.4).toFixed(2) + '%"></em>' : "") + '</div><div class="qbar-k pe-k2"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>'
       + (q.full || open ? '<p class="note">' + escape(this.t("No end time: the car charges until the battery is full.")) + '</p>' : "")
       + (tz ? '<p class="pe-tz">' + this.icon("mdi:information-outline") + escape(this.t("Car time zone") + ": " + tz) + '</p>' : "")
@@ -2822,7 +3463,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05");
+      const module = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -2846,6 +3487,7 @@ class ControlCenter extends HTMLElement {
     const snapshot = this.data.charger || {}, config = snapshot.config || {}, phase = snapshot.phase || "off";
     const pct = this.n(target, 0) + "%";
     if (!(target > 0)) return [this.t("No charging target: charging continues until the car stops it."), "off"];
+    if (target >= 100) return [this.t("A target of 100% means full: the charger is not stopped early."), "ok"];
     if (!config.device_id && !config.control) return [this.t("No charger is configured, so the target is stored but charging is not stopped."), "warn"];
     if (phase === "unavailable") return [this.t("The charger is unavailable: charging cannot be stopped at {0} until it is back online.", pct), "warn"];
     if (phase === "failed") return [this.t("The last stop command failed. Check Charger Setup before relying on the {0} limit.", pct), "bad"];
@@ -2858,18 +3500,25 @@ class ControlCenter extends HTMLElement {
     const phase = snapshot.phase || "off";
     const avail = phase === "unavailable" ? [this.t("Charger unavailable"), "warn"] : phase === "failed" ? [this.t("Could not stop the charger"), "bad"] : !config.device_id && !config.control ? [this.t("No charger configured"), "off"] : [this.t("Charger available"), "ok"];
     const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live") }[config.mode || "off"] || this.t("Off");
-    const target = ed.target, clamp = Math.min(99, Math.max(50, target || 50));
-    /* five equal presets: the editor's Off/70/80/90, and the maximum 99 % or the custom value being set */
-    const custom = target > 0 && ![70, 80, 90, 99].includes(target) ? target : 99;
+    const range = this.targetRange(), target = ed.target, legacy = this.chargeTargetLegacy(target);
+    /* The slider is for a new canonical save, so a legacy value starts at the next 5 % step; the ring and the
+       number keep showing the stored value that the charger limit really uses. */
+    const canonical = target === 0 || (target >= 50 && target <= 100 && target % 5 === 0);
+    const clamp = canonical ? target : Math.min(range.max, Math.max(range.min, Math.ceil(target / 5) * 5));
+    /* five equal presets: Off/70/80/90, and the full target or a canonical custom value being set */
+    const custom = !legacy && target > 0 && ![70, 80, 90, range.max].includes(target) ? target : range.max;
     const presets = [[0, this.t("Off")], [70, "70%"], [80, "80%"], [90, "90%"], [custom, this.n(custom, 0) + "%"]];
     const info = this.chargeInfo(target), dis = this.admin() ? "" : " disabled";
-    const art = new URL("./images/control-center/charge-target-bg.webp", import.meta.url).href;
+    /* Keep the revision of this module on the art URL: without it a changed image stays cached for 31 days. */
+    const art = new URL("./images/control-center/charge-target-bg.webp" + new URL(import.meta.url).search, import.meta.url).href;
     this.shadowRoot.querySelector('.cc-sheet[data-kind="charge"]')?.style.setProperty("--ct-art", 'url("' + art + '")');
     return '<div class="ct" data-avail="' + avail[1] + '" data-mode="' + escape(config.mode || "off") + '" title="' + escape(avail[0] + " · " + this.t("{0} mode", modeText)) + '"><div class="ct-gauge ed-gauge">' + this.segRing(target) + '</div>'
       + '<div class="ct-lim"><span>' + escape(this.t("Charge limit")) + '</span><b data-ct-val>' + (target > 0 ? this.n(target, 0) + "%" : escape(this.t("Off"))) + '</b></div>'
-      + '<input class="rng ct-rng" type="range" min="50" max="99" step="1" data-ed="target" value="' + clamp + '" aria-label="' + escape(this.t("Charge limit")) + '"' + dis + ' style="--p:' + (target > 0 ? ((clamp - 50) / 49 * 100).toFixed(1) : 0) + '%">'
+      + '<input class="rng ct-rng" type="range" min="' + range.min + '" max="' + range.max + '" step="' + range.step + '" data-ed="target" value="' + clamp + '" aria-label="' + escape(this.t("Charge limit")) + '"' + dis + ' style="--p:' + (target > 0 ? ((clamp - range.min) / (range.max - range.min) * 100).toFixed(1) : 0) + '%">'
       + '<div class="seg ct-presets" role="group" aria-label="' + escape(this.t("Presets")) + '">' + presets.map(([value, label]) => '<button type="button" data-ed-set="target" data-v="' + value + '" aria-pressed="' + String(target === value || (!target && !value)) + '"' + dis + '>' + escape(label) + '</button>').join("") + '</div>'
       + '<p class="ct-info" data-tone="' + info[1] + '">' + this.icon(info[1] === "ok" || info[1] === "off" ? "mdi:information-outline" : "mdi:alert-outline") + '<span data-ct-info>' + escape(info[0]) + '</span></p>'
+      + (legacy ? '<p class="note" data-ct-legacy>' + escape(this.t("Stored target {0}% from an earlier version is still used. Choose 50–100 in steps of 5 to change it.", this.n(target, 0))) + '</p>' : "")
+      + '<p class="note">' + escape(this.t("This is the Companion charging target. It does not change the car's own charge limit.")) + '</p>'
       + '<button type="button" class="ct-link" data-act="open:charger-setup">' + this.icon("mdi:ev-station") + '<span>' + escape(this.t("Charger Setup")) + '<small>' + escape(this.t("Device mapping and controller mode")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div>';
   }
   /* Schedule manager (target 05): the real schedules, each with its own switch, the master switch, and protection. */
@@ -2907,7 +3556,7 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.1&rev=20261208-05"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
@@ -3037,7 +3686,8 @@ class ControlCenter extends HTMLElement {
   liveGauge(value, range) {
     const box = this.shadowRoot.querySelector(".cc-sheet .ed-gauge"); if (!box) return;
     box.innerHTML = this.segRing(value);
-    range.style.setProperty("--p", ((Math.min(99, Math.max(50, value)) - 50) / 49 * 100).toFixed(1) + "%");
+    const lim = this.targetRange();
+    range.style.setProperty("--p", ((Math.min(lim.max, Math.max(lim.min, value)) - lim.min) / (lim.max - lim.min) * 100).toFixed(1) + "%");
     const val = this.shadowRoot.querySelector(".cc-sheet [data-ct-val]"); if (val) val.textContent = value > 0 ? this.n(value, 0) + "%" : this.t("Off");
     const info = this.shadowRoot.querySelector(".cc-sheet [data-ct-info]"); if (info) { const [text, tone] = this.chargeInfo(value); info.textContent = text; info.parentElement.dataset.tone = tone; }
     for (const button of this.shadowRoot.querySelectorAll('.cc-sheet [data-ed-set="target"]')) button.setAttribute("aria-pressed", String(Number(button.dataset.v) === value));
@@ -3143,7 +3793,7 @@ class ControlCenter extends HTMLElement {
   }
   async toggleSchedule(id, on) {
     const config = this.data.precondition?.config || {};
-    await this.savePrecondition({ schedules: (config.schedules || []).map(s => s.id === id ? { ...s, enabled: on } : s) });
+    await this.savePrecondition({ schedules: (config.schedules || []).map(s => s.id === id ? { ...s, enabled: on } : s) }, "sched:" + id);
     if (this.editor?.kind === "schedules") this.paintEditor();
   }
   async deleteSchedule() {
@@ -3228,7 +3878,8 @@ class ControlCenter extends HTMLElement {
   previousRange() {
     const cur = this.periodRange(), span = cur.end - cur.start;
     let start, end;
-    if (this.period === "month") { const d = new Date(cur.start); start = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(); const full = new Date(d.getFullYear(), d.getMonth(), 1).getTime() - 1; end = Math.min(full, start + span); }
+    if (cur.custom) { end = cur.start - 1; start = end - span; }
+    else if (this.period === "month") { const d = new Date(cur.start); start = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(); const full = new Date(d.getFullYear(), d.getMonth(), 1).getTime() - 1; end = Math.min(full, start + span); }
     else if (this.period === "week") { start = cur.start - 7 * DAY; end = start + span; }
     else { end = cur.start - 1; start = end - span; }
     return { start, end, start_time: new Date(start).toISOString(), end_time: new Date(end).toISOString(), partial: cur.offset === 0 && this.period !== "d30" };
@@ -3283,19 +3934,25 @@ class ControlCenter extends HTMLElement {
     const body = tab === "fuel" ? this.fuelWorkspace(fuel, range) : tab === "combined" ? this.combinedWorkspace(range) : this.chargeWorkspace(charging, range, state);
     el.innerHTML = '<div class="en en2"><div class="en-bar">'
       + '<div class="seg en-tabs" role="group" aria-label="' + escape(this.t("Energy")) + '">' + (fuelAvailable ? '<button type="button" data-eact="tab:combined" aria-pressed="' + String(tab === "combined") + '">' + this.icon("mdi:car-electric-outline") + escape(this.t("Combined")) + '</button>' : "") + '<button type="button" data-eact="tab:charging" aria-pressed="' + String(tab === "charging") + '">' + this.icon("mdi:ev-station") + escape(this.t("Charging")) + '</button>' + (fuelAvailable ? '<button type="button" data-eact="tab:fuel" aria-pressed="' + String(tab === "fuel") + '">' + this.icon("mdi:gas-station-outline") + escape(this.t("Fuel")) + '</button>' : "") + '</div>'
-      + '<div class="seg en-period" role="group" aria-label="' + escape(this.t("Period")) + '">' + [["week", "Week"], ["month", "Month"], ["d30", "Last 30 days"]].map(([value, label]) => '<button type="button" data-eact="period" data-value="' + value + '" aria-pressed="' + String(this.period === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>'
-      /* previous | label | next: three fixed columns, so the label stays centred when an arrow is disabled (Last 30 days
-         has no steps: both arrows stay in place, disabled) */
-      + '<div class="en-step" role="group" aria-label="' + escape(this.t("Period")) + '"><button type="button" class="en-stepb" data-eact="step" data-value="-1" aria-label="' + escape(this.t("Previous period")) + '"' + (this.period === "d30" ? " disabled" : "") + '>' + this.icon("mdi:chevron-left") + '</button><b data-en-range>' + escape(range.label) + '</b><button type="button" class="en-stepb" data-eact="step" data-value="1" aria-label="' + escape(this.t("Next period")) + '"' + (this.period !== "d30" && range.offset < 0 ? "" : " disabled") + '>' + this.icon("mdi:chevron-right") + '</button></div>'
+      + '<div class="seg en-period" role="group" aria-label="' + escape(this.t("Period")) + '">' + [["week", "Week"], ["month", "Month"], ["d30", "Last 30 days"], ["custom", "Custom"]].map(([value, label]) => '<button type="button" data-eact="period" data-value="' + value + '" aria-pressed="' + String(value === "custom" ? !!(this.custom || this.drOpen) : !this.custom && !this.drOpen && this.period === value) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>'
+      /* custom: the applied range with Edit, or the shared calendar while choosing; previous | label | next otherwise:
+         three fixed columns, so the label stays centred when an arrow is disabled (Last 30 days has no steps) */
+      + (this.custom && !this.drOpen && this.DR()
+        ? this.DR().row({ t: (key, ...args) => this.t(key, ...args), text: this.rangeText(this.custom.from, this.custom.to) })
+        : '<div class="en-step" role="group" aria-label="' + escape(this.t("Period")) + '"><button type="button" class="en-stepb" data-eact="step" data-value="-1" aria-label="' + escape(this.t("Previous period")) + '"' + (this.drOpen || this.period === "d30" ? " disabled" : "") + '>' + this.icon("mdi:chevron-left") + '</button><b data-en-range>' + escape(range.label) + '</b><button type="button" class="en-stepb" data-eact="step" data-value="1" aria-label="' + escape(this.t("Next period")) + '"' + (!this.drOpen && this.period !== "d30" && range.offset < 0 ? "" : " disabled") + '>' + this.icon("mdi:chevron-right") + '</button></div>')
+      + (this.drOpen ? '<div class="en-dr" data-dr-host></div>' : "")
       + '</div>' + body + '</div>';
     if (tab === "fuel") this.placeFuelEditor(el, fuel, range);
     el.scrollTop = keep; const list = el.querySelector(".en-list"); if (list) list.scrollTop = listKeep;
+    if (this.drOpen && this.drSource === "history") this.mountRangeEditor();
   }
   /* Combined (plug-in hybrid): the same period's electricity and fuel together; each keeps its own unit and editor
      (Charging and Fuel tabs). Nothing here is a new calculation: the figures are the backend's period totals. */
   combinedWorkspace(range) {
-    return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t("Recorded expenses per day")) + '</h3></header>' + this.combinedChart(range)
-      + '<div class="legend"><span><i style="background:rgb(var(--pc-charge,45,212,170))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span></div></section>'
+    const cost = this.combinedMetric() === "cost";
+    return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Recorded expenses per day" : "Energy per day")) + '</h3>' + this.metricSeg("combined", cost ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + '</header>' + (cost ? this.combinedChart(range) : this.combinedEnergyChart(range))
+      + '<div class="legend">' + (cost ? '<span><i style="background:rgb(var(--pc-charge))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
+        : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>') + '</div></section>'
       + '<div class="en-foot"><button type="button" class="ghost" data-eact="tab:charging">' + this.icon("mdi:ev-station") + escape(this.t("Charging sessions")) + '</button><button type="button" class="ghost" data-eact="tab:fuel">' + this.icon("mdi:gas-station-outline") + escape(this.t("Refuellings")) + '</button></div></div>';
   }
   kpiTile(icon, tone, label, value, sub = "") {
@@ -3319,8 +3976,8 @@ class ControlCenter extends HTMLElement {
   /* The Energy source bar: the backend's per-class split when it has one; an older backend only knows charger side vs battery side. */
   energySourceParts(period) {
     const src = period?.energy_sources;
-    if (!src) return [[this.t("Charger side"), Number(period?.charger_energy) || 0, "rgb(var(--pc-charge,45,212,170))"], [this.t("Added to the battery"), Number(period?.battery_energy) || 0, "rgb(var(--pc-neutral,148,163,184))"]];
-    const colours = { charger_measured: "rgb(var(--pc-charge,45,212,170))", charger_estimated: "rgb(var(--pc-climate,96,165,250))", battery_estimated: "rgb(var(--pc-neutral,148,163,184))", battery_side: "var(--c-paid)", unknown: "var(--c-unpriced)" };
+    if (!src) return [[this.t("Charger side"), Number(period?.charger_energy) || 0, "rgb(var(--pc-charge))"], [this.t("Added to the battery"), Number(period?.battery_energy) || 0, "rgb(var(--pc-neutral))"]];
+    const colours = { charger_measured: "rgb(var(--pc-charge))", charger_estimated: "rgb(var(--pc-climate))", battery_estimated: "rgb(var(--pc-neutral))", battery_side: "var(--c-paid)", unknown: "var(--c-unpriced)" };
     return ["charger_measured", "charger_estimated", "battery_estimated", "battery_side"].map(name => [this.energySourceLabel(name), Number(src[name]?.energy) || 0, colours[name]]);
   }
   /* "N charges with unknown energy" stays visible: an unknown session is never counted as measured. */
@@ -3355,7 +4012,7 @@ class ControlCenter extends HTMLElement {
       + '<p class="en-sub">' + escape(this.t("Energy source")) + '</p>' + this.shareBar(this.energySourceParts(period), "kWh") + (this.energySourceNote(period) ? '<p class="note en-srcnote">' + escape(this.energySourceNote(period)) + '</p>' : '')
       + '<div class="en-facts"><span><b>' + escape(this.n(period.paid_sessions || 0, 0)) + '</b>' + escape(this.t("Paid")) + '</span><span><b>' + escape(this.n(period.free_sessions || 0, 0)) + '</b>' + escape(this.t("Free")) + '</span><span><b>' + escape(this.n(period.unpriced || 0, 0)) + '</b>' + escape(this.t("Not priced")) + '</span></div>'
       + (state.complete && state.mode === "range" && state.all ? (() => { const facts = this.periodFacts(state.all); return '<p class="en-sub">' + escape(this.t("Average paid price")) + '</p><p class="en-avg" data-en-avg><b>' + escape(facts.avg === null ? "—" : this.money(facts.avg, this.currency()) + "/kWh") + '</b><small>' + escape(facts.avg === null ? this.t("No paid charge with a known price in this period") : this.t("Over {0} paid charges; free and unpriced charges are left out", facts.paidCount)) + '</small></p>'
-        + (facts.byLocation.length ? '<p class="en-sub">' + escape(this.t("Energy by location")) + '</p>' + this.shareBar(facts.byLocation.map(([name, kwh], i) => [name, kwh, ["rgb(var(--pc-charge,45,212,170))", "var(--c-paid)", "rgb(var(--pc-climate,96,165,250))", "rgb(var(--pc-neutral,148,163,184))"][Math.min(i, 3)]]), "kWh") : ""); })() : "")
+        + (facts.byLocation.length ? '<p class="en-sub">' + escape(this.t("Energy by location")) + '</p>' + this.shareBar(facts.byLocation.map(([name, kwh], i) => [name, kwh, ["rgb(var(--pc-charge))", "var(--c-paid)", "rgb(var(--pc-climate))", "rgb(var(--pc-neutral))"][Math.min(i, 3)]]), "kWh") : ""); })() : "")
       + '</section>' : "";
     const table = state.view === "table" && rows.length;
     const incomplete = !state.loading && !state.error && state.complete === false;
@@ -3513,7 +4170,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.1&rev=20261208-05"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.2&rev=20261213-02"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -3591,11 +4248,355 @@ class ControlCenter extends HTMLElement {
       first?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     }
   }
+  /* ---------- Customize dashboard (inline, inside the Overview) ---------- */
+  async beginEdit() {
+    if (this.edit?.active || this.view !== "overview" || this.destroyed) return;
+    /* The engine is fetched here, the one moment it is needed. A failure leaves the dashboard untouched and says so. */
+    if (!window.Sortable) {
+      try { await this.loadSortable(); }
+      catch (error) { this.page?.status?.(this.t("Widget dragging is unavailable: the drag engine could not be loaded."), "error"); return; }
+      if (this.destroyed || this.edit?.active || this.view !== "overview") return;
+    }
+    const scroller = this.scroller(), keep = scroller.scrollTop;
+    this.edit = { active: true, busy: false, category: this.category(), drag: null,
+      draft: { mobile: this.layout.mobile_order.slice(), desktop: this.layout.desktop_order.slice() } };
+    this.paint(true);
+    if (scroller.scrollTop !== keep) scroller.scrollTop = keep;
+    this.shadowRoot.querySelector(".drag-handle")?.focus?.({ preventScroll: true });
+  }
+  editDirty() {
+    if (!this.edit) return false;
+    return JSON.stringify(this.edit.draft) !== JSON.stringify({ mobile: this.layout.mobile_order, desktop: this.layout.desktop_order });
+  }
+  paintEditBar() {
+    const bar = this.shadowRoot?.querySelector(".cc-editbar"), root = this.shadowRoot?.querySelector(".cc");
+    if (!bar || !root) return;
+    const on = !!this.edit?.active;
+    root.classList.toggle("cc-editing", on);
+    bar.hidden = !on;
+    if (!on) { bar.replaceChildren(); return; }
+    bar.innerHTML = '<span class="eb-hint" data-eb-hint>' + this.icon("mdi:gesture-swipe-vertical") + '<span>' + escape(this.t(this.editDirty() ? "Unsaved layout changes" : "Drag widgets to rearrange")) + '</span></span>'
+      + '<div class="eb-actions"><button type="button" data-edit-act="reset">' + escape(this.t("Reset to default")) + '</button><button type="button" data-edit-act="cancel">' + escape(this.t("Cancel")) + '</button><button type="button" class="cta" data-edit-act="save"' + (this.edit.busy ? " disabled" : "") + '>' + escape(this.t("Save")) + '</button></div>';
+    this.syncEditTop();
+  }
+  /* The toolbar sticks below the panel's own sticky header (never on top of it) and above the bottom dock. */
+  syncEditTop() {
+    const bar = this.shadowRoot?.querySelector(".cc-editbar");
+    if (!bar) return;
+    const header = this.page?.shadowRoot?.querySelector(".companion-surface>header");
+    const height = header?.getBoundingClientRect?.().height || 0;
+    bar.style.setProperty("--cc-edit-top", Math.max(0, Math.round(height)) + "px");
+  }
+  onEditAction(action) {
+    if (!this.edit?.active) return;
+    if (action === "save") { this.saveLayout(); return; }
+    if (action === "cancel") { this.releaseSortable(); this.edit = null; this.paint(true); return; }
+    if (action === "reset") {
+      this.edit.draft[this.edit.category] = WIDGET_IDS.slice();
+      this.paint(true);
+      this.shadowRoot.querySelector(".drag-handle")?.focus?.({ preventScroll: true });
+    }
+  }
+  async saveLayout() {
+    if (!this.edit?.active || this.edit.busy) return;
+    this.edit.busy = true; this.paintEditBar();
+    const category = this.edit.category, order = this.normalizeOrder(this.edit.draft[category]);
+    try {
+      /* One category per save: the backend merges it into the stored layout, so the other order (phone or wide) is never
+         written back from this session's older copy. */
+      const result = await this.req("layout_set", { category, order });
+      this.releaseSortable();
+      this.setLayout(result?.layout || { ...this.layout, [category + "_order"]: order });
+      this.edit = null;
+      this.paint(true);
+      this.page.status?.(this.t("Layout saved"), "success");
+    } catch (error) {
+      if (!this.edit) return;
+      this.edit.busy = false; this.paintEditBar();
+      /* One localized message for this personal action: the draft stays editable, so nothing is lost and Save retries. */
+      this.page.status?.(this.t("Unable to save layout"), "error");
+    }
+  }
+  reducedMotion() { try { return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true; } catch (_) { return false; } }
+  /* ---------- Ordering engine (SortableJS) ---------- */
+  /* The engine is one small local file, fetched the first time customization opens. Nothing of it runs before that, and
+     nothing runs after customization closes. No CDN, no framework, no second drag implementation. */
+  loadSortable() {
+    if (window.Sortable) return Promise.resolve(window.Sortable);
+    if (!this.sortableLoad) {
+      this.sortableLoad = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.2&rev=20261213-02";
+        script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
+        script.onerror = () => reject(Error("The drag engine could not be loaded"));
+        document.head.append(script);
+      });
+      /* A failed fetch is retried on the next attempt instead of being remembered as broken. */
+      this.sortableLoad.catch(() => { this.sortableLoad = null; });
+    }
+    return this.sortableLoad;
+  }
+  /* One instance on the live grid, only while customizing. Every widget keeps its own id; the engine moves the real
+     element, so the final DOM order is the draft order with no copy to reconcile. */
+  mountSortable() {
+    this.releaseSortable();
+    const grid = this.shadowRoot?.querySelector(".cc-grid");
+    const Sortable = window.Sortable;
+    if (!grid || !Sortable || !this.edit?.active || this.destroyed) return;
+    this.sortable = Sortable.create(grid, {
+      animation: 200, easing: "cubic-bezier(.2,.8,.25,1)",
+      handle: ".drag-handle", draggable: "[data-widget]",
+      forceFallback: true, fallbackOnBody: false, fallbackTolerance: 4, touchStartThreshold: 3,
+      fallbackClass: "cc-drag-ghost", ghostClass: "cc-drag-slot", chosenClass: "cc-drag-chosen",
+      /* The destination follows the finger, not the full-size floating copy: a short inverted zone stops the small
+         phone card from swapping back and forth between two neighbours. */
+      direction: "vertical", swapThreshold: .65, invertSwap: false, invertedSwapThreshold: 1,
+      /* The panel's own scroll container is outside this shadow root, where the library cannot reach it: scrolled below. */
+      scroll: false, emptyInsertThreshold: 12,
+      onStart: event => this.sortStart(event),
+      onEnd: event => this.sortEnd(event),
+    });
+  }
+  releaseSortable() {
+    if (this.sortFrame) cancelAnimationFrame(this.sortFrame);
+    this.sortFrame = 0;
+    window.removeEventListener("pointermove", this.onSortPointer);
+    window.removeEventListener("pointerup", this.onSortUp, true);
+    window.removeEventListener("pointercancel", this.onSortUp, true);
+    document.removeEventListener("keydown", this.onSortKey, true);
+    this.restoreOverlays();
+    this.sortHandle?.removeAttribute?.("data-active");
+    this.sortHandle = null;
+    try { this.sortable?.destroy(); } catch (_) { /* already gone */ }
+    this.sortable = null; this.drag = null;
+    const grid = this.shadowRoot?.querySelector(".cc-grid");
+    grid?.removeAttribute("data-editing-drag");
+    grid?.removeAttribute("data-drag-compact");
+  }
+  sortStart(event) {
+    const id = event.item?.dataset?.widget || "";
+    const source = event?.originalEvent, touch = source?.touches?.[0] || source?.changedTouches?.[0] || source;
+    const start = touch && typeof touch.clientX === "number" ? { x: touch.clientX, y: touch.clientY } : null;
+    /* The sticky panel header floats over the list: the preview stops below it, never under it. */
+    const header = this.page?.shadowRoot?.querySelector(".companion-surface>header");
+    this.drag = { id, pointer: start, ghostRect: null, ghost: null, visual: null, lastT: 0,
+      topInset: Math.max(8, Math.round(header?.getBoundingClientRect?.().bottom || 0) + 6) };
+    this.sortHandle = this.shadowRoot.querySelector('.drag-handle[data-drag="' + id + '"]');
+    this.sortHandle?.setAttribute("data-active", "");
+    /* The same control keeps the keyboard: Escape cancels the gesture, the arrow keys move the widget afterwards. */
+    this.sortHandle?.focus?.({ preventScroll: true });
+    const grid = this.shadowRoot.querySelector(".cc-grid");
+    grid?.setAttribute("data-editing-drag", "");
+    /* Phones get the compact destination line; wide screens keep the full grid slot. */
+    if (grid) grid.toggleAttribute("data-drag-compact", this.narrow());
+    /* The pointer position drives autoscroll only; the engine keeps its own grab offset and hit testing. */
+    this.onSortPointer = move => { if (this.drag) this.drag.pointer = { x: move.clientX, y: move.clientY }; };
+    window.addEventListener("pointermove", this.onSortPointer, { passive: true });
+    this.suspendOverlays();
+    /* Escape must reach the page's own handler even when the engine has taken the pointer: the focus can be anywhere. */
+    this.onSortKey = key => this.onKey(key);
+    document.addEventListener("keydown", this.onSortKey, true);
+    /* The engine reads the slot on a timer; a release between two reads lands where the finger left off, so one last
+       check runs on the release itself, before the drop, exactly where the user let go. */
+    this.onSortUp = () => this.sortable?._emulateDragOver?.();
+    window.addEventListener("pointerup", this.onSortUp, true);
+    window.addEventListener("pointercancel", this.onSortUp, true);
+    this.sortFrame = requestAnimationFrame(time => this.sortAutoScroll(time));
+  }
+  /* The height the preview must fit in: the visual viewport, not the layout viewport (iOS toolbars and zoom). */
+  usableHeight() {
+    const view = window.visualViewport?.height || Infinity;
+    return Math.max(240, Math.round(Math.min(view, window.innerHeight, document.documentElement.clientHeight)));
+  }
+  /* An opaque colour under the widget's own tone gradient. A translucent theme card colour is composited over the
+     page behind it, so nothing of the dashboard can show through the floating card. */
+  ghostSurface(ghost) {
+    const parse = value => {
+      const match = String(value || "").match(/rgba?\(([^)]+)\)/i);
+      if (!match) return null;
+      const parts = match[1].split(/[,/ ]+/).filter(Boolean).map(Number);
+      if (parts.length < 3 || !parts.slice(0, 3).every(Number.isFinite)) return null;
+      return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? Math.min(1, Math.max(0, parts[3])) : 1 };
+    };
+    const own = parse(getComputedStyle(ghost).backgroundColor);
+    if (!own) return "";
+    if (own.a >= 1) return "rgb(" + own.r + "," + own.g + "," + own.b + ")";
+    const behind = parse(getComputedStyle(this.page || this).backgroundColor) || parse(getComputedStyle(document.body).backgroundColor) || { r: 24, g: 25, b: 28 };
+    const mix = key => Math.round(own[key] * own.a + behind[key] * (1 - own.a));
+    return "rgb(" + mix("r") + "," + mix("g") + "," + mix("b") + ")";
+  }
+  /* One visual preview per gesture: the engine moves the card, only its scale changes. The origin is the grabbed point,
+     so shrinking keeps exactly that point under the finger and the card never jumps away. */
+  prepareGhost() {
+    const drag = this.drag, ghost = drag && this.shadowRoot?.querySelector(".cc-drag-ghost");
+    if (!ghost) return null;
+    const box = ghost.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    drag.ghost = ghost;
+    ghost.style.setProperty("opacity", "1", "important");
+    const surface = this.ghostSurface(ghost);
+    if (surface) ghost.style.setProperty("background-color", surface, "important");
+    const point = drag.pointer || { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    const ox = Math.min(box.width, Math.max(0, point.x - box.left));
+    const oy = Math.min(box.height, Math.max(0, point.y - box.top));
+    const narrow = this.narrow(), vw = window.innerWidth, vh = this.usableHeight();
+    const maxW = narrow ? vw * .75 : vw * .92;
+    const maxH = narrow ? vh * .28 : vh * .86;
+    const scale = Math.min(1, maxW / box.width, maxH / box.height);
+    ghost.style.transformOrigin = ox + "px " + oy + "px";
+    ghost.style.scale = scale < 1 ? String(Math.round(scale * 10000) / 10000) : "";
+    drag.visual = { scale, ox, oy };
+    return drag.visual;
+  }
+  /* Measured with no offset of ours applied, then moved by the exact distance that brings the scaled card back on
+     screen. A scaled card is clamped by its visible box, never by the engine's full-size box. */
+  keepGhostVisible(ghost) {
+    const gap = 8;
+    if (ghost.style.translate) ghost.style.translate = "";
+    const box = ghost.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    const visual = this.drag?.visual || { scale: 1, ox: 0, oy: 0 };
+    const left = box.left + visual.ox * (1 - visual.scale), top = box.top + visual.oy * (1 - visual.scale);
+    const width = box.width * visual.scale, height = box.height * visual.scale;
+    const vh = this.usableHeight(), topGap = Math.max(gap, this.drag?.topInset || 0);
+    let dx = 0, dy = 0;
+    if (left < gap) dx = gap - left; else if (left + width > window.innerWidth - gap) dx = window.innerWidth - gap - (left + width);
+    if (top < topGap) dy = topGap - top; else if (top + height > vh - gap) dy = vh - gap - (top + height);
+    if (dx || dy) ghost.style.translate = dx + "px " + dy + "px";
+    return { left: left + dx, top: top + dy, width, height };
+  }
+  /* The sticky header, the editing toolbar and the bottom dock sit over the list's top and bottom edges, exactly where
+     autoscroll works. While a gesture runs they let the pointer through, so the slot under the finger is found there too. */
+  suspendOverlays() {
+    this.overlays = [];
+    const add = node => {
+      if (!node || node.dataset.ccDragThrough) return;
+      node.dataset.ccDragThrough = node.style.pointerEvents || "auto";
+      node.style.pointerEvents = "none"; this.overlays.push(node);
+    };
+    add(this.shadowRoot.querySelector(".cc-editbar"));
+    add(this.page?.shadowRoot?.querySelector(".companion-surface>header"));
+    add(this.page?.shadowRoot?.querySelector(".dock"));
+  }
+  restoreOverlays() {
+    for (const node of this.overlays || []) { node.style.pointerEvents = node.dataset.ccDragThrough; delete node.dataset.ccDragThrough; }
+    this.overlays = [];
+  }
+  /* One frame: the adaptive preview, autoscroll near the panel scroller's edges, then let the engine re-read the
+     destination under the finger. Time-based, so 60 Hz and 120 Hz screens scroll at the same speed. */
+  sortAutoScroll(time) {
+    this.sortFrame = 0;
+    const drag = this.drag;
+    if (!drag) return;
+    const ghost = drag.ghost || this.shadowRoot?.querySelector(".cc-drag-ghost");
+    if (ghost?.isConnected) {
+      if (!drag.ghost || !drag.visual) this.prepareGhost();
+      drag.ghostRect = this.keepGhostVisible(ghost) || drag.ghostRect;
+    }
+    const now = typeof time === "number" ? time : performance.now();
+    const dt = drag.lastT ? Math.min(.05, Math.max(.008, (now - drag.lastT) / 1000)) : 0;
+    drag.lastT = now;
+    const y = drag.pointer?.y;
+    let scrolled = false;
+    if (y !== undefined && dt) {
+      const scroller = this.scroller();
+      const standalone = scroller === document.scrollingElement || scroller === document.documentElement;
+      const box = standalone ? { top: 0, bottom: this.usableHeight() } : scroller.getBoundingClientRect();
+      const zone = Math.max(60, Math.min(90, Math.round(this.usableHeight() * .1)));
+      let dir = 0, depth = 0;
+      if (y < box.top + zone) { dir = -1; depth = (box.top + zone - y) / zone; }
+      else if (y > box.bottom - zone) { dir = 1; depth = (y - (box.bottom - zone)) / zone; }
+      if (dir) {
+        const before = scroller.scrollTop;                                        /* 150-900 CSS px per second */
+        scroller.scrollTop = before + dir * (150 + 750 * Math.min(1, Math.max(0, depth))) * dt;
+        scrolled = scroller.scrollTop !== before;
+      }
+    }
+    /* The destination is re-read while the list scrolls, even if the finger has not moved: one long gesture can carry
+       the card from the first widget to the last. */
+    if (drag.pointer && (scrolled || drag.pointer.x !== drag.hitX || drag.pointer.y !== drag.hitY)) {
+      drag.hitX = drag.pointer.x; drag.hitY = drag.pointer.y;
+      this.sortable?._emulateDragOver?.();
+    }
+    this.sortFrame = requestAnimationFrame(next => this.sortAutoScroll(next));
+  }
+  /* Drop: the widgets are already where the engine put them. The draft takes that order, and the widget itself flies
+     from the drop point into its place, so the floating copy never just disappears. */
+  sortEnd(event) {
+    const drag = this.drag, el = event?.item;
+    if (this.sortFrame) cancelAnimationFrame(this.sortFrame);
+    this.sortFrame = 0;
+    window.removeEventListener("pointermove", this.onSortPointer);
+    window.removeEventListener("pointerup", this.onSortUp, true);
+    window.removeEventListener("pointercancel", this.onSortUp, true);
+    document.removeEventListener("keydown", this.onSortKey, true);
+    this.restoreOverlays();
+    this.sortHandle?.removeAttribute("data-active");
+    this.sortHandle = null; this.drag = null;
+    const grid = this.shadowRoot?.querySelector(".cc-grid");
+    grid?.removeAttribute("data-editing-drag");
+    if (grid && this.edit) {
+      const order = [...grid.querySelectorAll("[data-widget]")].map(node => node.dataset.widget).filter(id => WIDGET_IDS.includes(id));
+      this.edit.draft[this.edit.category] = order;
+      if (this.edit.category === "desktop") {
+        const spans = this.desktopSpans(order);
+        for (const node of grid.querySelectorAll("[data-widget]")) if (spans[node.dataset.widget]) node.style.setProperty("--dspan", spans[node.dataset.widget]);
+      }
+    }
+    if (grid) grid.removeAttribute("data-drag-compact");
+    /* The engine still owns the element at this point: wait one frame, so the target is measured at its real size and
+       place, then fly the card in from where the finger let go. */
+    const from = drag?.ghostRect;
+    if (el && from && !this.reducedMotion()) requestAnimationFrame(() => {
+      if (!el.isConnected) return;
+      const to = el.getBoundingClientRect();
+      const dx = from.left - to.left, dy = from.top - to.top;
+      const sx = to.width ? from.width / to.width : 1, sy = to.height ? from.height / to.height : 1;
+      if ((Math.abs(dx) > 1 || Math.abs(dy) > 1) && Math.abs(dx) < window.innerWidth * 2 && Math.abs(dy) < this.usableHeight() * 4) {
+        el.animate([{ transform: "translate(" + dx + "px," + dy + "px) scale(" + sx + "," + sy + ")" }, { transform: "none" }],
+          { duration: 230, easing: "cubic-bezier(.2,.8,.25,1)" });
+      }
+    });
+    this.paintEditBar();
+  }
+  /* Keyboard: the same handle moves the widget, with the new order announced by the toolbar's live hint. */
+  moveWidget(id, key) {
+    if (!this.edit?.active) return;
+    const order = this.edit.draft[this.edit.category].slice(), from = order.indexOf(id);
+    if (from < 0) return;
+    const to = key === "Home" ? 0 : key === "End" ? order.length - 1 : Math.max(0, Math.min(order.length - 1, from + (key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1)));
+    if (to === from) return;
+    order.splice(from, 1); order.splice(to, 0, id);
+    this.edit.draft[this.edit.category] = order;
+    this.paint(true);
+    this.shadowRoot.querySelector('[data-drag="' + id + '"]')?.focus?.({ preventScroll: true });
+  }
+
+  /* Where the current press started: the backdrop element, or null when it began on the window. */
+  trackBackdrop(event) {
+    const veil = event.target?.closest?.(".cc-veil");
+    this._veilDown = veil && event.target === veil ? veil : null;
+  }
   onClick(event) {
+    /* Customizing: widget controls stay inactive; only the toolbar and the handles respond. */
+    if (this.edit?.active) {
+      const editButton = event.target.closest?.("[data-edit-act]");
+      if (editButton) this.onEditAction(editButton.dataset.editAct);
+      return;
+    }
     const mark = event.target.closest?.(".c-bar[data-tip]");
     if (mark) { this.showTip(mark); if (mark.closest(".cc-sheet .en-chart") && this.energy) this.selectDay(mark.dataset.day); return; }
     const veil = event.target.closest(".cc-veil");
-    if (veil && event.target === veil) { this.closeSheet(false, false, true); return; }
+    if (veil && event.target === veil) { /* only a gesture that began on the backdrop dismisses: a slider drag or a map pan that
+        starts inside the window and ends outside it is not a tap */
+      /* a pointer gesture must have begun on the backdrop (a drag from the window is not a dismissal); a click with no
+         pointer of its own (keyboard or a synthetic activation) is the backdrop acting directly */
+      if (this._veilDown === veil || event.detail === 0) { event.preventDefault(); event.stopPropagation(); this.closeSheet(); }
+      return;
+    }
+    /* the applied custom range's Edit button (the shared calendar row) opens the same editor again */
+    const drEdit = event.target.closest?.("[data-dr-edit]");
+    if (drEdit) { event.preventDefault(); this.openRangeEditor(this.energy ? "history" : "insights"); return; }
     const edButton = event.target.closest("[data-ed-set],[data-ed-day],[data-ed-step],[data-ed-comfort],[data-ed-cmf]");
     if (edButton && !edButton.disabled && this.onEditorClick(edButton)) return;
     const energyButton = event.target.closest("[data-eact]");
@@ -3604,7 +4605,8 @@ class ControlCenter extends HTMLElement {
     if (!button) return;
     const action = button.dataset.act || "";
     try {
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.1&rev=20261208-05").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "customize") { this.beginEdit(); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.2&rev=20261213-02").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }
@@ -3627,9 +4629,25 @@ class ControlCenter extends HTMLElement {
           .catch(error => { this.errors[key] = error?.message || String(error); this.paint(); });
         return;
       }
-      if (action.startsWith("period:")) { const value = action.slice(7); if (value === this.period) return; this.period = value; this.paint(); this.load({ silent: false }); return; }
+      if (action.startsWith("period:")) {
+        const value = action.slice(7);
+        if (value === "custom") { this.openRangeEditor("insights"); return; }
+        if (value === this.period && !this.custom) return;
+        this.choiceSeq++;
+        this.period = value; this.periodOffset = 0; this.custom = null; this.drOpen = false; this.drEditor = null;
+        this.saveRangePreference("insights", this.rangeChoice("insights", { mode: value }));
+        this.applyRange().catch(error => this.page.status?.(error?.message || String(error), "error"));
+        return;
+      }
       if (action.startsWith("energy:")) { this.setEnergyView(action.slice(7)); this.paint(); return; }
-      if (action.startsWith("open:")) { this.open(action.slice(5)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (this.embedded && action === "open:charger-setup") { const go = this.page.navigate; this.embeddedDone(); go?.("charger-setup"); return; }
+      if (action.startsWith("open:")) {
+        const kind = action.slice(5);
+        /* Explore opens the detailed workspace on the range chosen here */
+        if ((kind === "energy" || kind === "fuel") && this.custom && !this.drOpen) this.keepRangeOnce = true;
+        this.open(kind).catch(error => this.page.status?.(error?.message || String(error), "error"));
+        return;
+      }
     } catch (error) { this.page.status?.(error?.message || String(error), "error"); }
   }
   onEnergy(control) {
@@ -3639,6 +4657,7 @@ class ControlCenter extends HTMLElement {
     if (act === "sedit") { this.editSession(state.detail); return; }
     if (act === "sdelete") { this.deleteSession(state.detail); return; }
     if (act.startsWith("tab:")) { state.tab = act.slice(4); this.paintEnergy(); return; }
+    if (act === "metric" && control.dataset.which === "combined") { this.setCombinedMetric(control.dataset.value); this.paintEnergy(); return; }
     if (act === "metric") { state[control.dataset.which === "fuel" ? "fuelMetric" : "chargeMetric"] = control.dataset.value === "cost" ? "cost" : control.dataset.which === "fuel" ? "quantity" : "energy"; this.paintEnergy(); return; }
     if (act === "more") { this.loadSessions(true); return; }
     if (act === "day-clear") { state.day = null; this.paintEnergy(); return; }
@@ -3652,8 +4671,12 @@ class ControlCenter extends HTMLElement {
     }
     const value = control.dataset.value || control.value;
     if (act === "period") {
-      if (value === this.period) return;
-      this.period = value; this.periodOffset = 0;
+      /* Custom opens the shared calendar first: the applied range stays on screen until Apply */
+      if (value === "custom") { this.openRangeEditor("history"); return; }
+      if (value === this.period && !this.custom) return;
+      this.choiceSeq++;
+      this.period = value; this.periodOffset = 0; this.custom = null; this.drOpen = false; this.drEditor = null;
+      this.saveRangePreference("history", this.rangeChoice("history", { mode: value }));
       /* "busy" is the in-flight marker loadSessions itself sets; anything else would block the reload */
       state.rows = []; state.next = null; state.more = false; state.loading = true;
       this.paintEnergy(); this.paint();
@@ -3667,6 +4690,7 @@ class ControlCenter extends HTMLElement {
     }
   }
   async onChange(event) {
+    if (this.edit?.active) return;
     const target = event.target;
     if (target.dataset.select === "vehicle") {
       const car = (this.page?.vehicles || []).find(vehicle => vehicle.id === target.value);
@@ -3682,13 +4706,24 @@ class ControlCenter extends HTMLElement {
       if (this.onEditorToggle(key, on, target)) return; /* a draft switch inside a quick editor: nothing is written yet */
       target.disabled = true;
       try {
-        if (key === "sched-master") { await this.savePrecondition({ scheduling_enabled: on }); if (this.editor?.kind === "schedules") this.paintEditor(); }
+        if (key === "sched-master") { await this.savePrecondition({ scheduling_enabled: on }, "sched-master"); if (this.editor?.kind === "schedules") this.paintEditor(); }
         else if (key.startsWith("sched:")) await this.toggleSchedule(key.slice(6), on);
-        else await this.saveNotifications(key, on);
+        else await this.saveNotifications(key, on, target.dataset.focusKey || null);
       } finally { target.disabled = false; }
     }
   }
   onKey(event) {
+    const handle = event.target.closest?.(".drag-handle");
+    if (handle && this.edit?.active && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      this.moveWidget(handle.dataset.drag, event.key);
+      return;
+    }
+    if (event.key === "Escape" && this.edit?.active) {
+      event.preventDefault();
+      this.releaseSortable(); this.edit = null; this.paint(true);
+      return;
+    }
     const bar = event.target.closest?.(".c-bar[data-tip]");
     if (bar && (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End")) {
       const bars = [...bar.closest("svg").querySelectorAll(".c-bar[data-tip]")], i = bars.indexOf(bar);
@@ -3716,9 +4751,12 @@ class ControlCenter extends HTMLElement {
     if (event.shiftKey && (active === first || !veil.contains(active))) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && (active === last || !veil.contains(active))) { event.preventDefault(); first.focus(); }
   }
-  async saveNotifications(key, on) {
+  async saveNotifications(key, on, focusKey) {
     const source = this.data.notifications;
     if (!source?.value || this.saving.notifications) return;
+    /* The Quick alerts widget is rebuilt in its own slot, never the whole Overview: the page, the other widgets and the
+       focused switch stay where they are through the optimistic state and the backend answer. */
+    const paint = () => { if (!this.paintWidgets(["alerts"], focusKey)) this.paint(); };
     const value = structuredClone(source.value);
     if (key === "notif-master") value.enabled = on;
     else if (key === "live-charging") value.live_charging = { ...(value.live_charging || {}), enabled: on };
@@ -3728,37 +4766,53 @@ class ControlCenter extends HTMLElement {
       /* One rule, the same way the Alert Center compiles it: the stored preference (ui.events[id].on) and the compiled
          rule's enabled flag, which also needs a phone. Never a whole category, never while notifications are off. */
       const id = key.slice(5);
-      if (!value.enabled) return;
+      if (!value.enabled) { paint(); return; }
       const devices = this.phones(value).length;
       const rule = (value.rules || []).find(item => (item.preset || item.id) === id);
-      if (!rule || !devices) return;
+      if (!rule || !devices) { paint(); return; }
       value.ui = { ...(value.ui || {}), events: { ...(value.ui?.events || {}), [id]: { ...(value.ui?.events?.[id] || {}), on } } };
       value.rules = value.rules.map(item => (item.preset || item.id) === id ? { ...item, enabled: on && devices > 0 } : item);
     }
-    this.saving.notifications = true; delete this.notices.notifications; this.paint();
+    this.saving.notifications = true; delete this.notices.notifications; paint();
     try {
       const result = await this.req("notifications_set", { value, expected: source.value });
       this.data.notifications = { ...source, value: result.value };
-      if (result.merged) { this.page.status?.(this.t("Saved and combined with changes made elsewhere."), "success"); await this.load({ silent: true }); }
+      if (result.merged) {
+        this.page.status?.(this.t("Saved and combined with changes made elsewhere."), "success");
+        /* a merge needs the merged value only: one read of this widget, never a reload of every widget */
+        try { const fresh = await this.req("notifications_get", {}); if (fresh) this.data.notifications = fresh; } catch (_) { /* the saved value above stands */ }
+      }
       else this.page.status?.(this.t("Saved"), "success");
     } catch (error) {
       const text = this.UI?.tError?.(error?.message) || error?.message || String(error);
       this.notices.notifications = text; this.page.status?.(text, "error");
-    } finally { this.saving.notifications = false; this.paint(); }
+    } finally { this.saving.notifications = false; paint(); }
   }
-  async savePrecondition(patch) {
+  async savePrecondition(patch, focusKey) {
     if (!this.admin() || this.saving.precondition) return;
-    this.saving.precondition = true; this.paint();
+    /* the widget is updated where it stands, never the whole Overview: the page and the focus stay put */
+    this.saving.precondition = true; this.paintPrecondition(focusKey);
     try {
       await this.req("precondition_set", { value: patch });
       const fresh = await this.req("precondition_get", {});
       this.data.precondition = fresh; this.page.status?.(this.t("Saved"), "success");
     } catch (error) { this.page.status?.(this.UI?.tError?.(error?.message) || error?.message || String(error), "error"); }
-    finally { this.saving.precondition = false; this.paint(); }
+    finally { this.saving.precondition = false; this.paintPrecondition(focusKey); }
   }
 }
 
 if (!customElements.get("deepal-companion-control-center")) customElements.define("deepal-companion-control-center", ControlCenter);
+
+/* The vehicle card's limit button: the Charge target window of this application, opened over the card. `host` is what the
+   card gives in place of the panel: hass, config (live), selected (vehicle and view), t, request, patch, status, navigate and
+   onClose. Nothing else of the Control Center is built or loaded. Returns a handle whose close() removes the window. */
+export function mountChargeTarget(host, kind = "charge") {
+  const center = document.createElement("deepal-companion-control-center");
+  center.embedded = kind;
+  center.panel = host;
+  document.body.append(center);
+  return { close() { center.embeddedDone(); } };
+}
 
 /* Mounted by the panel for the #control-center route; the returned handle keeps the panel's save guards working. */
 export function mountControlCenter(panel, stage) {

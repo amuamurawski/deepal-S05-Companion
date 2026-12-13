@@ -30,7 +30,7 @@ import re
 import time
 
 from .notifications import apply_silent
-from .const import vehicle_entity
+from .const import normalise_charge_target, vehicle_entity
 from .phone_text import tr
 
 _LOGGER = logging.getLogger(__name__)
@@ -844,8 +844,10 @@ class ChargerLimit:
         return self.hass.states.get(entity) if entity else None
 
     def target(self):
+        """The stored target. A legacy value (45, 77, 97, …) keeps the enforcement it had before the upgrade;
+        only an invalid value (negative, over 100, fractional, text) reads as 0 (off)."""
         try:
-            return max(0, min(100, int(float(self.runtime.config.get("charge_target") or 0))))
+            return normalise_charge_target(float(self.runtime.config.get("charge_target") or 0))
         except (TypeError, ValueError):
             return 0
 

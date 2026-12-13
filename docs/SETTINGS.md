@@ -261,11 +261,11 @@ Battery protection and retries are under **Settings → Automation protection**;
 
 ## Charger setup → Charger limit
 
-The **Charger limit**, under **Settings → Charger setup**, stops charging at the **charging target**, which you set here with **Charge limit** (Off, 70, 80, 90 % or a slider from 50 to 99 %). A limit of 100 % does nothing, and the block says so. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
+The **Charger limit**, under **Settings → Charger setup**, stops charging at the **charging target**, which you set here with **Charge limit** (**Off**, or a slider from **50 to 100 % in steps of 5**). **100 %** is a valid full target: the charger is not stopped early, and the block says so. A stored 45, 77 or 97 % from an earlier version keeps its limit and is shown as a legacy target until you save a value from 50 to 100 in steps of 5. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
 
 | Setting | Available choices |
 | --- | --- |
-| Charge limit | The charging target: **Off**, **70%**, **80%**, **90%** or the slider (50–99 %). Shared by every display profile of the car and shown on the card |
+| Charge limit | The charging target: **Off**, or the slider (**50–100 % in steps of 5**). **100 %** means full and never stops early. A legacy 45/77/97 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
 | Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
 | Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors. For a Tuya cloud integration EV charger, choose **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and Companion uses its status sensor (such as charger_charging, charger_pause or charger_end), its power sensor (kW) and its session energy sensor, not the total energy counter |
 | Stop control | The lock or switch that stops the charging, from any device (for a Feyree (Tuya Local) charger, the charger's Start/Stop charging command). Filled in automatically from the charger, and you can change it. **Choose another…** (last in the list) lists every lock and switch except the car's own door lock |
@@ -374,6 +374,23 @@ In **Card & appearance → Advanced → App**, **Data update rate** sets how oft
 
 This does not change how often the car itself is read. That is set in the Deepal Alternative integration: with its live connection (MQTT) the car reports within seconds, and the scan interval (300 seconds by default) is the fallback and refreshes the readings that only come from the periodic scan.
 
+## Charge target, Charger limit and Charge plan
+
+Three controls look similar and do different jobs. Keep them apart:
+
+| Control | What it decides | Where you set it | Who needs it |
+|---|---|---|---|
+| **Charge target** | The battery level you want, as a number (Off, or 50–100 % in steps of 5). The card's ring, the estimate and the notices use it | **Quick access → Charge target**, the Charger limit tile, or the card's Charge target control | Everyone |
+| **Charger limit** | Whether Companion switches **your own charger** off when the car reaches the target | **Settings → Charger setup** (the block on Charging Profiles & tariffs) | Owners of a switchable charger. Administrators set it |
+| **Charge plan** | The window the **car** may charge in: start at, end by, or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan | The **Charge plan** tile, the Energy tile, or **Quick access → Charge plan** | Everyone; a fixed window needs the car's own schedule support |
+
+Practical rules:
+
+- The **Charge target** is a number; the **Charger limit** is the switch that acts on it. The limit does nothing when the target is Off or 100 %, because a full target never stops early.
+- The **Charge plan** belongs to the car. Companion sends it and reads it back; it does not act as a charger switch.
+- A saved 45, 77 or 97 % target from an older version keeps its enforcement and is shown as a legacy target until you save a value from 50 to 100 in steps of 5. The slider and the presets now accept exactly that range, so the panel never offers a value the backend refuses.
+- All three need administrator rights to change; everyone can read them. Each one is stored per vehicle, and the target also applies to every card profile of that car.
+
 ## Fixed times
 
 These times are built in because they protect against false alarms and wrong charge records, and they stay correct whether the car reports live or every 5 minutes. They are not settings.
@@ -392,6 +409,10 @@ These times are built in because they protect against false alarms and wrong cha
 
 Times you can change have their own settings, for example **Wait before showing**, **Count as parked after**, **Update at most every**, the reading age limit and the repeat and cooldown of alerts.
 
+### Periods and the custom date range
+
+Five places offer the same calendar: the Energy window's history (**Weekly**, **Monthly**, **Custom**), the **Costs** tab of the same window (**Monthly**, **Custom**, with the month arrows kept), **Energy Insights** on the Control Center's Overview (**This month**, **30 days**, **Custom**), the Control Center's Energy history sheet (**Week**, **Month**, **Last 30 days**, **Custom**), and the period statistics of the All sessions page (**Weekly**, **Monthly**, **Custom**). **Custom** opens a calendar with a **From** and a **To** date, the number of days, and **Cancel** and **Apply**. Both days count, future dates are refused, and no data is requested until you press **Apply**. The range follows the Home Assistant time zone and whole calendar days, so clock changes, a leap day and a year change are handled. A range can cover at most one year (366 days). One year is Companion's own limit, not a Home Assistant restriction: it is kept in one place for the calendar and for both backend period reads, and a 366-day range stays valid when a clock change makes it an hour longer. A longer range is refused with a plain message. The choice is saved per Home Assistant user, per car and per place, so it survives a page refresh and a reopened window, and the Energy tab, the Costs tab, the Overview, the Control Center's Energy history and the All sessions statistics each remember their own. Choosing a preset keeps the last dates you applied and **Custom** opens them again. Two saves at the same time cannot overwrite each other, and a range that arrives late never replaces the period you just chose. The Control Center's period charts use one column per day up to 45 days, per week up to 120 and per month beyond, so a one-year range stays readable and its totals are unchanged.
+
 ### Chart navigation
 
 Pinch with two fingers to zoom the Energy history, energy-delivery and charging-curve time axes. Move both fingers together to pan while zoomed, and use the small reset icon to show the full range. Ctrl/Command + mouse wheel also zooms. One finger inspects readings; zooming changes the view without changing saved data or period totals.
@@ -399,3 +420,109 @@ Pinch with two fingers to zoom the Energy history, energy-delivery and charging-
 Live notification activity combines each start/end lifecycle into one entry. Expand its details to inspect triggering openings/unlocked state, captured sensor values and report times, and the end reason. “Only when parked” counts the car as parked when its odometer has stayed the same for **Count as parked after** (6 minutes by default, 1–60 minutes); it does not confirm gear P. A long stop or delayed API reports may therefore qualify. Without an odometer, engine/power status is used. Historical entries cannot recover trigger evidence that was never recorded.
 
 For live left-open/unlocked alerts, **Wait before showing** is the full continuous delay (5 min = 300 seconds) after the condition first qualifies. Before delivery, clearing the condition, detected movement (when parking filtering is enabled), disconnection, stale or unknown evidence resets the timer. HA restart also restarts a pending wait. A zero-minute setting skips this delay, but still requires a qualifying fresh condition. **Count as parked after** only decides moving versus stationary; it is not subtracted from your delay. Existing live activities keep their end-delay behavior.
+
+## Appendix: every stored setting key
+
+Each card profile stores the keys below. The value is the factory default that Companion uses when the key is
+absent, so an upgraded profile needs no migration for a new key. The table is complete on purpose:
+`python scripts/check-settings-docs.py` fails when a stored key is missing from this page.
+
+95 keys.
+
+| Key | Factory default |
+|---|---|
+| `prefix` | "s05" |
+| `name` | "" |
+| `image_path` | empty |
+| `image_scale` | 1.2 |
+| `hero_space` | "standard" |
+| `image_aspect` | empty |
+| `drive` | "2wd" |
+| `powertrain` | "auto" |
+| `fuel_max` | 0 |
+| `confirm` | ["unlock","trunk","windows","lock","climate"] |
+| `confirm_temp` | on |
+| `order` | ["hero","actions","status","charge","curve","stats","lo… |
+| `hidden` | ["charge","costs"] |
+| `buttons` | ["lock","windows","trunk","climate","precondition","tir… |
+| `buttons_hidden` | [] |
+| `top_buttons` | ["bell","view","diag","refresh"] |
+| `top_buttons_hidden` | [] |
+| `button_layout` | "split" |
+| `climate_ui` | "circle" |
+| `energy_ui` | "ring" |
+| `button_primary` | 5 |
+| `buttons_more` | "collapse" |
+| `button_labels` | "status" |
+| `button_size` | "m" |
+| `diag` | empty |
+| `diag_ignore` | [] |
+| `hero_show` | ["name","plate","range","cloud","updated"] |
+| `info` | ["odometer","humidity","charger_limit"] |
+| `charge_cost_selector` | on |
+| `info_order` | ["odometer","outside_temp","inside_temp","humidity","fu… |
+| `location_on` | off |
+| `location_entity` | "" |
+| `location_mode` | "expand" |
+| `location_hide` | on |
+| `info_custom` | [] |
+| `entities` | {} |
+| `images` | {} |
+| `climate_on_mode` | empty |
+| `tire_min` | 2 |
+| `tire_max` | 3.5 |
+| `tire_unit` | "bar" |
+| `tire_check` | "vehicle" |
+| `hero_style` | "carview" |
+| `hero_view` | "iso" |
+| `car_color` | "black" |
+| `hero_sky` | "off" |
+| `car_side` | "auto" |
+| `iso_wheels` | "cover" |
+| `charge_style` | "beside" |
+| `charge_target` | 0 |
+| `charge_curve_gap` | 15 |
+| `charge_curve_refresh` | 5 |
+| `charge_curve_missing` | on |
+| `plan_button` | on |
+| `energy_sheet` | on |
+| `charge_prompt_min_gain` | 3 |
+| `charge_prompt_recent` | 10 |
+| `fuel_tank_l` | 51 |
+| `refuel_source` | "volume" |
+| `refuel_detection` | on |
+| `charge_spike_jump` | 20 |
+| `battery_kwh` | 0 |
+| `status_sub` | "roll" |
+| `chg_roll` | on |
+| `air_t1` | 22 |
+| `air_t2` | 24 |
+| `air_c1` | "#8ec5ff" |
+| `air_c2` | "#ffcc3d" |
+| `air_c3` | "#ff7a2e" |
+| `show_customize` | on |
+| `pending_fx` | "arc" |
+| `charge_fx` | "flow_port" |
+| `toasts` | on |
+| `card_padding` | "half" |
+| `popup_padding` | "half" |
+| `target_style` | "wheel" |
+| `accent_color` | "green" |
+| `toast_position` | "bottom" |
+| `toast_duration` | 5 |
+| `lvl_red` | "#f87171" |
+| `lvl_orange` | "#fb923c" |
+| `lvl_yellow` | "#facc15" |
+| `lvl_green` | "#34d399" |
+| `notify_alert_level` | "red" |
+| `notify_ok_level` | "green" |
+| `notify_climate_level` | "green" |
+| `notify_charge_level` | "green" |
+| `bat_t1` | 30 |
+| `bat_t2` | 50 |
+| `bat_t3` | 70 |
+| `fuel_t1` | 10 |
+| `fuel_t2` | 25 |
+| `fuel_t3` | 40 |
+| `companion_design` | "" |
+| `companion_width` | 0 |

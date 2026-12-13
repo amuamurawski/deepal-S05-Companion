@@ -6,6 +6,7 @@ module.exports=async page=>{
   await host.locator('[data-period="30"]').click();await host.locator('.en-period-loader').waitFor();
   assert(await page.evaluate(()=>{const host=document.getElementById('energy-loading-test'),body=host.querySelector('.en-body');return body===window.oldEnergyBody&&body.querySelector('.en-now')===window.oldEnergyNow&&body.getBoundingClientRect().height>=window.oldEnergyHeight-1&&!!body.querySelector('.en-cw .en-period-loader');}),'Period changes must preserve the card and put loading inside the chart');
   await host.locator('.en-period-loader').waitFor({state:'detached'});assert.equal(await host.locator('.en-now').count(),1);
+  await host.locator('details[data-en-sec="sessions"]>summary').click(); /* the sessions are folded at first */
   const price=host.locator('.cc-session').first();await price.waitFor();
   const spacing=await price.evaluate(node=>{const heading=node.closest('.cc-session-row').previousElementSibling;return {gap:node.getBoundingClientRect().top-heading.getBoundingClientRect().bottom,badge:!!node.querySelector('.cc-price-badge b'),note:!!node.querySelector('.cc-location-name+small')};});
   assert(spacing.gap>=4&&spacing.badge&&spacing.note,'Charging prices must have separate spacing, a price badge and an estimate note');

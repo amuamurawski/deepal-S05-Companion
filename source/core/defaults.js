@@ -1,7 +1,7 @@
 /* ───────────────────────── Defaults ───────────────────────── */
 /* sections the Minimal / Cockpit designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
 const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"], cockpit: ["stats"] };
-const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
+const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
 const SECTION_LABELS = {
@@ -9,6 +9,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
+  location: "Vehicle location",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -20,7 +21,7 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find"];
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location"];
 const BUTTON_LABELS = {
   lock: "Lock",
   windows: "Windows",
@@ -32,6 +33,7 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
+  location: "Vehicle location",
   refresh: "Refresh",
 };
 
@@ -67,6 +69,10 @@ const DEFAULTS = {
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
+  location_on: false, // Vehicle location: off by default, so an existing card never changes
+  location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
+  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero)
+  location_hide: true, // hide the section or the Quick Action while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -82,7 +88,7 @@ const DEFAULTS = {
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "beside", // line · text · big · beside
-  charge_target: 0, // charging goal in percent: 0 = off, 50–100 in 5 % steps. Advisory only: the card shows the goal, an estimated time and a notice; it cannot stop charging
+  charge_target: 0, // Companion charging target in percent: 0 = off, 50–100 in 5 % steps. The card shows it; with the Charger limit on, the backend stops the charger at it. 100 = full and never an early stop. It never changes the car's own limit
   charge_curve_gap: 15, // minutes: in the live curve a stop longer than this starts a new charge
   charge_curve_refresh: 5, // minutes: while charging, the end of the charging curve moves to now at least this often when the car reports nothing new
   charge_curve_missing: true, // Highlight Missing Data: lighter line and a tooltip across gaps between readings; false keeps one plain line

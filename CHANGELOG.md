@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.1.2 — Unreleased
+
+### New Features
+
+- **One Energy and Costs window.** The battery tile's popup is now one workspace with an **Energy** tab and a **Costs** tab. Energy reads the car status, the history, Battery & petrol history, daily activity and charging sessions; Costs keeps the month total, the electricity and fuel split, the chart and the transactions. On a desktop the window opens wider and uses two columns; on a phone the order never changes.
+- **Your own dates, in five places.** **Custom** opens one calendar in Energy Insights, the Energy history, the Energy tab, the Costs tab and the All sessions statistics: two dates, the number of selected days, Cancel and Apply. The chosen range is remembered per person, per car and per place.
+- **Arrange your Overview.** Drag a widget by its corner handle, then Save, Cancel or Reset to default. The phone order and the wide-screen order are kept apart, and the keyboard works too.
+- **Vehicle location.** The car's position on Home Assistant's own map: embedded on the Overview, expandable, as a popup button or inside the vehicle image. Home zones come from Home Assistant. No API key, no address lookup and no outside service.
+- **A Preconditioning widget that tells the truth.** Header with the schedule switch and the car's own state, one **Next run** line, each schedule on its own surface, **Battery protection** with the configured limit, and one footer row with the schedule count and the **Schedules** link.
+- **Battery & petrol history and charging sessions** in the Energy window, including the saved charging curve of a session.
+
+### Improvements
+
+- **Energy and Costs, section by section:** a compact vehicle status, the same labels in the popup and the Control Center, sticky tabs, stable popup geometry, and the charging profiles editor returning to the tab it was opened from.
+- **Labels that say what is measured:** energy added to the battery and energy delivered by the charger are different figures and now carry different words, and a missing price is never shown as zero.
+- **Charge plan:** the S05 EV can save a plan with only a start time, the fixed window is 5 to 1435 minutes (23 h 55 min), and a plan saved in the app can always be switched off.
+- **Charger limit:** Off, or 50–100 % in steps of 5, with 100 % meaning full. A stored 45, 77 or 97 % from an older version keeps working and is shown as a legacy target until you choose a new value. The slider, the presets and the saved values now accept exactly the same range.
+- **Capability consistency:** one backend answer for the vehicle type, the configured type and the fuel readings, shared by the card, settings, refuelling, energy and the battery history. A fuel sensor that is briefly unavailable no longer turns a plug-in hybrid into an electric car.
+- **One design source:** every colour comes from one token file, and the shared switch and segmented control reach at least 3:1 contrast in both themes with all nine accents.
+- **The same small square for the small buttons:** the applied-range pencil and the period arrows are both 34 × 34 with an 18 px icon, and every icon in the Control Center sits in the centre of its button.
+- **A phone header that fits:** with two cars the Overview header wraps instead of running off the screen, the vehicle selector shrinks, and every icon keeps its size from 320 px up.
+- **One scroll position:** a switch on the Overview rebuilds only its own widget, and a background refresh keeps the widget you are reading where it is.
+
+### Bug Fixes
+
+- **A compact date editor on a phone:** the two date fields no longer overlap and the editor no longer grows taller than the window. From and To, an accent check and a neutral cross sit in one row, with the day count and the year below.
+- **A calendar and a preset:** switching to a preset and back to **Custom** gives back the last applied dates instead of an empty calendar, and a saved choice that arrives late never replaces the one you made.
+- **Charging Sessions on a phone:** the period selector is one full-width row of three equal segments, one day count, and exactly one state below it (the arrows, the open editor or the applied range).
+- **Charging Sessions calendar layout:** the editor and the applied range are full-width rows of their own, so the calendar is never squeezed beside the segmented control.
+- **Popups open and close as one motion** and never press the control behind them.
+- **The map comes back when it starts late:** the card retries, waits longer for a slow Home Assistant map module, and no longer remembers a missing loader for the session.
+- **The map on the vehicle image is readable:** the dark edges step aside in map view and the map buttons stay clear.
+- **Mixed currencies are never added:** the combined total is unavailable rather than a cross-currency sum, and a free period shows a short summary instead of an empty chart.
+- **Storage and startup:** a damaged settings row loads with defaults and keeps the raw value, a failed archive read no longer stops the summary sensors, and the vehicle capability no longer fails before the entity registry is ready.
+- **The charge capture rows show their accent again:** the price and its icon used a colour variable that nothing defined, so the browser dropped it. They now follow your accent in both themes.
+- **A stale frontend after an update:** the loader, the two panels and the Lovelace resource now carry the frontend revision in their address, so a revision change inside one version always reaches the browser.
+
+### Performance
+
+- **The charging summary is calculated in the archive:** about 1.8 s and 88 MB became about 92 ms and 5 KB at 100,000 synthetic sessions, with the same result.
+- **Long ranges stay small:** a 366-day custom range draws at most 62 chart columns instead of hundreds, and every total is summed from those columns.
+- **Repeat visits are faster:** the interface files are cached for 31 days, every address carries the version and revision, and Home Assistant serves the precompressed `.gz` copy with gzip.
+- **A smaller stylesheet:** the Integration page no longer loads the rules of pages that the Control Center replaced. The stylesheet went from 72.2 KB to 58.6 KB (14.2 KB to 12.2 KB compressed), and the card bundle is about 1 KB smaller. Nothing that is drawn changes.
+
+### Compatibility
+
+- **Your saved data survives the update:** vehicle configuration, charge targets (including legacy values), charge plans, sessions, battery and petrol history, expenses, maintenance history, notification rules, preconditioning schedules, appearance profiles and dashboard layouts are read from the same storage. 2.1.0 and later share one database format; 2.0.0 cannot open it, so a backup taken before the update is the way back.
+- **One calendar limit:** a custom range covers at most 366 days, in one place (`date_range.py` and the shared calendar). A longer range is refused with a plain message, and a range of 366 days stays valid across a clock change.
+- **Software:** Home Assistant 2026.7.0 or newer and Deepal Alternative v1.9.0 or newer. The drag engine is SortableJS 1.15.7 (MIT), bundled and loaded only when customization opens: no CDN, no framework and no new Python dependency.
+- **Home Assistant 2027.9:** the charger's device matching reads a child device's maker and model from its parent, so the arriving deprecation finds nothing to warn about.
+
 ## 2.1.1 — Stable
 
 ### Fixes

@@ -68,6 +68,12 @@ class CompanionSensor(SensorEntity):
                 _LOGGER.warning("Companion summary %s for %s is stalled waiting for the database; "
                                 "it will update when the database responds", self.key, getattr(self.runtime.entry, "title", None) or self.runtime.vehicle)
             self._update_task = self.hass.async_create_task(self._update())
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # a failed archive read must not stop setup: report it once and retry in the background
+            _LOGGER.exception("Companion summary %s for %s could not be read at setup; it will retry",
+                              self.key, getattr(self.runtime.entry, "title", None) or self.runtime.vehicle)
+            self._update_task = self.hass.async_create_task(self._update())
 
     async def async_will_remove_from_hass(self):
         self._removed = True
@@ -104,6 +110,15 @@ class CompanionSensor(SensorEntity):
                     if self._queued and not self._removed:
                         continue  # a change arrived while waiting: retry, one timeout window per attempt
                     break  # the next change or minute tick starts a new update
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # keep the last value; the next change or minute tick retries
+                    if not self._removed:
+                        _LOGGER.exception("Companion summary %s for %s could not be read; keeping its last value",
+                                          self.key, getattr(self.runtime.entry, "title", None) or self.runtime.vehicle)
+                    if self._queued and not self._removed:
+                        continue
+                    break
                 self._stall_logged = False
                 if not self._removed:
                     self.async_write_ha_state()

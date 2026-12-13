@@ -26,7 +26,7 @@ module.exports = async page => {
     });
     const charger = () => ({
       config: { mode: 'live', device_id: 'charger-1', control: 'switch.wallbox', on_stops: true, power: null, energy: null, profile: 'auto', stop_option: null, start_option: null, start_button: null, status: null },
-      phase: 'unavailable', target: 97, soc: 62, plugged: false, charging: false, control: { entity: 'switch.wallbox', state: 'unavailable', name: 'Wallbox' }, device: 'EV Charger',
+      phase: 'unavailable', target: 95, soc: 62, plugged: false, charging: false, control: { entity: 'switch.wallbox', state: 'unavailable', name: 'Wallbox' }, device: 'EV Charger',
       failed: null, failed_reason: null, last: null, engaged: false, now: nowMs / 1000, power_w: null, energy_kwh: null, target_full: false, control_guess: false, command: null, test: null,
       devices: [{ id: 'charger-1', name: 'Wallbox' }], entities: [], all_controls: [], power_sensors: [], energy_sensors: [],
     });
@@ -108,7 +108,10 @@ module.exports = async page => {
   await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.chart svg'));
   assert.equal(await page.evaluate(() => location.hash), '#control-center');
 
+  if (process.env.LAYOUT_ONLY) { await require('./test_dashboard_layout.cjs')(page); return; } /* LAYOUT_ONLY=1 */
   if (process.env.IOS_ONLY) { await require('./test_ios_defects.cjs')(page); return; } /* the iPhone defect checks run alone: IOS_ONLY=1 CONTROL_CENTER_ONLY=1 */
+  if (process.env.IOS_VV_ONLY) { await require('./test_ios_defects.cjs')(page); await require('./test_visual_verification.cjs')(page); return; } /* the exact hand-off: IOS_VV_ONLY=1 CONTROL_CENTER_ONLY=1 */
+  if (process.env.VV_ONLY) { await require('./test_visual_verification.cjs')(page); return; } /* geometry checks alone: VV_ONLY=1 CONTROL_CENTER_ONLY=1 */
   if (process.env.FP_ONLY) { await require('./test_final_pending_ui.cjs')(page); return; } /* final pending UI batch, run alone: FP_ONLY=1 CONTROL_CENTER_ONLY=1 */
   /* Bounded summary reads only: no history recovery, no backup, no vehicle command. */
   const ops = await page.evaluate(() => window.calls.filter(call => call.type === 'deepal_companion/request').map(call => call.op));
@@ -174,12 +177,34 @@ module.exports = async page => {
   ex = await expenses({ cost: 0, unpriced: 0, sessions: 0 }, { available: true, rows: [], summary: { count: 0 } });
   assert.deepEqual([ex.value, ex.note], ['No expenses', 'No charges or refuelling'], 'PHEV with nothing in the period');
   await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); center.data.charging = center.__saved.charging; center.data.fuel = center.__saved.fuel; center.data.expenses = center.__saved.expenses; delete center.__saved; center.paint(); });
+  /* The mixed-currency response uses a backend fixture: amount is null and the tile says why. Never a cross-currency sum. */
+  const mixedContract = await page.evaluate(exp => {
+    const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
+    const saved = center.data.expenses; center.data.expenses = exp; center.paint();
+    const tile = center.shadowRoot.querySelector('.kpi[data-k=expenses]');
+    const out = { total: tile.querySelector('b').textContent, note: tile.querySelector('small')?.textContent || '', tone: tile.dataset.tone };
+    center.data.expenses = saved; center.paint(); return out;
+  }, require('./fixtures/expenses_contract.json').mixed);
+  assert.equal(mixedContract.total, '—', 'a mixed-currency total is unavailable, not 70');
+  assert.match(mixedContract.note, /Different currencies are not added/);
+  assert.equal(mixedContract.tone, 'warn');
+  const mixedFuel = await page.evaluate(exp => {
+    const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
+    const saved = center.data.expenses; center.data.expenses = exp; center.paint();
+    const tile = center.shadowRoot.querySelector('.kpi[data-k=expenses]');
+    const out = { total: tile.querySelector('b').textContent, note: tile.querySelector('small')?.textContent || '' };
+    center.data.expenses = saved; center.paint(); return out;
+  }, require('./fixtures/expenses_contract.json').mixed_fuel);
+  assert.equal(mixedFuel.total, '—', 'two fuel currencies have no single fuel figure');
+  assert.match(mixedFuel.note, /Fuel —/, 'the fuel part is a dash, never a zero');
 
   /* P4-06 Upcoming agenda: authoritative values only, every state, and each item opens its editor. */
   const agenda = () => page.evaluate(() => Object.fromEntries([...document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.ag-item')].map(node => [node.dataset.ag, { state: node.dataset.state, text: node.textContent, act: node.dataset.act, tone: node.dataset.tone || '' }])));
   let ag = await agenda();
   assert.deepEqual(Object.keys(ag), ['pre', 'plan', 'service'], 'next preconditioning run, charge plan and service deadline');
-  assert.match(ag.pre.text, /Today/,  'the run is the scheduler\'s own next start');
+  /* Today, or Tomorrow when the window's own day has turned: the point is that the agenda reads the scheduler's next_start, not a fixed string. */
+  const runLabel = await page.evaluate(() => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); const row = c.data.precondition?.upcoming?.[0]; return row ? c.dayLabel(row.next_start * 1000) : null; });
+  assert.ok(runLabel && ag.pre.text.includes(runLabel), 'the run is the scheduler own next start (' + runLabel + ')');
   assert.match(ag.pre.text, /Morning/, 'with the schedule name');
   assert.match(ag.service.text, /2027/, 'the service deadline is the maintenance due date');
   assert.deepEqual([ag.pre.act, ag.plan.act, ag.service.act], ['open:schedules', 'open:plan', 'open:maintenance'], 'each item opens its editor');
@@ -224,11 +249,13 @@ module.exports = async page => {
   /* P5 WS08: the service date lives in the Upcoming agenda only; the Maintenance widget keeps distance and counts. */
   assert.equal(/2027/.test(await read('.w-maint')), false, 'the Maintenance widget does not repeat the due date');
   assert.match(await read('[data-ag="service"]'), /2027/, 'the agenda shows the configured due date');
-  assert.equal(/\d{1,2}:\d{2}/.test(await read('.w-pre .nr2-main')), false, 'the Preconditioning widget does not repeat the next run time (the agenda owns it)');
+  /* The approved widget design gives the Next Run summary the scheduled time; the badge names the run state only. */
+  assert.match(await read('.w-pre .nr2-main .nr-time2'), /^\d{1,2}[:.]\d{2}(\s*[APap]\.?[Mm]\.?)?$/, 'the Next Run summary shows the scheduled time in the Home Assistant display settings');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-pre .nr2 .chip')?.textContent?.trim()`), 'Scheduled', 'the Next Run badge names the run state, not the header status again');
   assert.equal(/Setup required/.test(await read('.w-maint')), false, 'a configured service is not reported as setup required');
   /* BUG-11 / BF-11: the target arc is the fixed charging mint (product colour), independent of the accent and of the charger being unavailable. */
-  assert.match(await read('.w-charge'), /97%/, 'the gauge shows the configured target');
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .g-arc').getAttribute('stroke-dasharray')`), '97 100', 'the arc is proportional to the target');
+  assert.match(await read('.w-charge'), /95%/, 'the gauge shows the configured target');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.w-charge .g-arc').getAttribute('stroke-dasharray')`), '95 100', 'the arc is proportional to the target');
   const arcStyle = await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const arc = root.querySelector('.w-charge .g-arc'); return { stroke: getComputedStyle(arc).stroke, arcVar: getComputedStyle(arc).getPropertyValue('--cc-ac'), hostVar: getComputedStyle(root.host).getPropertyValue('--cc-ac'), dsAc: getComputedStyle(root.host).getPropertyValue('--ds-ac'), styleLen: root.querySelector('style')?.textContent.length, head: root.querySelector('style')?.textContent.slice(0, 420), display: getComputedStyle(root.host).display }; });
   assert.equal(arcStyle.stroke, 'rgb(45, 212, 170)', 'the arc uses the fixed charging mint, not the accent or a grey ring: ' + JSON.stringify(arcStyle));
   assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.w-charge .chip[data-tone]')].find(chip => /unavailable/i.test(chip.textContent))?.dataset.tone`), 'warn', 'an unavailable charger is a warning, not a critical error');
@@ -671,10 +698,19 @@ module.exports = async page => {
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '22:00'); await planInput('pl-end', '06:00');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
   assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '22:00', end_time: '06:00', enabled: true }]], 'an overnight plan keeps its end on the next morning');
-  /* too short a window is refused before any command */
-  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:50');
-  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-act="sheet:apply"]').disabled`), true, 'a plan shorter than 30 minutes cannot be saved');
+  /* below five minutes is refused before any command */
+  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:56');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet [data-act="sheet:apply"]').disabled`), true, 'a plan shorter than 5 minutes cannot be saved');
   await click('.cc-sheet [data-act="sheet:cancel"]'); await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  /* exactly five minutes is a valid plan */
+  await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '06:55');
+  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
+  assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '06:55', end_time: '07:00', enabled: true }]], 'a five-minute plan is accepted');
+  /* a plan stored with a short window can still be switched off */
+  await planState('on', '07:00:00', '07:20:00', 'off'); await openPlan(); await click('.cc-sheet [data-toggle="pl-on"]');
+  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
+  assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '07:00', end_time: '07:20', enabled: false }]], 'disabling a short stored plan sends the stored end and enabled false');
+  await click('.cc-sheet [data-act="sheet:cancel"]').catch(() => {}); await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
   /* Until full: the schedule, then the to-full switch */
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await click('.cc-sheet [data-ed-set="pl-full"][data-v="1"]');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 1);
@@ -709,7 +745,7 @@ module.exports = async page => {
     return { fullBtn: !!q('[data-ed-set="pl-full"]'), endInput: !!q('input[data-ed="pl-end"]'), locked: !!q('.pe-lock'), startDisabled: q('input[data-ed="pl-start"]')?.disabled, apply: q('[data-act="sheet:apply"]')?.disabled, startValue: q('input[data-ed="pl-start"]')?.value }; });
   await planState('on', '00:00:00', '07:00:00', 'off'); await page.evaluate(() => { delete window.testHass.states['switch.s05_charge_schedule_to_full']; });
   await openPlan(); let ui = await planUi();
-  assert.deepEqual([ui.fullBtn, ui.endInput], [false, true], 'a car without an Until full switch offers no Until full button and keeps the End time');
+  assert.deepEqual([ui.fullBtn, ui.endInput], [true, true], 'a car without an Until full switch still offers the Until full button and shows the End time while one is set');
   await closeSheet();
   await planState('on', '00:00:00', '07:00:00', 'off'); await page.evaluate(() => { window.testHass.states['switch.s05_charge_schedule'].attributes = { controllable: false }; });
   await openPlan(); ui = await planUi();
@@ -1017,6 +1053,9 @@ module.exports = async page => {
     await page.evaluate(`${C}.open('energy')`); await settle();
     await go('[data-eact="period"][data-value="month"]'); await settle();
     for (let k = 0; k < 3; k++) { await go('[data-eact="step"][data-value="-1"]'); await settle(); }
+    /* The period arrows and the applied range's pencil are the same small square: one shape for one row. */
+    const arrows = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .en-bar .en-step .en-stepb')].map(n => { const b = n.getBoundingClientRect(), s = getComputedStyle(n); return [Math.round(b.width), Math.round(b.height), s.borderRadius, s.padding]; })`);
+    assert.ok(arrows.length === 2 && arrows.every(a => a.join() === '34,34,9px,0px'), 'the period arrows are the shared 34 px square ' + JSON.stringify(arrows));
     assert.equal(await page.evaluate(`${C}.energy.complete`), false, 'three months back is not reached in one bounded step');
     assert.equal(await page.evaluate(`!!${S('[data-incomplete]')} && !${S('.en-list .empty')}`), true, '9. the period says it is not loaded yet, never "No charges"');
     await page.screenshot({ path: shot('cc-p6-paging-incomplete.png') });
@@ -1143,6 +1182,218 @@ module.exports = async page => {
   assert.ok(!estimatedTips[2].includes('≈'), 'a fuel receipt is exact: ' + estimatedTips[2]);
   assert.ok(/≈ \D*3\.21/.test(estimatedTips[3]) && !/≈ \D*10\.00/.test(estimatedTips[3]) && /# ≈ \D*13\.21/.test(estimatedTips[3]), 'combined: electricity and total marked, fuel not: ' + estimatedTips[3]);
   assert.ok(!exactTips.join('').includes('≈'), 'measured costs are never marked: ' + exactTips.join(' / '));
+  /* Custom date ranges in the Control Center: Energy Insights and Battery & Petrol History each save their own choice,
+     both read one window from the canonical resolver, and a preset in one workspace never changes the other. */
+  const ranges = await page.evaluate(async () => {
+    const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
+    const wait = async (test, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms && !test()) await new Promise(r => setTimeout(r, 60)); return test(); };
+    await wait(() => !!center.DR());
+    const DR = center.DR(); if (!DR) return { missing: true };
+    const key = center.vehicleKey(), insights = { from: '2026-01-05', to: '2026-01-20' }, history = { from: '2026-02-01', to: '2026-02-10' };
+    const w1 = await DR.resolve(center.hass, insights.from, insights.to), w2 = await DR.resolve(center.hass, history.from, history.to);
+    center.custom = { from: w1.from, to: w1.to, start: w1.start * 1000, end: w1.end * 1000, days: w1.days, label: center.rangeText(w1.from, w1.to) };
+    const range = center.periodRange();
+    const block = center.rangeBlock();
+    center.openRangeEditor('insights'); const editing = center.rangeBlock(); center.drOpen = false; center.drEditor = null;
+    await center.saveRangePreference('insights', { mode: 'custom', from: insights.from, to: insights.to });
+    center.custom = { from: w2.from, to: w2.to, start: w2.start * 1000, end: w2.end * 1000, days: w2.days, label: center.rangeText(w2.from, w2.to) };
+    await center.saveRangePreference('history', { mode: 'custom', from: history.from, to: history.to });
+    const saved = structuredClone(window.userData.deepal_period.byVehicle[key]);
+    await center.saveRangePreference('insights', { mode: 'month' });
+    const afterPreset = structuredClone(window.userData.deepal_period.byVehicle[key]);
+    await center.saveRangePreference('insights', { mode: 'custom', from: insights.from, to: insights.to });
+    center.custom = null; center.period = 'd30';
+    const restoredInsights = await center.restorePreference('insights'); const gotInsights = center.custom && [center.custom.from, center.custom.to];
+    center.custom = null; center.period = 'd30';
+    await center.restorePreference('history'); const gotHistory = center.custom && [center.custom.from, center.custom.to];
+    /* leave every later check on the default period */
+    center.custom = null; center.period = 'd30'; center.periodOffset = 0; center.drOpen = false; center.drEditor = null; center.paint();
+    return { key, range: { start: range.start_time, end: range.end_time, custom: range.custom, days: range.days }, block, editing, saved, afterPreset, restoredInsights, gotInsights, gotHistory };
+  });
+  assert.ok(!ranges.missing, 'the Control Center loads the shared calendar');
+  assert.equal(ranges.range.start, '2026-01-05T00:00:00.000Z', 'Insights reads from the From day');
+  assert.equal(ranges.range.end, '2026-01-21T00:00:00.000Z', 'and stops at the day after To (inclusive calendar days)');
+  assert.ok(ranges.range.custom && ranges.range.days === 16, 'the resolved day count is the calendar length ' + JSON.stringify(ranges.range));
+  assert.ok(/dr-row/.test(ranges.block) && /data-dr-host/.test(ranges.editing), 'the applied row and the shared editor are the same everywhere');
+  assert.deepEqual(ranges.saved.insights, { mode: 'custom', from: '2026-01-05', to: '2026-01-20' }, 'Insights saves its own range per user, vehicle and workspace');
+  assert.deepEqual(ranges.saved.history, { mode: 'custom', from: '2026-02-01', to: '2026-02-10' }, 'Battery & Petrol History saves a different one');
+  assert.deepEqual(ranges.afterPreset.insights, { mode: 'month' }, 'a preset is saved for the workspace it was chosen in');
+  assert.deepEqual(ranges.afterPreset.history, ranges.saved.history, 'and leaves the other workspace alone');
+  assert.ok(ranges.restoredInsights && ranges.gotInsights?.join() === '2026-01-05,2026-01-20', 'Insights restores its last valid range ' + JSON.stringify(ranges.gotInsights));
+  assert.ok(ranges.gotHistory?.join() === '2026-02-01,2026-02-10', 'History restores its own, not the other workspace\'s ' + JSON.stringify(ranges.gotHistory));
+  /* The same calendar, checked where it can lose data: a preset must give the last custom dates back, a long range must be
+     bucketed (the axis was cut at 40 days), a late saved choice must not overwrite a newer one, and two saves must not
+     lose each other. */
+  const calendar = await page.evaluate(async () => {
+    const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
+    const DR = center.DR(), wait = async (test, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms && !test()) await new Promise(r => setTimeout(r, 40)); return test(); };
+    const view0 = center.view, out = {};
+    /* 1. A preset keeps the workspace's last custom dates and Custom opens them again in the real editor. */
+    center.choiceSeq++;
+    center.custom = null; center.drOpen = false; center.period = 'week';
+    center.lastCustom.insights = { from: '2026-01-05', to: '2026-01-20' };
+    await center.saveRangePreference('insights', center.rangeChoice('insights', { mode: 'week' }));
+    out.presetSaved = structuredClone(window.userData.deepal_period.byVehicle[center.vehicleKey()].insights);
+    center.view = 'overview'; center.openRangeEditor('insights'); center.paint();
+    await wait(() => !!center.shadowRoot.querySelector('.en-dr .dr-editor'));
+    const editor = center.shadowRoot.querySelector('.en-dr .dr-editor');
+    out.prefill = editor ? [editor.querySelector('[data-from]').value, editor.querySelector('[data-to]').value] : null;
+    center.closeRangeEditor(); center.custom = null; center.period = 'week'; center.paint();
+    /* 2. The chart axis follows the length of the period (day / week / month), never a fixed 40 days. */
+    const DAY = 86400000, end = center.dayKey(Date.now());
+    const binsOf = n => { const ax = center.periodBins({ start: end - (n - 1) * DAY, end }); return { unit: ax.unit, n: ax.starts.length }; };
+    out.bins = [30, 90, 180, 366].map(binsOf);
+    /* 3. Bucketing keeps every total, count and unknown flag of the daily model. */
+    const days = Array.from({ length: 90 }, (_, i) => ({ s: end - (89 - i) * DAY, elec: (i % 3) * 1.5, fuel: i % 5, estimated: i % 7 === 0, unknownElec: i % 11 === 0 ? 1 : 0, unknownFuel: 0, unknown: i % 11 === 0 ? 1 : 0, nElec: i % 2, nFuel: i % 3, n: (i % 2) + (i % 3) }));
+    const folded = center.bucketDays(days, center.periodBins({ start: end - 89 * DAY, end }));
+    const sum = (rows, key) => rows.reduce((n, row) => n + (row[key] || 0), 0), pick = rows => ({ elec: sum(rows, 'elec'), fuel: sum(rows, 'fuel'), n: sum(rows, 'n'), unknown: sum(rows, 'unknown') });
+    out.sums = { before: pick(days), after: pick(folded) };
+    /* 4. a 90-day chart is drawn in weeks, all inside the window (the old axis stopped at 40 days) */
+    const w = await DR.resolve(center.hass, DR.iso(new Date(end - 89 * DAY)), DR.iso(new Date(end)));
+    center.custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days, label: center.rangeText(w.from, w.to) };
+    const range = center.periodRange(), box = document.createElement('div');
+    box.innerHTML = center.chargeChart(center.data.charging, range);
+    const bars = [...box.querySelectorAll('[data-day]')].map(row => Number(row.dataset.day));
+    /* one mark per bucket that holds a charge, each on a weekly bucket start inside the window (the axis used to stop at day 40) */
+    out.chart = { bars: bars.length, inside: bars.every(day => day >= range.start && day <= range.end), weekly: bars.every(day => (day - center.periodBins(range).starts[0]) % (7 * DAY) === 0), day: range.days };
+    /* 7. one row, one shape: the applied range's pencil and the period arrows are the same small square, icon centred */
+    const shape = n => { const b = n.getBoundingClientRect(), s = getComputedStyle(n); return [Math.round(b.width), Math.round(b.height), s.borderRadius, s.padding]; };
+    center.drOpen = false; center.period = 'custom'; center.paint();
+    const pencil = center.shadowRoot.querySelector('.w-energy .en-dr .dr-row button');
+    out.rowShape = pencil && shape(pencil);
+    const pIcon = pencil && pencil.querySelector('svg'), pIconBox = pIcon && pIcon.getBoundingClientRect(), pBox = pencil && pencil.getBoundingClientRect();
+    out.pencilIcon = pIconBox ? [Math.round(pIconBox.width), Math.round(pIconBox.left + pIconBox.width / 2 - (pBox.left + pBox.width / 2)), Math.round(pIconBox.top + pIconBox.height / 2 - (pBox.top + pBox.height / 2))] : null;
+    center.custom = null; center.period = 'd30'; center.paint();
+    /* the same small square, rendered on its own, carries the arrows' rules too */
+    const probe = document.createElement('div'); probe.className = 'en-step';
+    probe.innerHTML = '<button type="button" class="en-stepb">a</button>';
+    center.shadowRoot.append(probe); out.arrowShapes = shape(probe.firstElementChild); probe.remove();
+    /* 5. a saved choice that arrives after the user picked a period does not overwrite it */
+    const bag = window.userData.deepal_period.byVehicle[center.vehicleKey()], kept = structuredClone(bag.insights);
+    bag.insights = { mode: 'custom', from: '2026-01-05', to: '2026-01-20' };
+    const realLoad = DR.load; let release = null; const gate = new Promise(r => { release = r; });
+    DR.load = async (...args) => { await gate; return realLoad.apply(DR, args); };
+    const pending = center.restorePreference('insights');
+    center.choiceSeq++; center.period = 'week'; center.custom = null;
+    release();
+    out.late = { changed: await pending, period: center.period, custom: center.custom };
+    DR.load = realLoad; bag.insights = kept;
+    /* 6. four saves at once (two users, two vehicles, two workspaces) all survive: none is written over by a stale read */
+    const bagA = {}, bagB = {};
+    const userWith = store => { const hass = Object.create(center.hass); hass.callWS = async message => {
+      if (message.type === 'frontend/get_user_data') { await new Promise(r => setTimeout(r, 30)); return { value: store[message.key] }; }
+      if (message.type === 'frontend/set_user_data') { store[message.key] = structuredClone(message.value); return {}; }
+      return center.hass.callWS(message);
+    }; return hass; };
+    await Promise.all([
+      DR.save(userWith(bagA), 'car1', 'insights', { mode: 'custom', from: '2026-01-05', to: '2026-01-20' }),
+      DR.save(userWith(bagA), 'car1', 'history', { mode: 'month' }),
+      DR.save(userWith(bagA), 'car2', 'insights', { mode: 'week' }),
+      DR.save(userWith(bagB), 'car1', 'insights', { mode: 'd30' }),
+    ]);
+    out.isolation = { a1: bagA[DR.KEY].byVehicle.car1, a2: bagA[DR.KEY].byVehicle.car2, b1: bagB[DR.KEY].byVehicle.car1 };
+    center.custom = null; center.period = 'd30'; center.periodOffset = 0; center.view = view0; center.paint();
+    return out;
+  });
+  assert.deepEqual(calendar.presetSaved, { mode: 'week', last: { from: '2026-01-05', to: '2026-01-20' } }, 'a preset keeps the last custom dates of its workspace ' + JSON.stringify(calendar.presetSaved));
+  assert.deepEqual(calendar.prefill, ['2026-01-05', '2026-01-20'], 'Custom opens those dates again ' + JSON.stringify(calendar.prefill));
+  assert.deepEqual(calendar.bins.map(bin => bin.unit), ['day', 'week', 'month', 'month'], 'the axis follows the length of the period ' + JSON.stringify(calendar.bins));
+  assert.ok(calendar.bins[0].n === 30 && calendar.bins[1].n >= 13 && calendar.bins[1].n <= 14, 'days up to 45, weeks up to 120 ' + JSON.stringify(calendar.bins));
+  assert.ok(calendar.bins[2].n >= 6 && calendar.bins[2].n <= 7 && calendar.bins[3].n >= 12 && calendar.bins[3].n <= 13, 'months beyond ' + JSON.stringify(calendar.bins));
+  assert.deepEqual(calendar.sums.after, calendar.sums.before, 'bucketing keeps every amount, count and unknown flag ' + JSON.stringify(calendar.sums));
+  assert.ok(calendar.chart.day === 90 && calendar.chart.bars >= 1 && calendar.chart.inside && calendar.chart.weekly, 'a 90-day chart is drawn in weekly buckets inside its window ' + JSON.stringify(calendar.chart));
+  assert.deepEqual(calendar.rowShape, [34, 34, '9px', '0px'], 'the applied range row uses the shared small square ' + JSON.stringify(calendar.rowShape));
+  assert.deepEqual(calendar.pencilIcon, [18, 0, 0], 'the pencil icon is 18 px and centred in its button ' + JSON.stringify(calendar.pencilIcon));
+  assert.equal(calendar.arrowShapes.join(), '34,34,9px,0px', 'the period arrows are the same small square ' + JSON.stringify(calendar.arrowShapes));
+  assert.deepEqual(calendar.late, { changed: false, period: 'week', custom: null }, 'a late saved choice is dropped ' + JSON.stringify(calendar.late));
+  assert.deepEqual(calendar.isolation.a1, { insights: { mode: 'custom', from: '2026-01-05', to: '2026-01-20' }, history: { mode: 'month' } }, 'both workspaces of one user are kept ' + JSON.stringify(calendar.isolation.a1));
+  assert.deepEqual(calendar.isolation.a2, { insights: { mode: 'week' } }, 'another vehicle has its own choices ' + JSON.stringify(calendar.isolation.a2));
+  assert.deepEqual(calendar.isolation.b1, { insights: { mode: 'd30' } }, 'another user never sees or changes them ' + JSON.stringify(calendar.isolation.b1));
+  /* All Sessions: the same calendar through its own workspace (the panel's own attachHistoryEditor, the same code the
+     sheet mounts): Apply, a preset, the last dates back, Cancel and the restore when the workspace opens again. */
+  const sessions = await page.evaluate(async () => {
+    const panel = document.querySelector('deepal-companion-panel'), DR = panel && window.__DEEPAL_COMPANION_DATE_RANGE;
+    const wait = async (test, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms && !test()) await new Promise(r => setTimeout(r, 60)); return test(); };
+    const out = {}, stage = document.createElement('div');
+    stage.className = 'box';
+    stage.innerHTML = '<div class="archive"><div class="cost-design-filters"></div></div>';
+    document.body.append(stage);
+    const nav = () => stage.querySelector('.cost-period');
+    const pressed = () => { const node = nav(); return node ? [...node.querySelectorAll('[data-cost-period]')].map(b => b.dataset.costPeriod + '=' + b.getAttribute('aria-pressed')).join(' ') : 'none'; };
+    const put = (from, to) => { const form = nav()?.querySelector('.dr-editor'), set = (sel, value) => { const n = form.querySelector(sel); n.value = value; n.dispatchEvent(new Event('input', { bubbles: true })); n.dispatchEvent(new Event('change', { bubbles: true })); }; set('[data-from]', from); set('[data-to]', to); return !form.querySelector('[data-apply]').disabled; };
+    const day = n => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - n)).toISOString().slice(0, 10); };
+    const from = day(3), to = day(0);
+    out.days = { from, to };
+    if (!DR) return { missing: true };
+    delete window.userData.deepal_period;
+    panel.costChartPeriod = null; panel.dashboardSummary = panel.dashboardSummary || null;
+    panel.attachHistoryEditor(stage, 'sessions');
+    out.ready = await wait(() => !!nav() && !!nav()?.querySelector('[data-cost-period="custom"]'));
+    out.start = pressed();
+    if (!out.ready) { stage.remove(); return out; }
+    nav()?.querySelector('[data-cost-period="custom"]')?.click();
+    out.editor = await wait(() => !!nav()?.querySelector('.dr-editor'));
+    out.ready2 = put(from, to);
+    nav()?.querySelector('.dr-editor [data-apply]')?.click();
+    out.applied = await wait(() => !!nav()?.querySelector('.dr-row') && !nav()?.querySelector('.dr-editor'));
+    out.appliedState = { pressed: pressed(), row: nav()?.querySelector('.dr-row b')?.textContent || '', days: nav()?.querySelector('.cost-days')?.textContent || '', saved: structuredClone(window.userData.deepal_period.byVehicle[panel.selected.vehicle_id].costs) };
+    nav()?.querySelector('[data-cost-period="30"]')?.click();
+    out.month = await wait(() => !nav()?.querySelector('.dr-row'));
+    await wait(() => window.userData?.deepal_period?.byVehicle?.[panel.selected.vehicle_id]?.costs?.mode === 'month', 5000); /* the save is queued behind the applied one */
+    out.monthState = { pressed: pressed(), saved: structuredClone(window.userData.deepal_period.byVehicle[panel.selected.vehicle_id].costs) };
+    nav()?.querySelector('[data-cost-period="custom"]')?.click();
+    await wait(() => !!nav()?.querySelector('.dr-editor'));
+    out.back = [...nav()?.querySelectorAll('.dr-editor input[type=date]')].map(n => n.value);
+    nav()?.querySelector('.dr-editor [data-cancel]')?.click();
+    out.cancel = await wait(() => !nav()?.querySelector('.dr-editor') && !nav()?.querySelector('.dr-row'));
+    out.cancelState = pressed();
+    /* the saved custom range comes back when the workspace is opened again */
+    nav()?.querySelector('[data-cost-period="custom"]')?.click();
+    await wait(() => !!nav()?.querySelector('.dr-editor'));
+    put(from, to);
+    nav()?.querySelector('.dr-editor [data-apply]')?.click();
+    await wait(() => !!nav()?.querySelector('.dr-row'));
+    stage.remove();
+    const again = document.createElement('div');
+    again.className = 'box'; again.innerHTML = '<div class="archive"><div class="cost-design-filters"></div></div>';
+    document.body.append(again);
+    panel.costChartPeriod = null;
+    panel.attachHistoryEditor(again, 'sessions');
+    const nav2 = () => again.querySelector('.cost-period');
+    out.reopened = await wait(() => !!nav2() && !!nav2()?.querySelector('.dr-row'));
+    out.reopenedState = { pressed: nav2() ? [...nav2()?.querySelectorAll('[data-cost-period]')].map(b => b.dataset.costPeriod + '=' + b.getAttribute('aria-pressed')).join(' ') : 'none', row: nav2()?.querySelector('.dr-row b')?.textContent || '' };
+    /* a delayed chart read never overwrites the period chosen after it (out-of-order responses) */
+    const realReq = panel.request.bind(panel), held = [];
+    panel.request = (op, data, owner) => { const p = realReq(op, data, owner); return op === 'charging_dashboard' ? new Promise((resolve, reject) => { held.push({ p, resolve, reject }); }) : p; };
+    nav2()?.querySelector('[data-cost-period="30"]')?.click();
+    nav2()?.querySelector('[data-cost-period="7"]')?.click();
+    await wait(() => held.length >= 2, 5000);
+    held[1].p.then(held[1].resolve, held[1].reject);
+    held[0].p.then(held[0].resolve, held[0].reject);
+    await new Promise(r => setTimeout(r, 300));
+    panel.request = realReq;
+    out.late = { pressed: nav2() ? [...nav2()?.querySelectorAll('[data-cost-period]')].map(b => b.dataset.costPeriod + '=' + b.getAttribute('aria-pressed')).join(' ') : 'none', row: !!nav2()?.querySelector('.dr-row'), period: panel.costChartPeriod?.period };
+    again.remove();
+    return out;
+  });
+  assert.ok(!sessions.missing, 'the panel exposes the shared calendar');
+  const sessionState = sessions.appliedState || {}, monthState = sessions.monthState || {}, reopenedState = sessions.reopenedState || {}, lateState = sessions.late || {};
+  assert.ok(sessions.ready && /7=true/.test(sessions.start) && /30=false/.test(sessions.start), 'All Sessions opens on its saved default: ' + JSON.stringify({ start: sessions.start }));
+  assert.ok(sessions.editor && sessions.ready2 && sessions.applied, 'the calendar opens, accepts two dates and applies them');
+  assert.ok(/custom=true/.test(sessionState.pressed) && sessionState.row.length > 0 && /4/.test(sessionState.days), 'Apply shows the row and the day count ' + JSON.stringify(sessionState));
+  assert.deepEqual(sessionState.saved, { mode: 'custom', from: sessions.days.from, to: sessions.days.to }, 'All Sessions saves its own workspace ' + JSON.stringify(sessionState.saved));
+  assert.ok(/custom=false/.test(monthState.pressed) && monthState.saved?.mode === 'month' && !!monthState.saved?.last, 'a preset is saved with the last custom dates ' + JSON.stringify(monthState));
+  assert.deepEqual(sessions.back, [monthState.saved?.last?.from, monthState.saved?.last?.to], 'Custom opens the last dates again ' + JSON.stringify(sessions.back));
+  assert.ok(sessions.cancel && /custom=false/.test(sessions.cancelState), 'Cancel keeps the preset and changes nothing');
+  assert.ok(sessions.reopened && /custom=true/.test(reopenedState.pressed) && reopenedState.row.length > 0, 'the saved custom range comes back with the workspace ' + JSON.stringify(reopenedState));
+  assert.ok(lateState.period === 7 && /7=true/.test(lateState.pressed) && !lateState.row, 'a delayed chart read does not overwrite the period chosen after it ' + JSON.stringify(lateState));
+  await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); delete window.userData.deepal_period; center.custom = null; center.period = 'd30'; center.periodOffset = 0; center.paint(); });
+  /* The Charging Sessions popup itself: the period navigation at 320, 375, 390, 430 and 1280 px */
+  await require('./test_sessions_period_nav.cjs')(page);
+  /* The Overview Preconditioning widget: its switches never move the page, and every state keeps its design */
+  await require('./test_overview_precondition.cjs')(page);
+  /* Every Overview switch (Preconditioning and Quick alerts): one in-place update, no page movement */
+  await require('./test_switch_stability.cjs')(page);
   await require('./test_classic_routes.cjs')(page);
   await require('./test_energy_width.cjs')(page);
   await require('./test_energy_reconcile.cjs')(page);

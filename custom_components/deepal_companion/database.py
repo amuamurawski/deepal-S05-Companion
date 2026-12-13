@@ -21,6 +21,20 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def decode_config(text):
+    """(config, damaged) for a stored config object. A damaged row reads as an empty object, so one bad value
+    cannot block the vehicle page (DR-12). The stored row is never rewritten by a read."""
+    if not text:
+        return {}, True  # a stored config is always at least "{}": an empty row lost its value
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return {}, True
+    if not isinstance(value, dict):
+        return {}, True
+    return value, False
+
+
 
 def thin_rows(rows, budget):
     """Keep at most about `budget` rows, always including the first and last so charts span the window."""
@@ -111,6 +125,8 @@ class Database(RefuelStorage, HistoryStorage):
 
     def __init__(self, path: str):
         self.path = path
+        # User flags set before any vehicle row exists; written by the next ensure_vehicle (see set_user_flag).
+        self._pending_user_flags = {}
 
     @contextmanager
     def connect(self):
@@ -249,6 +265,13 @@ class Database(RefuelStorage, HistoryStorage):
                 current["_configured_prefix"] = config["_configured_prefix"]
                 current["_configured_battery"] = config["_configured_battery"]
                 db.execute("UPDATE vehicles SET name=?, config=? WHERE id=?", (name, encode(current), vehicle))
+            self._flush_user_flags(db, vehicle)
+
+    def _flush_user_flags(self, db, vehicle):
+        """Store flags a user set before any vehicle row existed. Read back by user, so any vehicle row holds them."""
+        for key in list(self._pending_user_flags):
+            db.execute("INSERT OR IGNORE INTO kv VALUES(?,?,?)", (vehicle, key, encode(True)))
+            del self._pending_user_flags[key]
 
     def list_vehicles(self, db=None):
         with self._use(db) as db:
@@ -256,7 +279,7 @@ class Database(RefuelStorage, HistoryStorage):
             for v in db.execute("SELECT id, name, revision, vehicle FROM views ORDER BY rowid"):
                 views.setdefault(v["vehicle"], []).append({"id": v["id"], "name": v["name"], "revision": v["revision"]})
             return [
-                {"id": r["id"], "name": r["name"], "config": json.loads(r["config"]),
+                {"id": r["id"], "name": r["name"], "config": decode_config(r["config"])[0],
                  "views": views.get(r["id"], [])}
                 for r in db.execute("SELECT * FROM vehicles ORDER BY created")
             ]
@@ -270,7 +293,7 @@ class Database(RefuelStorage, HistoryStorage):
                 "SELECT * FROM views WHERE vehicle=? ORDER BY rowid LIMIT 1", (vehicle,)).fetchone()
             if not v:
                 raise ValueError("Unknown display profile")
-            shared = json.loads(car["config"])
+            shared, damaged = decode_config(car["config"])
             # Internal source fields never reach the renderer's settings object.
             shared.pop("battery_entity", None)
             shared = {k: v for k, v in shared.items() if not k.startswith("_")}
@@ -283,11 +306,17 @@ class Database(RefuelStorage, HistoryStorage):
                         if key in local:
                             shared[key] = local[key]
                             break
-            local = normalise_view(json.loads(v["config"]))
+            saved_view, view_damaged = decode_config(v["config"])
+            local = normalise_view(saved_view)
             local.pop("_settings_schema", None)
-            return {"vehicle_id": vehicle, "view_id": v["id"], "view_name": v["name"],
-                    "revision": [car["revision"], v["revision"]],
-                    "config": {**local, **shared}}
+            result = {"vehicle_id": vehicle, "view_id": v["id"], "view_name": v["name"],
+                      "revision": [car["revision"], v["revision"]],
+                      "config": {**local, **shared}}
+            if damaged or view_damaged:
+                # Reported, not hidden: the page loads with defaults and the owner can see which part was lost.
+                # The raw rows stay in the archive, so an export still has the original text.
+                result["config_damaged"] = True
+            return result
 
     def patch_config(self, vehicle, view, patch, expected_revision=None):
         with self.connect() as db:
@@ -298,9 +327,9 @@ class Database(RefuelStorage, HistoryStorage):
             car = db.execute("SELECT * FROM vehicles WHERE id=?", (vehicle,)).fetchone()
             if expected_revision is not None and [car["revision"], v["revision"]] != expected_revision:
                 raise ValueError("Settings changed elsewhere. Reload before saving.")
-            common = json.loads(car["config"])
-            original = json.loads(car["config"])
-            local = normalise_view(json.loads(v["config"]))
+            common = decode_config(car["config"])[0]
+            original = decode_config(car["config"])[0]
+            local = normalise_view(decode_config(v["config"])[0])
             for key, value in patch.items():
                 if key in SHARED_KEYS:
                     common[key] = value
@@ -383,18 +412,64 @@ class Database(RefuelStorage, HistoryStorage):
         return current
 
     def user_flag(self, user, name):
-        """A small yes/no kept for one Home Assistant user (for example a dismissed hint). Stored in kv under the first vehicle."""
+        """A small yes/no kept for one Home Assistant user (for example a dismissed hint). Stored in kv under a vehicle,
+        read back by user and name alone."""
         with self.connect() as db:
             row = db.execute("SELECT value FROM kv WHERE key=? LIMIT 1", ("user_flag:" + name + ":" + user,)).fetchone()
             return bool(row and json.loads(row["value"]))
 
     def set_user_flag(self, user, name):
+        """True when the flag is stored now. Before any vehicle row exists there is nothing to attach it to (kv needs
+        one), so it is held in memory and written by the next ensure_vehicle instead of being lost."""
+        key = "user_flag:" + name + ":" + user
         with self.connect() as db:
-            if db.execute("SELECT 1 FROM kv WHERE key=? LIMIT 1", ("user_flag:" + name + ":" + user,)).fetchone():
-                return
+            if db.execute("SELECT 1 FROM kv WHERE key=? LIMIT 1", (key,)).fetchone():
+                return True
             first = db.execute("SELECT id FROM vehicles ORDER BY id LIMIT 1").fetchone()
             if first:
-                db.execute("INSERT INTO kv VALUES(?,?,?)", (first["id"], "user_flag:" + name + ":" + user, encode(True)))
+                db.execute("INSERT INTO kv VALUES(?,?,?)", (first["id"], key, encode(True)))
+                return True
+        self._pending_user_flags[key] = True
+        return False
+
+    def user_layout(self, vehicle, user):
+        """The Overview widget order saved by one Home Assistant user for this vehicle (None until it is saved).
+        Stored per vehicle in kv, so two integration instances and two users never share a layout."""
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key=? LIMIT 1", (vehicle, "user_layout:" + user)).fetchone()
+        if not row:
+            return None
+        try:
+            value = json.loads(row["value"])
+        except (ValueError, TypeError):
+            return None  # an unreadable preference is treated as no preference, never as a failure
+        return value if isinstance(value, dict) else None
+
+    def set_user_layout(self, vehicle, user, value):
+        with self.connect() as db:
+            db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
+                       (vehicle, "user_layout:" + user, encode(value)))
+
+    def merge_user_layout(self, vehicle, user, category, order):
+        """Save one responsive category of a dashboard layout, keeping the other category exactly as it is stored now.
+        Layout writes are serialised by the hub's database lock (Hub.db), which holds across the read and the write, so a save
+        made from a session that still holds an older copy of the other layout replaces only its own category and never rolls
+        a newer saved order back."""
+        key = "user_layout:" + user
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM kv WHERE vehicle=? AND key=? LIMIT 1", (vehicle, key)).fetchone()
+            current = None
+            if row:
+                try:
+                    current = json.loads(row["value"])
+                except (ValueError, TypeError):
+                    current = None
+            if not isinstance(current, dict) or current.get("schema_version") != 1:
+                current = {"schema_version": 1, "mobile_order": [], "desktop_order": []}
+            current[category + "_order"] = order
+            db.execute("INSERT INTO kv VALUES(?,?,?) ON CONFLICT(vehicle,key) DO UPDATE SET value=excluded.value",
+                       (vehicle, key, encode(current)))
+            return current
 
     def sample(self, vehicle, entity, t, state, unit=""):
         with self.connect() as db:
@@ -727,13 +802,31 @@ class Database(RefuelStorage, HistoryStorage):
                 "next_before": next_before}
 
     def summary(self, vehicle, db=None):
-        records = self.sessions(vehicle, db=db)
-        completed = [s for s in records if not s["live"]]
-        # a charge paused with the cable still in is not a live charge, but it is still one open session
-        active = next((s for s in records if s["live"] and not s.get("held")), None)
-        held = next((s for s in records if s["live"] and s.get("held")), None)
-        return {"sessions": len(completed), "active": active, "held": held,
-                "battery_kwh": round(sum(s.get("kwh") or 0 for s in completed), 4)}
+        """Completed count and delivered energy without decoding the whole history.
+
+        The count and the kWh sum stay in SQLite; only the few live sessions are decoded (the card shows the open one).
+        The where-clause is the one sessions() uses, so the result is the same.
+        """
+        with self._use(db) as db:
+            limit = time.time() + 86400
+            completed, energy = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(CAST(json_extract(data,'$.kwh') AS REAL)),0) FROM sessions "
+                "WHERE vehicle=? AND deleted IS NULL AND end>=0 AND start<=? AND CAST(json_extract(data,'$.live') AS INTEGER)=0",
+                (vehicle, limit)).fetchone()
+            live = db.execute(
+                "SELECT data FROM sessions WHERE vehicle=? AND deleted IS NULL AND end>=0 AND start<=? "
+                "AND CAST(json_extract(data,'$.live') AS INTEGER)=1 ORDER BY start", (vehicle, limit))
+            active = held = None
+            for record in live:
+                session = json.loads(record["data"])
+                if session.get("held"):
+                    if held is None:
+                        held = session
+                elif active is None:
+                    active = session
+                if active is not None and held is not None:
+                    break
+        return {"sessions": completed, "active": active, "held": held, "battery_kwh": round(energy or 0, 4)}
 
     @staticmethod
     def _dismissed_prompts(db, vehicle, user):

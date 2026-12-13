@@ -35,24 +35,33 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
 if(outDir)await page.screenshot({path:outDir+"/plan_full.png"});
  ok("pressing the pill swaps the end time for Until battery full / No cutoff and keeps Save enabled", await q(()=>{const s=card.shadowRoot;return !s.querySelector("[data-plan-t=end]")&&!!s.querySelector("[data-plan-t=start]")&&!!s.querySelector(".cpfb")&&s.querySelector(".cpfb").textContent.includes("Until full")&&s.querySelector(".cpfb").textContent.includes("No cutoff")&&s.querySelector("[data-plan-full]").getAttribute("aria-pressed")==="true"&&!s.querySelector("[data-plan-save]").disabled&&s.querySelector(".cpr").textContent.includes("Charging from 23:00 until full")}));
  await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-save]").click());await page.waitForTimeout(300);
- ok("saving calls the schedule, then turns the to-full switch on", await q(()=>JSON.stringify(window.calls)===JSON.stringify([["deepal","set_charge_schedule",{start_time:"23:00",end_time:"07:00",enabled:true}],["switch","turn_on",{entity_id:"switch.s05_charge_schedule_to_full"}]])));
+ const savedCalls=await q(()=>JSON.stringify(window.calls));
+ /* Until full: the backend owns the transport end (R-12), so the card sends an empty end and the switch decides. */
+ ok("saving calls the schedule, then turns the to-full switch on: "+savedCalls, savedCalls===JSON.stringify([["deepal","set_charge_schedule",{start_time:"23:00",end_time:"",enabled:true}],["switch","turn_on",{entity_id:"switch.s05_charge_schedule_to_full"}]]));
  await q(()=>{window.calls.length=0;card._hass.states["switch.s05_charge_schedule_to_full"]={...card._hass.states["switch.s05_charge_schedule_to_full"],state:"on"};card._hass={...card._hass};card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
  ok("reopens pressed, no end field; tile reads From 23:00", await q(()=>{const s=card.shadowRoot;return s.querySelector("[data-plan-full]").getAttribute("aria-pressed")==="true"&&!s.querySelector("[data-plan-t=end]")&&card._planVal(true,"23:00","07:00",true)==="From 23:00"}));
  await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-full]").click());await page.waitForTimeout(300);
  ok("pressing the pill again brings the end time back", await q(()=>!!card.shadowRoot.querySelector("[data-plan-t=end]")));
  await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-save]").click());await page.waitForTimeout(300);
- ok("saving turns the to-full switch off", await q(()=>JSON.stringify(window.calls)===JSON.stringify([["deepal","set_charge_schedule",{start_time:"23:00",end_time:"07:00",enabled:true}],["switch","turn_off",{entity_id:"switch.s05_charge_schedule_to_full"}]])));
+ const offCalls=await q(()=>JSON.stringify(window.calls));
+ ok("saving turns the to-full switch off: "+offCalls, offCalls===JSON.stringify([["deepal","set_charge_schedule",{start_time:"23:00",end_time:"07:00",enabled:true}],["switch","turn_off",{entity_id:"switch.s05_charge_schedule_to_full"}]]));
  await q(()=>{delete card._hass.states["switch.s05_charge_schedule_to_full"];card._hass={...card._hass};card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
- ok("without the switch entity the pill is hidden", await q(()=>!card.shadowRoot.querySelector("[data-plan-full]")&&!!card.shadowRoot.querySelector("[data-plan-t=end]")));
- /* S05 EV: no Until full switch, so the plan may have only a start time, as in the car and the Deepal app. */
- ok("EV: the note about no end time is hidden while an end time is set", await q(()=>card.shadowRoot.querySelector("[data-plan-endless]").style.display==="none"));
+ ok("without the switch entity the Until full pill is still there (S05 EV), not pressed while an end time is set", await q(()=>{const f=card.shadowRoot.querySelector("[data-plan-full]");return !!f&&f.getAttribute("aria-pressed")==="false"&&!!card.shadowRoot.querySelector("[data-plan-t=end]")}));
+ /* S05 EV: no Until full switch; Until full means a plan with only a start time, as in the car and the Deepal app. */
  await q(()=>{window.calls.length=0;card._hass={...card._hass,companionRequest:async(op,d)=>{if(op==="plan_access")return {can_control:true};window.calls.push([op,d]);return {ok:true}}};card._closeSheet();card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
- await q(()=>{const i=card.shadowRoot.querySelector("[data-plan-t=end]");i.value="";i.dispatchEvent(new Event("input",{bubbles:true}))});
- ok("EV: an empty end time can be saved, says From 23:00 and shows the note", await q(()=>{const s=card.shadowRoot;return s.querySelector("[data-plan-save]").disabled===false&&s.querySelector(".cpr").textContent.includes("From 23:00")&&s.querySelector("[data-plan-endless]").style.display===""}));
+ await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-full]").click());await page.waitForTimeout(300);
+ ok("EV: the pill swaps the end time for Until full / No cutoff, says Charging from 23:00 until full and Save is on", await q(()=>{const s=card.shadowRoot;return !s.querySelector("[data-plan-t=end]")&&!!s.querySelector(".cpfb")&&s.querySelector("[data-plan-save]").disabled===false&&s.querySelector(".cpr").textContent.includes("until full")}));
  await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-save]").click());await page.waitForTimeout(300);
  ok("EV: saving asks the backend for a plan without an end", await q(()=>window.calls.length===1&&window.calls[0][0]==="plan_set"&&window.calls[0][1].start_time==="23:00"&&window.calls[0][1].enabled===true&&window.calls[0][1].no_end===true));
  await q(()=>{window.calls.length=0;card._hass.states["time.s05_charge_schedule_end"]={...card._hass.states["time.s05_charge_schedule_end"],state:"unknown"};card._hass={...card._hass};card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
- ok("EV: a car plan without an end reopens with an empty End and Save off", await q(()=>{const s=card.shadowRoot;return s.querySelector("[data-plan-t=end]").value===""&&s.querySelector("[data-plan-save]").disabled===true&&s.querySelector("[data-plan-endless]").style.display===""}));
+ ok("EV: a car plan without an end reopens with Until full pressed, no end field and Save off", await q(()=>{const s=card.shadowRoot;return s.querySelector("[data-plan-full]").getAttribute("aria-pressed")==="true"&&!s.querySelector("[data-plan-t=end]")&&s.querySelector("[data-plan-save]").disabled===true}));
+ await page.evaluate(()=>card.shadowRoot.querySelector("[data-plan-full]").click());await page.waitForTimeout(300);
+ ok("EV: turning Until full off needs an end time before Save is on", await q(()=>{const s=card.shadowRoot;return !!s.querySelector("[data-plan-t=end]")&&s.querySelector("[data-plan-save]").disabled===true}));
+ /* An unavailable end time entity is not an intentionally empty end: only unknown (no end set) is Until full. */
+ const endFull=(state)=>q(new Function("const now=new Date().toISOString();card._hass.states['time.s05_charge_schedule_end']={state:"+JSON.stringify(state)+",attributes:{},last_changed:now,last_updated:now,entity_id:'time.s05_charge_schedule_end'};return card._planFull()"));
+ ok("EV: an end time that is unknown still means Until full", await endFull("unknown")===true);
+ ok("EV: an end time that is unavailable is not Until full", await endFull("unavailable")===false);
+ ok("EV: a set end time is not Until full", await endFull("07:00:00")===false);
  await q(()=>{const now=new Date().toISOString();card._hass.states["time.s05_charge_schedule_end"]={state:"07:00:00",attributes:{},last_changed:now,last_updated:now,entity_id:"time.s05_charge_schedule_end"};const {companionRequest,...rest}=card._hass;card._hass=rest;card._closeSheet();card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(500);
  /* Compact (minimal) and Ultra designs paint the Info tiles their own way: the charge plan is a chip / an item there, shows the
     plan time (or From … with Until full) and opens the same plan window, never Home Assistant's more-info. */
@@ -81,5 +90,7 @@ if(outDir)await page.screenshot({path:outDir+"/plan_full.png"});
  ok("a refused user sends nothing, even with a forced Save", await q(()=>window.calls.length===0));
  await q(()=>{window.planAccess={can_control:true};card._closeSheet();card._planSheet=true;card._planDraft=null;card._force()});await page.waitForTimeout(700);
  ok("an authorized user can edit again", await q(()=>!card.shadowRoot.querySelector("[data-plan-denied]")&&!card.shadowRoot.querySelector("[data-plan-t=start]").disabled));
+ /* Removing the card closes an open Charge target window (the Energy tile limit button) and clears the handle. */
+ ok("removing the card closes its open Charge target window", await q(()=>{window.ctClosed=0;card._ctWin={close(){window.ctClosed++}};card.remove();return window.ctClosed===1&&card._ctWin===null}));
  ok("no page errors", errs.length===0);if(errs.length)console.log(errs);
  await b.close();server.close();process.exit(fails?1:0);})();

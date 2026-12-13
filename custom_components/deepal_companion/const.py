@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
-VERSION = "2.1.1"
-FRONTEND_REVISION = "20261208-05"
+VERSION = "2.1.2"
+FRONTEND_REVISION = "20261213-02"
 FRONTEND_VERSION = VERSION + "&rev=" + FRONTEND_REVISION
 SIGNAL = f"{DOMAIN}_updated"
 PLAN_SIGNAL = f"{DOMAIN}_plan_updated"
@@ -88,6 +88,44 @@ DEFAULT_PROMPT_RECENT = 10  # latest charges the profile reminder looks at
 DEFAULT_SPIKE_JUMP = 20  # one reading this far above the charge so far waits for confirmation
 RANGES = {"charge_prompt_min_gain": (0, 100), "charge_prompt_recent": (1, 20), "charge_spike_jump": (5, 50), "charge_target": (0, 100),
           "fuel_tank_l": (20, 120)}
+# The one product rule for a new Companion charging target. 0 = off. 100 = full: a valid target that can never stop
+# the charger before the car is full. New writes outside this set are refused. A value stored by an older version
+# (45, 77, 97, …) keeps the meaning it had then, so an upgrade never silently disables a working charger limit.
+CHARGE_TARGET_MIN, CHARGE_TARGET_MAX, CHARGE_TARGET_STEP = 50, 100, 5
+SETTING_CONSTRAINTS = {"charge_target": {"min": CHARGE_TARGET_MIN, "max": CHARGE_TARGET_MAX,
+                                        "step": CHARGE_TARGET_STEP, "off": 0}}
+
+
+def valid_charge_target(value):
+    """True for the only accepted new Companion targets: 0, or 50–100 in steps of 5 (integer)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if value == 0:
+        return True
+    return float(value).is_integer() and CHARGE_TARGET_MIN <= value <= CHARGE_TARGET_MAX and value % CHARGE_TARGET_STEP == 0
+
+
+def stored_charge_target(value):
+    """The target a stored value acts on: 0 = off, 1–99 = a limit (including values saved by older versions), 100 = full.
+
+    Invalid values (negative, over 100, fractional, text) read as 0. This function is deliberately wider than
+    valid_charge_target: the wider set is for existing data only, never for a new save."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if not float(value).is_integer() or not 0 <= value <= 100:
+        return 0
+    return int(value)
+
+
+def normalise_charge_target(value):
+    """The target the charger limit and the alerts act on. Legacy values keep their enforcement."""
+    return stored_charge_target(value)
+
+
+def legacy_charge_target(value):
+    """True for a stored limit that the old range allowed but a new save refuses (45, 77, 97, …)."""
+    target = stored_charge_target(value)
+    return bool(1 <= target <= 99 and not valid_charge_target(target))
 ENERGY_KEYS = {
     "batt": "sensor.battery_level", "ac": "sensor.ac_charge_current",
     "dc": "sensor.dc_charge_current", "odo": "sensor.total_odometer",

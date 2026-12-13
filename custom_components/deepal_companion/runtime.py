@@ -494,16 +494,42 @@ class VehicleRuntime:
             return explicit
         return 18.4 if self.has_fuel() else 68.8
 
-    def has_fuel(self):
-        """True for a plug-in hybrid. An explicit Vehicle type wins; Automatic looks for the fuel sensors."""
+    def capability(self):
+        """The one answer to "does this car burn fuel", and the capacity that follows it.
+
+        Order: the configured vehicle type, then a registered entity, then valid telemetry. A temporarily
+        unavailable or disabled fuel entity never turns a plug-in hybrid into an electric car: the entity registry
+        still remembers it. Every surface reads this result (the card through config_get), never its own guess.
+        """
         mode = self.config.get("powertrain", "auto")
-        if mode != "auto":
-            return mode != "ev"
-        # At startup a fuel sensor can be registered but not loaded yet: it still means plug-in hybrid.
-        registry = er.async_get(self.hass)
-        # The fuel-volume sensor counts too: a hybrid that reports only litres still has a fuel system.
-        entities = (self.entities.get("fuel"), self.entities.get("volume"), vehicle_entity(self, "sensor.fuel_range"))
-        return any(entity and (self.hass.states.get(entity) or registry.async_get(entity)) for entity in entities)
+        try:
+            registry = er.async_get(self.hass)
+        except Exception:  # noqa: BLE001 - a runtime built without the entity registry still answers from states
+            registry = None
+        roles = {"fuel": self.entities.get("fuel"), "volume": self.entities.get("volume"),
+                 "fuel_range": vehicle_entity(self, "sensor.fuel_range")}
+        states = {key: (self.hass.states.get(entity) if entity else None) for key, entity in roles.items()}
+        registered = {key: bool(entity and (state is not None or (registry is not None and registry.async_get(entity))))
+                      for key, (entity, state) in ((key, (roles[key], states[key])) for key in roles)}
+        unavailable = {"unavailable", "unknown", "none", "None", ""}
+        telemetry = {key: bool(state is not None and str(state.state) not in unavailable) for key, state in states.items()}
+        if mode == "ev":
+            has_fuel, source = False, "configured"
+        elif mode == "phev":
+            has_fuel, source = True, "configured"
+        elif any(telemetry.values()):
+            has_fuel, source = True, "telemetry"
+        elif any(registered.values()):
+            has_fuel, source = True, "registered"
+        else:
+            has_fuel, source = False, "none"
+        return {"powertrain": "phev" if has_fuel else "ev", "configured": mode, "has_fuel": has_fuel,
+                "source": source, "entities": roles, "registered": registered, "available": telemetry,
+                "auto_capacity_kwh": 18.4 if has_fuel else 68.8}
+
+    def has_fuel(self):
+        """True for a plug-in hybrid; one canonical capability model for every consumer."""
+        return self.capability()["has_fuel"]
 
     def _refuel_heartbeat_entities(self):
         """The fuel sensors that get a heartbeat while the refuel detector is on (none otherwise)."""

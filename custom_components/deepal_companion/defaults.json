@@ -23,6 +23,7 @@
     "charge",
     "curve",
     "stats",
+    "location",
     "info",
     "costs",
     "reminder",
@@ -42,7 +43,8 @@
     "cabin",
     "flash",
     "honk",
-    "find"
+    "find",
+    "location"
   ],
   "buttons_hidden": [],
   "top_buttons": [
@@ -87,6 +89,10 @@
     "charger_limit",
     "next_service"
   ],
+  "location_on": false,
+  "location_entity": "",
+  "location_mode": "expand",
+  "location_hide": true,
   "info_custom": [],
   "entities": {},
   "images": {},

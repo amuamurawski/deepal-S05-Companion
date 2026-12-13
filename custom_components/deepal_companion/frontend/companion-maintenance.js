@@ -18,8 +18,8 @@ const TABS=[['overview','Overview'],['schedule','Schedule'],['history','History'
 const ITEM_ICON={general_service:'mdi:car-wrench',engine_oil:'mdi:oil',engine_oil_filter:'mdi:filter-outline',engine_air_filter:'mdi:air-filter',spark_plugs:'mdi:flash-outline',engine_thermostat:'mdi:thermometer',fuel_system:'mdi:gas-station-outline',carbon_canister:'mdi:filter-variant',hv_battery:'mdi:car-battery',battery_insulation:'mdi:shield-outline',battery_cell_voltage:'mdi:sine-wave',hv_wiring:'mdi:cable-data',brake_fluid:'mdi:water-outline',brake_pads_discs:'mdi:car-brake-alert',brake_lines:'mdi:pipe',tyres:'mdi:tire',wheels_nuts:'mdi:nut',steering_system:'mdi:steering',handbrake:'mdi:car-brake-parking',electrical_lighting:'mdi:car-light-high',cabin_filter:'mdi:air-filter',ac_system:'mdi:snowflake',coolant:'mdi:coolant-temperature'};
 
 const styles=`
-.mt{--mt-ac:var(--cp-accent,var(--primary-color,#29c99a));--mt-ac-ink:var(--cp-ink,#0b1510);--mt-line:var(--cp-off-line,var(--divider-color,#42464a));--mt-card:color-mix(in srgb,var(--primary-text-color,#eee) 3.5%,transparent);--mt-soft:color-mix(in srgb,var(--primary-text-color,#eee) 5%,transparent);--mt-r:16px;
- --mt-tone:var(--pc-service,236,138,96);--mt-blue:var(--pc-climate,96,165,250);--mt-ok:var(--ds-ok,52,211,153);--mt-warn:var(--ds-warn,250,204,21);--mt-bad:var(--ds-bad,248,113,113);
+.mt{--mt-ac:var(--cp-accent);--mt-ac-ink:var(--cp-ink);--mt-line:var(--cp-off-line,var(--divider-color));--mt-card:color-mix(in srgb,var(--primary-text-color,#eee) 3.5%,transparent);--mt-soft:color-mix(in srgb,var(--primary-text-color,#eee) 5%,transparent);--mt-r:16px;
+ --mt-tone:rgb(var(--pc-service));--mt-blue:rgb(var(--pc-climate));--mt-ok:var(--ds-ok,52,211,153);--mt-warn:var(--ds-warn,250,204,21);--mt-bad:var(--ds-bad,248,113,113);
  container:mt/inline-size;display:block;width:100%;max-width:1180px;margin:0 auto;color:var(--primary-text-color);font-size:14px;line-height:1.4}
 .mt *{box-sizing:border-box}
 .mt label{margin:0}  /* the panel stylesheet gives every label a 14px margin */

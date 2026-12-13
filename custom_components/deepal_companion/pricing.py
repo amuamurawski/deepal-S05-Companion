@@ -212,22 +212,29 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
     kept = [row for row in fuel_rows or [] if isinstance(row, dict) and not row.get("deleted") and row.get("status") != "dismissed"
             and _finite(row.get("t")) and start_ms <= row["t"] <= end_ms] if has_fuel else []
     fuel = None
+    fuel_mixed = False
     if has_fuel:
         summary = summarise(kept)
         currencies = {row.get("currency") or currency for row in kept if _finite(row.get("total"))}
-        fuel = {"count": summary["count"], "litres": summary["litres"], "cost": summary["cost"] if summary["count"] else None,
-                "unpriced": summary["unpriced_count"], "priced_litres": summary["priced_litres"], "average_price": summary["average_price"],
+        fuel_mixed = len(currencies) > 1
+        # A fuel total is only meaningful in one currency. Several fuel currencies give no fuel amount at all;
+        # each individual refuelling still keeps its own amount and currency in the refuelling list.
+        fuel_cost = summary["cost"] if summary["count"] and not fuel_mixed else None
+        fuel = {"count": summary["count"], "litres": summary["litres"], "cost": fuel_cost,
+                "unpriced": summary["unpriced_count"], "priced_litres": summary["priced_litres"],
+                "average_price": None if fuel_mixed else summary["average_price"],
                 "currency": next(iter(currencies)) if len(currencies) == 1 else (currency if not currencies else None)}
     fuel_cost = fuel["cost"] if fuel and fuel["cost"] is not None and _finite(fuel["cost"]) else 0
-    mixed = bool(fuel and fuel_cost and fuel["currency"] != currency)
+    mixed = bool(fuel and (fuel_mixed or (fuel_cost and fuel["currency"] != currency)))
     unknown = electricity["unpriced"] + (fuel["unpriced"] if fuel else 0)
-    amount = round(paid_cost + fuel_cost, 4)
+    # The response contract for a mixed period: amount is null (not a cross-currency sum) and currency is null.
+    amount = None if mixed else round(paid_cost + fuel_cost, 4)
     state = ("mixed" if mixed else ("partial" if amount else "unknown") if unknown else "priced" if amount
              else "free" if electricity["sessions"] else "none")
     # one daily model for the Combined, Charging and Fuel charts: the priced amount, the record count and the unknown count per day
     days = {}
     def day(key, midnight):
-        return days.setdefault(key, {"day": key, "s": midnight, "elec": 0, "fuel": 0, "n_elec": 0, "n_fuel": 0, "unknown_elec": 0, "unknown_fuel": 0, "estimated_elec": False})
+        return days.setdefault(key, {"day": key, "s": midnight, "elec": 0, "fuel": 0, "n_elec": 0, "n_fuel": 0, "unknown_elec": 0, "unknown_fuel": 0, "foreign_fuel": 0, "estimated_elec": False})
     for key, midnight in calendar_days(start_ms, end_ms, zone):
         day(key, midnight)
     for row in chart_rows or []:
@@ -247,7 +254,9 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
         key = local_day(row["t"], zone)
         entry = day(key, row["t"])
         entry["n_fuel"] += 1
-        if _finite(row.get("total")):
+        if (row.get("currency") or currency) != currency:
+            entry["foreign_fuel"] += 1  # shown as a foreign record, never added to the home-currency day total
+        elif _finite(row.get("total")):
             entry["fuel"] += row["total"]
         else:
             entry["unknown_fuel"] += 1
@@ -255,5 +264,6 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
     for item in ordered:
         item["elec"], item["fuel"] = round(item["elec"], 4), round(item["fuel"], 4)
     return {"currency": currency, "electricity": electricity, "fuel": fuel,
-            "total": {"amount": amount, "unknown": unknown, "complete": not unknown and not mixed, "state": state, "mixed": mixed, "currency": currency},
+            "total": {"amount": amount, "unknown": unknown, "complete": not unknown and not mixed, "state": state, "mixed": mixed,
+                      "currency": None if mixed else currency},
             "days": ordered}

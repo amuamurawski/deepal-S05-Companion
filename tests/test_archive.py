@@ -197,6 +197,31 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(reopened.export("one")["sessions"][0]["kwh"], 11.04)
         self.assertEqual(reopened.get("one", "costs")["sessions"]["100"]["profile"]["price"], .2)
 
+    def test_summary_reads_only_the_count_energy_and_live_sessions(self):
+        for ident, kwh, start in (("a", 11.04, 100000), ("b", 3.5, 200000)):
+            self.db.save_session("one", {"id": ident, "s": start, "e": start + 1000, "live": False, "kwh": kwh})
+        self.db.save_session("one", {"id": "live", "s": 300000, "e": 400000, "live": True, "kwh": 1.0})
+        self.db.save_session("one", {"id": "held", "s": 400000, "e": 500000, "live": True, "held": True, "kwh": 2.0})
+        self.db.save_session("one", {"id": "deleted", "s": 500000, "e": 600000, "live": False, "kwh": 99.0})
+        self.db.delete_session("one", "deleted")
+        result = self.db.summary("one")
+        self.assertEqual(result["sessions"], 2, "only completed, non-deleted sessions are counted")
+        self.assertEqual(result["battery_kwh"], 14.54)
+        self.assertEqual(result["active"]["id"], "live")
+        self.assertEqual(result["held"]["id"], "held")
+        self.assertEqual(self.db.summary("missing")["sessions"], 0)
+
+    def test_upgrade_keeps_a_stored_legacy_charge_target(self):
+        self.db.patch_config("one", self.views[0]["id"], {"charge_target": 97})
+        with closing(sqlite3.connect(self.path)) as sql:
+            sql.execute("PRAGMA user_version=2")
+            sql.commit()
+        reopened = Database(self.path)
+        reopened.initialize()
+        self.assertEqual(reopened.config("one")["config"]["charge_target"], 97,
+                         "the upgrade never rewrites the stored limit")
+        self.assertEqual(reopened.schema_version(), 3)
+
     def test_sqlite_backup_is_complete(self):
         self.db.put("one", "example", {"unicode": "\u0394\u03bf\u03ba\u03b9\u03bc\u03ae", "color": "#22cc99"})
         target = str(Path(self.tmp.name) / "copy.sqlite")

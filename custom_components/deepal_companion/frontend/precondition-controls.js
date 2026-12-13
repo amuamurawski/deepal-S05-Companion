@@ -72,17 +72,18 @@ export function comfortControls(o) {
 
 /* Scoped to .pcc, with fallbacks so the vehicle card (no Control Center variables) draws the same controls. */
 export const CLIMATE_CSS = `
-.pcc{display:grid;gap:12px;container-type:inline-size;--se-cool:var(--pc-climate,96,165,250);--se-neutral:var(--ds-ok,52,211,153);--se-warm:var(--pc-heat,251,146,60);--pcc-line:var(--cc-line,rgba(var(--rgb-primary-text-color,255,255,255),.12));--pcc-soft:var(--cc-soft,rgba(var(--rgb-primary-text-color,255,255,255),.045));--pcc-soft2:var(--cc-soft2,rgba(var(--rgb-primary-text-color,255,255,255),.07));--pcc-ac:var(--cc-ac,var(--cp-accent,rgb(var(--ds-ac,52,211,153))));--pcc-ink:var(--cc-ink,#101512)}
+.pcc{display:grid;gap:12px;container-type:inline-size;--se-cool:rgb(var(--pc-climate));--se-neutral:rgb(var(--ds-ok,52,211,153));--se-warm:rgb(var(--pc-heat));--pcc-line:var(--cc-line,rgba(var(--rgb-primary-text-color,255,255,255),.12));--pcc-soft:var(--cc-soft,rgba(var(--rgb-primary-text-color,255,255,255),.045));--pcc-soft2:var(--cc-soft2,rgba(var(--rgb-primary-text-color,255,255,255),.07));--pcc-ac:var(--cc-ac,var(--cp-accent,rgb(var(--ds-ac,52,211,153))));--pcc-ink:var(--cc-ink,#101512)}
 .pcc .se-ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;border:1px solid var(--pcc-line);background:var(--pcc-soft);color:var(--cp-muted-text,var(--secondary-text-color))}
 .pcc .se-ico ha-icon{--mdc-icon-size:20px}
 .pcc .se-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 14px;padding:12px 14px 12px 12px;border-radius:18px;border:1px solid var(--pcc-line);background:rgba(var(--rgb-primary-text-color,255,255,255),.025);min-width:0}
 .pcc .se-card>strong{font-size:15px;font-weight:700;min-width:0;overflow-wrap:anywhere}
 .pcc .se-card>strong small{font-weight:400;font-size:12.5px;color:var(--cp-muted-text,var(--secondary-text-color))}
 .pcc .se-temp{--se-tone:var(--se-cool)}.pcc .se-temp[data-tone=neutral]{--se-tone:var(--se-neutral)}.pcc .se-temp[data-tone=warm]{--se-tone:var(--se-warm)}
-.pcc .se-temp .se-ico{color:color-mix(in srgb,rgb(var(--se-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.pcc .se-tword{grid-column:2/-1;margin:-4px 0 0;font-size:12px;font-weight:650;color:color-mix(in srgb,rgb(var(--se-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+/* --se-tone is a complete colour (rgb(var(--pc-heat)) and so on): it is used as it is, never wrapped in rgb() again. */
+.pcc .se-temp .se-ico{color:color-mix(in srgb,var(--se-tone) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.pcc .se-tword{grid-column:2/-1;margin:-4px 0 0;font-size:12px;font-weight:650;color:color-mix(in srgb,var(--se-tone) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
 .pcc .se-step{display:flex;align-items:center;gap:14px}
-.pcc .se-step b{min-width:92px;text-align:center;font-size:30px;font-weight:720;letter-spacing:-.02em;color:color-mix(in srgb,rgb(var(--se-tone,var(--se-cool))) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));font-variant-numeric:tabular-nums}
+.pcc .se-step b{min-width:92px;text-align:center;font-size:30px;font-weight:720;letter-spacing:-.02em;color:color-mix(in srgb,var(--se-tone,var(--se-cool)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));font-variant-numeric:tabular-nums}
 .pcc .se-pm{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;border:1px solid var(--pcc-line);background:var(--pcc-soft);color:inherit;padding:0;cursor:pointer;font:inherit}
 .pcc .se-pm ha-icon{--mdc-icon-size:20px}
 .pcc .se-pm:disabled{opacity:.45;cursor:default}
@@ -95,14 +96,14 @@ export const CLIMATE_CSS = `
 .pcc .rng:disabled{opacity:.45;cursor:default}
 .pcc .rng:focus-visible{outline:2px solid var(--pcc-ac);outline-offset:4px;border-radius:8px}
 .pcc .se-trng{grid-column:2/-1}
-.pcc .rng.se-trng::-webkit-slider-runnable-track{background:linear-gradient(90deg,transparent calc(var(--p) + .1%),color-mix(in srgb,var(--card-background-color,#1e1e1e) 72%,transparent) calc(var(--p) + .1%)),linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%)}
-.pcc .rng.se-trng::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(var(--se-tone,var(--se-cool)),.5),0 2px 8px rgba(0,0,0,.4)}
-.pcc .rng.se-trng::-moz-range-track{background:linear-gradient(90deg,rgb(var(--se-cool)) 0%,rgb(var(--se-neutral)) 28%,rgb(var(--se-neutral)) 43%,rgb(var(--se-warm)) 100%);opacity:.35}
+.pcc .rng.se-trng::-webkit-slider-runnable-track{background:linear-gradient(90deg,transparent calc(var(--p) + .1%),color-mix(in srgb,var(--card-background-color,#1e1e1e) 72%,transparent) calc(var(--p) + .1%)),linear-gradient(90deg,var(--se-cool) 0%,var(--se-neutral) 28%,var(--se-neutral) 43%,var(--se-warm) 100%)}
+.pcc .rng.se-trng::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--se-tone,var(--se-cool)) 50%,transparent),0 2px 8px rgba(0,0,0,.4)}
+.pcc .rng.se-trng::-moz-range-track{background:linear-gradient(90deg,var(--se-cool) 0%,var(--se-neutral) 28%,var(--se-neutral) 43%,var(--se-warm) 100%);opacity:.35}
 .pcc .rng.se-trng::-moz-range-progress{background:transparent}
-.pcc .se-dur .se-ico{color:color-mix(in srgb,rgb(var(--pc-charge,45,212,170)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
+.pcc .se-dur .se-ico{color:color-mix(in srgb,rgb(var(--pc-charge)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
 .pcc .se-dur{grid-template-columns:auto auto minmax(0,1fr) auto}
-.pcc .rng.se-drng{--pcc-ac:rgb(var(--pc-charge,45,212,170))}
-.pcc .rng.se-drng::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(var(--pc-charge,45,212,170),.45),0 2px 8px rgba(0,0,0,.4)}
+.pcc .rng.se-drng{--pcc-ac:rgb(var(--pc-charge))}
+.pcc .rng.se-drng::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(var(--pc-charge),.45),0 2px 8px rgba(0,0,0,.4)}
 .pcc .se-pill{min-width:84px;padding:8px 12px;border-radius:12px;border:1px solid var(--pcc-line);background:var(--pcc-soft);text-align:center;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pcc .pcc-presets{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
 .pcc .pcc-presets button{flex:1 1 0;min-width:64px;min-height:38px;padding:6px 10px;border-radius:12px;border:1px solid var(--pcc-line);background:var(--pcc-soft);color:inherit;font:inherit;font-size:13px;font-weight:650;cursor:pointer}

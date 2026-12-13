@@ -109,10 +109,13 @@ module.exports=async page=>{
     assert.match(await sheet.locator('.cct-lg').textContent(),/Electricity.*Fuel/,'the total is split Electricity · Fuel');
     assert.equal(await sheet.locator('[data-fh-filter], .fh-sum, .fh-nav, .cc-summary, .cc-session, .en-cost-list, .cc-charts').count(),0,'no filter, no second navigator, no per-session list or charging cost card');
     assert.equal(await sheet.locator('.fh-acts [data-fh=add]').count(),1,'+ Refuelling');
-    assert.equal(await sheet.locator('[data-cc=profiles]').count(),0,'Charging profiles stay on the Energy tab, not the costs tab');
-    assert.ok(await sheet.locator('.cct .fh-hd').textContent().then(t=>/This month/.test(t)),'one This month list');
-    {const add=await sheet.locator('.fh-acts [data-fh=add]').boundingBox(),list=await sheet.locator('.cct .fh-list').boundingBox();assert.ok(add.width>=list.width-1&&add.height>=44,'Add refuelling is full width at the bottom');}
-    assert.equal(await sheet.locator('.cct-acts').count(),0,'one actions row only');
+    assert.equal(await sheet.locator('.cct-acts [data-cc=profiles][data-cc-tab=energy]').count(),1,'the costs tab closes with the Charging profiles & tariffs action, which opens them on the Energy tab');
+    assert.ok(await sheet.locator('.cct .fh-hd').textContent().then(t=>/Transactions/.test(t)),'one Transactions list, the same title on both cars');
+    /* The costs tab paints again when its data arrives, so the node can be replaced and report 0 x 0 for a moment: read
+       both boxes in one atomic step, and only while both have a real width. */
+    const geom=await page.waitForFunction(()=>{const root=document.getElementById('mobile')?.shadowRoot;const add=root?.querySelector('.enpanel .cct .fh-acts [data-fh=add]');const list=root?.querySelector('.enpanel .cct .fh-list');const a=add?.getBoundingClientRect(),l=list?.getBoundingClientRect();return a&&l&&a.width>0&&l.width>0&&getComputedStyle(root.querySelector('.enpanel').closest('.sheet')).getPropertyValue('--dy').trim()==='0px'?{add:{w:a.width,h:a.height},list:{w:l.width}}:false; /* measured once the drawer has settled, so the height is not a mid-animation fraction */},{timeout:15000}).then(handle=>handle.jsonValue());
+    assert.ok(geom.add.w>=geom.list.w-1&&geom.add.h>=44,'Add refuelling is full width at the bottom ('+JSON.stringify(geom)+')');
+    assert.equal(await sheet.locator('.cct-acts').count(),1,'the financial actions follow the list: Add refuelling, then Charging profiles & tariffs');
     const rows=await sheet.locator('.fh-row .fh-m b').count();assert.ok(rows>=2);
     assert.match(await sheet.locator('.fh-row[data-refuel]').first().textContent(),/Cost pending/);
     assert.match(await sheet.locator('.cct-pend').textContent(),/unpriced/,'a missing fuel price is unpriced, never 0');
@@ -169,8 +172,15 @@ module.exports=async page=>{
     /* a detached sheet sends no refuel_list */
     const detached=await page.evaluate(async()=>{const r=document.getElementById('mobile').shadowRoot,panel=r.querySelector('.enpanel'),prev=r.querySelector('.cct-nav [data-cct-month]'),reads=()=>window.refuelCalls.filter(c=>c[0]==='refuel_list').length+window.calls.filter(m=>m.op==='sessions'||m.type==='history/history_during_period').length,before=reads(),parent=panel.parentNode,next=panel.nextSibling;panel.remove();prev.click();const body=panel.querySelector('.en-body');await new Promise(res=>{const done=()=>!body.classList.contains('is-period-loading');if(done())return res();const o=new MutationObserver(()=>{if(done()){o.disconnect();res();}});o.observe(body,{attributes:true,attributeFilter:['class']});});const after=reads();parent.insertBefore(panel,next);return after-before;});
     assert.equal(detached,0,'no refuel_list, sessions or history request from a detached sheet');
+    /* the Costs action switches to the Energy tab and opens the profiles editor there */
+    await sheet.locator('.cct-acts [data-cc=profiles][data-cc-tab=energy]').click();
+    await sheet.locator('.cc-editor form').waitFor({timeout:15000});
+    assert.equal(await sheet.locator('[data-en-mode=energy]').getAttribute('aria-pressed'),'true','the Costs action lands on the Energy tab');
+    await sheet.locator('.cc-editor [data-cc=close]').click();
+    await page.waitForFunction(()=>!document.getElementById('mobile').shadowRoot.querySelector('.enpanel .cc-editor form'));
     /* the Energy tab Per day table: no permanent petrol column (fuel is one line in the day card) */
     await sheet.locator('[data-en-mode="energy"]').click();
+    await sheet.locator('details[data-en-sec="daily"]>summary').click(); /* Daily activity is folded at first */
     await sheet.locator('.en-pd .en-tb.h').waitFor({timeout:15000});
     assert.equal(await sheet.locator('.en-pd .en-tb.h [data-ensort="fuel"]').count(),0,'plug-in hybrid: no petrol column');
     /* the Per day cards do not expand: no details button, no request */
@@ -184,7 +194,7 @@ module.exports=async page=>{
     assert.equal(await page.evaluate(async()=>{window.refuelEv=true;const host=document.createElement('div');host.innerHTML='<div class="cc-summary"><b>€1.00</b></div>';document.body.append(host);const card=document.getElementById('mobile');await window.__DEEPAL_COMPANION_FUEL.mountHistory(host,card);const ev=host.querySelectorAll('.fh-x').length;window.refuelEv=false;await window.__DEEPAL_COMPANION_FUEL.mountHistory(host,card);const phev=host.querySelectorAll('.fh-x').length;host.remove();return ev*10+phev;}),1,'an electric car gets no fuel part; a hybrid does');
     /* Sessions page: refuellings sit between the charges, marked with the pump, and the charging total is untouched */
     const panel=page.locator('deepal-companion-panel');
-    await page.evaluate(()=>{window.refuelEv=false;});
+    await page.evaluate(()=>{window.refuelEv=false;document.getElementById('mobile')._closeSheet();});
     await require('./cc_nav.cjs').legacy(page,'history');await panel.locator('.charge-session-list').waitFor();
     await panel.locator('.charge-session-list .fuel-session').first().waitFor();
     await panel.locator('[data-action=session-view-table]').click();

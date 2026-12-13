@@ -10,6 +10,19 @@ function normalize(s){return s.replaceAll("deepal-s05-card","deepal-companion-ca
 for(const [a,b]of [["const SKY_PH","class DeepalS05Card"],["class DeepalS05Settings","/* ───────────────────────── HA editor"],["  _applyTop()","  disconnectedCallback()"],["  _build()","const normPath"]]){
  const i=original.indexOf(a),j=original.indexOf(b,i+1);if(i>=0&&j>i)assert(built.includes(normalize(original.slice(i,j))),"Retained UI changed: "+a);
 }
+let runnerFinished=false,cleanupFailed=false;
+function finishRunner(code){
+ if(runnerFinished)return;runnerFinished=true;
+ try{server.closeAllConnections?.();}catch(_){/* older Node */}
+ try{server.close();}catch(_){/* already closed */}
+ /* Let a short module's console output reach the pipe before the hard exit. */
+ setTimeout(() => process.exit(code), 50);
+}
+/* A hung module fails the job instead of blocking CI forever. RUNNER_WATCHDOG_MS shortens it for the
+   controlled exit-code check (tests/test_runner_exit.cjs); the default stays 20 minutes. */
+const watchdogMs=Number(process.env.RUNNER_WATCHDOG_MS)>0?Number(process.env.RUNNER_WATCHDOG_MS):20*60*1000;
+const watchdog=setTimeout(()=>{console.error("TEST TIMEOUT: the browser suite did not finish within "+watchdogMs+" ms");finishRunner(1);},watchdogMs);
+watchdog.unref();
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,"http://localhost"),relative=u.pathname.startsWith("/deepal_companion/frontend/")?u.pathname.slice("/deepal_companion/frontend/".length):null;
  if(relative!==null){const file=path.resolve(base,relative);if(!file.startsWith(base+path.sep)){res.writeHead(403);res.end();return;}if(fs.existsSync(file)){res.setHeader("Content-Type",file.endsWith(".js")?"text/javascript; charset=utf-8":file.endsWith(".css")?"text/css; charset=utf-8":file.endsWith(".svg")?"image/svg+xml":file.endsWith(".woff2")?"font/woff2":"image/webp");res.end(fs.readFileSync(file));return;}res.writeHead(404);res.end();return;}
@@ -17,11 +30,33 @@ const server=http.createServer((req,res)=>{
 });
 (async()=>{
  await new Promise(r=>server.listen(0,"127.0.0.1",r));
- const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME||undefined});
+   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME||undefined});
  try {
+  /* Controlled failure for the DR-03 exit-code check: nothing is tested, the run must still end as failed. */
+  if(process.env.RUNNER_SELFTEST_FAIL)throw new Error("injected failure: the runner must exit nonzero");
   const page=await browser.newPage({viewport:{width:1440,height:1050},...(process.env.ENERGY_COST_ONLY?{timezoneId:"Pacific/Honolulu"}:{})}),errors=[];page.on("pageerror",e=>{errors.push(e.message);console.error("BROWSER:",e.stack);});
+  /* A missing element must fail a module, never leave the runner alive forever. */
+  page.setDefaultTimeout(20000);
+  page.setDefaultNavigationTimeout(20000);
   await page.addInitScript(()=>{try{localStorage.setItem('deepal-companion-settings-sections','"all"');}catch(e){}}); /* the settings sections start open in the tests; test_settings_sections.cjs checks the default */
   await page.goto("http://127.0.0.1:"+server.address().port);
+  /* The harness has no Home Assistant frontend, so it defines the same <ha-icon> element the panel uses, with the real
+     Material Design paths of the icons this suite shows. Screenshots therefore show glyphs, not empty placeholders. */
+  if (process.env.LAYOUT_SHOTS) await page.evaluate(paths => {
+    if (customElements.get('ha-icon')) return;
+    customElements.define('ha-icon', class extends HTMLElement {
+      static get observedAttributes() { return ['icon']; }
+      connectedCallback() { this.render(); }
+      attributeChangedCallback() { this.render(); }
+      render() {
+        if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+        const name = (this.getAttribute('icon') || '').replace(/^mdi:/, ''), d = paths[name];
+        /* Sizing lives in :host rules, not inline styles, so a component's own width rule still applies as in Home Assistant. */
+        this.shadowRoot.innerHTML = '<style>:host{display:inline-flex;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);line-height:0}</style>'
+          + (d ? '<svg viewBox="0 0 24 24" width="100%" height="100%" style="display:block;fill:currentColor"><path d="' + d + '"></path></svg>' : '');
+      }
+    });
+  }, require('./fixtures/mdi_paths.json'));
   await page.evaluate(()=>{
     window.activeIntervals=new Set();const original=setInterval,clear=clearInterval;
     window.setInterval=(...args)=>{const id=original(...args);activeIntervals.add(id);return id;};
@@ -49,16 +84,17 @@ const server=http.createServer((req,res)=>{
      const el={sessions:p.sessions||0,paid_sessions:p.paid_sessions||0,free_sessions:p.free_sessions||0,unpriced:p.unpriced||0,energy:p.energy||0,paid_energy:p.paid_energy||0,free_energy:p.free_energy||0,cost:fin(p.cost)?p.cost:0,currency:cur};
      el.average_paid_price=el.paid_sessions&&el.paid_energy>0?el.cost/el.paid_energy:null;
      const kept=hasFuel?(fuel.rows||[]).filter(r=>!r.deleted&&r.status!=="dismissed"):[],priced=kept.filter(r=>fin(r.total)&&r.litres),sm=fuel?.summary;
-     const fz=!hasFuel?null:sm?{count:sm.count||0,litres:sm.litres||0,cost:sm.count?(sm.cost??null):null,unpriced:sm.unpriced_count||0,average_price:sm.average_price??null,currency:fuel.currency||cur}
-       :{count:kept.length,litres:kept.reduce((a,r)=>a+(r.litres||0),0),cost:priced.length?priced.reduce((a,r)=>a+r.total,0):null,unpriced:kept.filter(r=>!fin(r.total)).length,average_price:null,currency:fuel.currency||cur};
-     const fc=fz&&fin(fz.cost)?fz.cost:0,mixed=!!(fz&&fc&&fz.currency!==cur),unknown=el.unpriced+(fz?fz.unpriced:0),amount=Math.round((el.cost+fc)*1e4)/1e4;
+     const fuelCurrencies=new Set(priced.map(r=>r.currency||cur)),fuelMixed=fuelCurrencies.size>1;
+     const fz=!hasFuel?null:sm?{count:sm.count||0,litres:sm.litres||0,cost:sm.count&&!fuelMixed?(sm.cost??null):null,unpriced:sm.unpriced_count||0,average_price:fuelMixed?null:(sm.average_price??null),currency:fuelMixed?null:(fuel.currency||cur)}
+       :{count:kept.length,litres:kept.reduce((a,r)=>a+(r.litres||0),0),cost:priced.length&&!fuelMixed?priced.reduce((a,r)=>a+r.total,0):null,unpriced:kept.filter(r=>!fin(r.total)).length,average_price:null,currency:fuelMixed?null:(fuel.currency||cur)};
+     const fc=fz&&fin(fz.cost)?fz.cost:0,mixed=!!(fz&&(fuelMixed||(fc&&fz.currency!==cur))),unknown=el.unpriced+(fz?fz.unpriced:0),amount=mixed?null:Math.round((el.cost+fc)*1e4)/1e4;
      const state=mixed?"mixed":unknown?(amount?"partial":"unknown"):amount?"priced":el.sessions?"free":"none";
      const key=t=>center?center.dayKey(t):Math.floor(t/864e5)*864e5,range={start:Date.parse(d.start_time),end:Date.parse(d.end_time)},days=new Map();
-     const bin=k=>{let b=days.get(k);if(!b){b={day:String(k),s:k,elec:0,fuel:0,n_elec:0,n_fuel:0,unknown_elec:0,unknown_fuel:0};days.set(k,b)}return b};
+     const bin=k=>{let b=days.get(k);if(!b){b={day:String(k),s:k,elec:0,fuel:0,n_elec:0,n_fuel:0,unknown_elec:0,unknown_fuel:0,foreign_fuel:0};days.set(k,b)}return b};
      if(center)for(const k of center.periodDays(range))bin(k);
      for(const r of charging?.chart_rows||[]){if(r.s<range.start||r.s>range.end)continue;const b=bin(key(r.s));b.n_elec=1;if(fin(r.pricing?.cost))b.elec+=r.pricing.cost;if((r.split?.unpriced||0)>0||r.unpriced_sessions>0)b.unknown_elec=1}
-     for(const r of kept){const t=Number(r.t??r.time);if(!(t>=range.start&&t<=range.end))continue;const b=bin(key(t));b.n_fuel++;if(fin(r.total))b.fuel+=r.total;else b.unknown_fuel++}
-     return {currency:cur,electricity:el,fuel:fz,total:{amount,unknown,complete:!unknown&&!mixed,state,mixed,currency:cur},days:[...days.values()].sort((a,b)=>a.s-b.s)}};
+     for(const r of kept){const t=Number(r.t??r.time);if(!(t>=range.start&&t<=range.end))continue;const b=bin(key(t));b.n_fuel++;if((r.currency||cur)!==cur)b.foreign_fuel++;else if(fin(r.total))b.fuel+=r.total;else b.unknown_fuel++}
+     return {currency:cur,electricity:el,fuel:fz,total:{amount,unknown,complete:!unknown&&!mixed,state,mixed,currency:mixed?null:cur},days:[...days.values()].sort((a,b)=>a.s-b.s)}};
    let revision=0;const shared=new Set(["battery_kwh","prefix","entities","powertrain","fuel_max"]);
    const publish=()=>queueMicrotask(()=>window.subscribers.forEach(fn=>fn({vehicle_id:'car'})));
    const reminder=()=>{const p=window.promptFixture;if(!p||(window.dismissedPrompts||[]).includes(p.id)||window.costs.sessions[String(Math.round(p.s/1000))]?.profile)return null;return {...p,profiles:window.costs.profiles};};
@@ -77,7 +113,12 @@ const server=http.createServer((req,res)=>{
      if(m.type==='lovelace/dashboards/list')return [{url_path:'phone',title:'Phone dashboard',mode:'storage'},{url_path:'auto',title:'Automatic',mode:'storage'},{url_path:'yaml',title:'YAML dashboard',mode:'yaml'}];
      if(m.type==='lovelace/config')return structuredClone(window.dashboardConfigs[m.url_path||'lovelace']);
      if(m.type==='lovelace/config/save'){window.dashboardConfigs[m.url_path||'lovelace']=structuredClone(m.config);return {};}
+     /* Per-user saved choices (the custom date range and the card's own settings) live in the Home Assistant user data. */
+     if(m.type==='frontend/get_user_data')return {value:window.userData&&window.userData[m.key]};
+     if(m.type==='frontend/set_user_data'){window.userData=window.userData||{};window.userData[m.key]=structuredClone(m.value);return {};}
      if(m.type!=="deepal_companion/request")return {};
+     /* The canonical custom range: two inclusive calendar days resolved to one epoch-seconds window, like date_range.py. */
+     if(m.op==="date_range"){const d=m.data||{},a=Date.parse(d.from+'T00:00:00Z'),b=Date.parse(d.to+'T00:00:00Z');if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)throw Error('The end date is before the start date.');if(b>Date.now())throw Error('Future dates are not available.');return {from:d.from,to:d.to,start:a/1000,end:(b+864e5)/1000,days:(b-a)/864e5+1};}
      if(window.pageMocks?.[m.op])return window.pageMocks[m.op](m.data||{});if(m.op==="notifications_get"&&window.notificationUnavailable)throw Error("Unknown Companion operation");
      if(!window.activityRows)window.activityRows=Array.from({length:12},(_,i)=>({id:i.toString(16).padStart(32,'0'),time:Date.now()/1000-i*3600,rule_id:'charge_done',name:'Charging complete',title:'Deepal S05 · Charging complete',message:'Battery 67%, range 81 km.',icon:'mdi:battery-check-outline',status:'test',deliveries:[{device:'notify.replacement_phone',status:'accepted'}]}));
      const activityPage=(limit=5,before=null)=>{const start=before?window.activityRows.findIndex(row=>row.id===before)+1:0,rows=structuredClone(window.activityRows.slice(start,start+limit)),has_more=start+rows.length<window.activityRows.length;return {rows,total:window.activityRows.length,has_more,next_before:has_more?rows.at(-1)?.id:null};};
@@ -110,6 +151,8 @@ const server=http.createServer((req,res)=>{
      if(m.op==="expenses_get"){const d=m.data||{},dash=await hass.callWS({...m,__inner:1,op:"charging_dashboard",data:d}),fuel=await hass.callWS({...m,__inner:1,op:"refuel_list",data:d});return window.__fakeExpenses(d,dash,fuel,document.querySelector("deepal-companion-panel")?.shadowRoot?.querySelector("deepal-companion-control-center"))}
      if(m.op==="precondition_get")return {config:{notify:{enabled:false,devices:[],live:true,events:{}},scheduling_enabled:true,default_temperature:21,default_duration:15,schedules:[],battery:{enabled:false}},state:{status:'IDLE'},climate:{on:false,target:22},battery:{soc:null,blocked:null},upcoming:[],comfort_options:null,history:[],estimated_remaining:null,max_minutes:30,now:Date.now()/1000,recipients:[]};
      if(m.op==="charger_limit_get")return {config:{mode:'off',device_id:null,control:null,on_stops:true,power:null,energy:null,profile:'auto',stop_option:null,start_option:null,start_button:null,status:null},phase:'off',target:null,soc:null,plugged:false,charging:false,control:null,device:null,failed:null,failed_reason:null,last:null,engaged:false,now:Date.now()/1000,power_w:null,energy_kwh:null,target_full:false,control_guess:false,command:null,test:null,devices:[],entities:[],all_controls:[],power_sensors:[],energy_sensors:[]};
+     if(m.op==="layout_get")return {layout:window.layoutValue?structuredClone(window.layoutValue):null};
+     if(m.op==="layout_set"){if(window.failLayoutSave)throw Error("Simulated layout save failure");if(m.data.category){const base=window.layoutValue||{schema_version:1,mobile_order:[],desktop_order:[]};window.layoutValue=Object.assign({},base,{[m.data.category+"_order"]:structuredClone(m.data.order)});}else{window.layoutValue=structuredClone(m.data.value);}return {layout:structuredClone(window.layoutValue)};}
      if(m.op==="list")return [{id:"car",name:"Deepal S05",config:window.common,views:Object.keys(window.views).map(id=>({id,name:window.viewNames[id]||id,revision}))}];
      if(m.op==="config_get"){const value=structuredClone(config(m));if(window.delayGet?.[m.view_id])await new Promise(r=>setTimeout(r,window.delayGet[m.view_id]));return value;}
      if(m.op==="config_patch"){if(window.delayPatchMS)await new Promise(r=>setTimeout(r,window.delayPatchMS));if(m.data.reset)window.views[m.view_id]={};for(const[k,v]of Object.entries(m.data.patch||{}))(shared.has(k)?window.common:window.views[m.view_id])[k]=v;revision++;queueMicrotask(()=>window.subscribers.forEach(fn=>fn({vehicle_id:"car"})));return config(m);}
@@ -170,7 +213,8 @@ const server=http.createServer((req,res)=>{
   await page.waitForFunction(()=>!!document.getElementById("mobile").shadowRoot.querySelector(".cct .cct-sum"));
   assert.equal(await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelectorAll(".cct-nav [data-cct-month]").length),2);
   assert.equal(await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelectorAll(".cc-session, .cc-summary, .en-cost-list, .cc-charts").length),0);
-  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile").shadowRoot.querySelector('.cct [data-cc="profiles"], .cct .cc-editor form')),false,"Charging profiles stay on the Energy tab only");
+  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile").shadowRoot.querySelector('.cct [data-cc="profiles"][data-cc-tab="energy"]')),true,"the costs tab ends with the Charging profiles & tariffs action");
+  assert.equal(await page.evaluate(()=>!!document.getElementById("mobile").shadowRoot.querySelector('.cct .cc-editor form')),false,"the costs tab itself opens no editor: charging profiles open on the Energy tab");
   await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelector('[data-en-mode="energy"]').click());
   await page.waitForFunction(()=>!!document.getElementById("mobile").shadowRoot.querySelector(".cc-session"));
   await page.evaluate(()=>document.getElementById("mobile").shadowRoot.querySelector(".cc-session").click());
@@ -185,13 +229,23 @@ const server=http.createServer((req,res)=>{
     const spacer=document.createElement("div");spacer.id="scroll-test";spacer.style.height="1800px";document.body.append(spacer);
     const menu=document.createElement("button");menu.id="outside-menu";menu.textContent="HA menu";menu.style="position:fixed;right:4px;top:4px;z-index:2";menu.onclick=()=>window.menuClicked=true;document.body.append(menu);
   });
+  /* Click-through guard: a popup is open, the wheel outside it must not scroll the dashboard, and a real tap outside it
+     dismisses the popup without pressing the HA menu underneath (a vehicle command must never come out of a dismissal). */
+  const menuPoint=await page.evaluate(()=>{const r=document.getElementById("outside-menu").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+  await page.evaluate(()=>{const c=document.getElementById("mobile");c._closeSheet();c._diagSheet=true;c._force();});
+  await page.waitForFunction(()=>{const s=document.getElementById("mobile")._el.sheet,r=s.getBoundingClientRect();return s.classList.contains("show")&&r.width>=innerWidth-1&&r.height>=innerHeight-1;});
   await page.mouse.move(1435,650);await page.mouse.wheel(0,220);
-  await page.waitForTimeout(100);
-  if(!await page.evaluate(()=>scrollY>0))console.log('SCROLL_BLOCK',await page.evaluate(()=>{let node=document.elementFromPoint(1420,650);const path=[],seen=new Set();while(node&&!seen.has(node)){seen.add(node);path.push({tag:node.tagName,cls:node.className,scroll:node.scrollHeight,client:node.clientHeight,overflow:getComputedStyle(node).overflow,overscroll:getComputedStyle(node).overscrollBehavior});node=node.shadowRoot?.elementFromPoint(1420,650);}return {path,body:document.body.scrollHeight,root:document.documentElement.scrollHeight,client:innerHeight,overflow:getComputedStyle(document.body).overflow};}));
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(()=>scrollY),0,'the dashboard does not scroll behind an open popup');
+  await page.mouse.click(menuPoint.x,menuPoint.y);
+  await page.waitForFunction(()=>!document.getElementById("mobile")._diagSheet);
+  assert.notEqual(await page.evaluate(()=>window.menuClicked),true,'the outside tap dismisses the popup and never presses the HA menu');
+  await page.waitForTimeout(700); /* the closing animation blocks for its whole length */
+  await page.mouse.click(menuPoint.x,menuPoint.y);
+  assert.equal(await page.evaluate(()=>window.menuClicked),true,'the page takes taps again after the popup has closed');
+  await page.mouse.move(1435,650);await page.mouse.wheel(0,220);
+  await page.waitForTimeout(150);
   await page.waitForFunction(()=>scrollY>0);
-  await page.locator("#outside-menu").click();
-  assert.equal(await page.evaluate(()=>window.menuClicked),true);
-  assert.equal(await page.evaluate(()=>document.getElementById("mobile")._popupBox()),null);
   await page.evaluate(()=>{document.querySelector("#scroll-test").remove();document.querySelector("#outside-menu").remove();scrollTo(0,0);});
   const history=await page.evaluate(()=>window.calls.filter(m=>m.op==="sessions").length);assert(history>0);
   /* The bell opens a notifications popup on the card and no longer leaves the dashboard. */
@@ -311,6 +365,7 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   if(process.env.PANEL_RECOVERY_ONLY){await require('./test_panel_recovery.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.AXIS_ONLY){await runModule(page,"test_energy_axis.cjs");assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.LIQUID_ONLY){await require('./test_energy_liquid.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
+  if(process.env.LAYOUT_ONLY){await require('./test_control_center.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.CONTROL_CENTER_ONLY){await require('./test_control_center.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.PRECOND_HERO_ONLY){await require('./test_precondition_hero.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
   if(process.env.CHARGE_TARGET_ONLY){await require('./test_charge_target.cjs')(page);assert.equal(errors.length,0,errors.join('\n'));return;}
@@ -502,5 +557,9 @@ if(process.env.CAR_LOG_ONLY){runStandalone('test_car_log_page.cjs');return;}
   await runModule(page,"test_curve_scroll.cjs");
   assert.equal(errors.length,0,errors.join("\n"));
   console.log("PASS: retained card and 5 organized settings menus; 3 independent cards; visual card profile picker and native preview events; application settings without a card/modal; direct charger settings, profile duplication and archive.");
- } finally {await browser.close();server.close();}
-})().catch(error=>{console.error(error);server.close();process.exitCode=1;});
+ } finally {
+  /* A stuck browser close or a keep-alive socket must not keep the runner alive, but it must fail the run. */
+  const closed=await Promise.race([process.env.RUNNER_SELFTEST_CLOSE==="fail"?Promise.resolve(false):browser.close().then(()=>true,()=>false),new Promise(resolve=>setTimeout(()=>resolve(false),10000))]);
+  if(!closed){cleanupFailed=true;console.error("TEST CLEANUP: browser close did not finish within 10 s");}
+ }
+})().then(()=>finishRunner(cleanupFailed?1:0)).catch(error=>{console.error(error);finishRunner(1);});

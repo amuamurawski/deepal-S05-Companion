@@ -68,7 +68,7 @@ function climateSheetMarkup(c) {
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
   const btns = INT_SPOTS.map(([id, , icon, name, x, y]) => `<button class="sbtn ${icon === "seatvent" ? "cool" : "hot"}" data-spot="${id}" style="left:${x}%;top:${y}%" aria-label="${esc(I18N.t(name, []))}" title="${esc(name)}">${ico(icon)}<span class="lvl"><i></i><i></i><i></i></span></button>`).join("");
-  return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(B)}base.webp?r=2" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(B + n)}.webp?r=2" alt="">`).join("")}${btns}</div></div>`;
+  return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(layerAsset(B + "base.webp"))}" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(layerAsset(B + n + ".webp"))}" alt="">`).join("")}${btns}</div></div>`;
 }
 function climateSeatIndicator(c, level) {
   const L = level, pick = (h, v) => (L(h) > 0 ? "h" : L(v) > 0 ? "v" : "");

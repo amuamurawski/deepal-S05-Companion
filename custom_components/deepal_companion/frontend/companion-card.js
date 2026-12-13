@@ -9,7 +9,7 @@
  * (MIT) — see THIRD_PARTY_NOTICES.md in the card folder.
  */
 (() => {
-const CARD_VERSION = "2.1.1"; // the build overwrites this with the package version
+const CARD_VERSION = "2.1.2"; // the build overwrites this with the package version
 const CARD_CREDIT = "Made with ♥ in Greece · L.K.";
 const TAG = "deepal-companion-card";
 const SETTINGS_TAG = "deepal-companion-settings";
@@ -24,11 +24,18 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 
 /* The card folder (where this .js lives) — the images load from there. */
 const SCRIPT_BASE = "/deepal_companion/frontend/";
+/* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
+   so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261213-02`;
+/* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
+   go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
+   scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
+const layerAsset = (url) => (String(url || "").startsWith(SCRIPT_BASE) ? assetUrl(url) : url);
 
 /* ───────────────────────── Defaults ───────────────────────── */
 /* sections the Minimal / Cockpit designs do not draw: shown greyed out in the Sections list, saved order and visibility stay untouched */
 const DESIGN_UNUSED = { minimal: ["hero", "actions", "status", "stats", "costs"], ultra: ["hero", "actions", "status", "stats", "costs"], cockpit: ["stats"] };
-const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
+const SECTIONS = ["hero", "actions", "status", "charge", "curve", "stats", "location", "info", "costs", "reminder", "refuel"]; /* refuel: the refuelling strip of a plug-in hybrid (companion-refuel.js) */ /* diagnostics is no longer a section: warnings live on the top Diagnostics button */
 /* Status is drawn on the vehicle image. In the Sections list it is its own tile, always directly after the Vehicle image tile: it is never dragged alone and moves with the image. */
 const keepStatus = (list) => { const rest = list.filter((x) => x !== "status"), h = rest.indexOf("hero"); rest.splice(h < 0 ? rest.length : h + 1, 0, "status"); return rest; };
 const SECTION_LABELS = {
@@ -36,6 +43,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
+  location: "Vehicle location",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -47,7 +55,7 @@ const HERO_SHOW_OPTS = [["name", "Name"], ["plate", "Plate"], ["range", "Total r
 const HERO_SPACE = { compact: [0, 0], standard: [8, 2.5], airy: [16, 5] }; // [top, bottom] as % of the card width
 const TOP_BTN_IDS = ["bell", "view", "diag", "refresh"]; // the small buttons at the top right of the hero (left to right)
 const TOP_BTN_LABELS = { diag: "Diagnostics", bell: "Notifications (bell)", view: "View switch (Car View)", refresh: "Refresh" };
-const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find"];
+const BUTTON_IDS = ["lock", "windows", "trunk", "climate", "precondition", "tires", "cabin", "flash", "honk", "find", "location"];
 const BUTTON_LABELS = {
   lock: "Lock",
   windows: "Windows",
@@ -59,6 +67,7 @@ const BUTTON_LABELS = {
   flash: "Lights",
   honk: "Horn",
   find: "Lights + horn",
+  location: "Vehicle location",
   refresh: "Refresh",
 };
 
@@ -94,6 +103,10 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   info: ["odometer", "humidity", "charger_limit"],
   charge_cost_selector: true, // charging with the curve hidden: show the cost location selector until a location is saved
   info_order: ["odometer","outside_temp","inside_temp","humidity","fuel_level","fuel_volume","power_status","charge_status","charge_plan","charger_limit","next_service"],
+  location_on: false, // Vehicle location: off by default, so an existing card never changes
+  location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
+  location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero)
+  location_hide: true, // hide the section or the Quick Action while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -109,7 +122,7 @@ const DEFAULTS = { companion_design: "", companion_width: 0,
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
   charge_style: "beside", // line · text · big · beside
-  charge_target: 0, // charging goal in percent: 0 = off, 50–100 in 5 % steps. Advisory only: the card shows the goal, an estimated time and a notice; it cannot stop charging
+  charge_target: 0, // Companion charging target in percent: 0 = off, 50–100 in 5 % steps. The card shows it; with the Charger limit on, the backend stops the charger at it. 100 = full and never an early stop. It never changes the car's own limit
   charge_curve_gap: 15, // minutes: in the live curve a stop longer than this starts a new charge
   charge_curve_refresh: 5, // minutes: while charging, the end of the charging curve moves to now at least this often when the car reports nothing new
   charge_curve_missing: true, // Highlight Missing Data: lighter line and a tooltip across gaps between readings; false keeps one plain line
@@ -212,8 +225,14 @@ const resolveId = (hass, c, key) => {
   const hm = idx && TK_FALLBACK[key] ? Object.values(idx).find((eid) => /^sensor\..*_h_mm$/.test(eid)) : null;
   return (idx && (idx[`${key.slice(0, i)}.${tkOf(key)}`] || hm || (TK_FALLBACK[key] && idx[`${key.slice(0, i)}.${TK_FALLBACK[key]}`]))) || cand;
 };
+/* One answer from the backend when the integration is there (capability), then the explicit type, then the live
+   sensors of a card used without the integration. A sensor that is registered but not loaded yet still counts. */
 const hasFuel = (hass, c) => c.powertrain === "ev" ? false : c.powertrain === "phev" ? true
-  : !!hass?.states && ["fuel_range", "fuel_level", "fuel_volume"].some((k) => hass.states[resolveId(hass, c, `sensor.${k}`)]);
+  : (c.capability && typeof c.capability.has_fuel === "boolean") ? c.capability.has_fuel
+  : !!hass?.states && ["fuel_range", "fuel_level", "fuel_volume"].some((k) => {
+    const id = resolveId(hass, c, `sensor.${k}`);
+    return !!(hass.states[id] || hass.entities?.[id]);
+  });
 /* HA server time zone everywhere; user profile still supplies language, date order and 12/24-hour formatting. */
 /* BF-018: a chart hint names the input the device has (touch, mouse, or both on a hybrid) and follows a change. */
 const INPUT_QUERIES=['(any-pointer: coarse)','(any-pointer: fine)','(any-hover: hover)'];
@@ -231,7 +250,7 @@ const chartTapHint=()=>inputHint(T('Tap the chart to see the values at that mome
 function mountChartZoom(host,bounds,onRange,options={}) {
   let range=options.initial||null,seed=null,pinching=false;
   const pointers=new Map(),bar=document.createElement('div'),style=document.createElement('style');
-  style.textContent='.dc-chart-zoom{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:4px 0;color:var(--ds-muted,var(--secondary-text-color));font:inherit}.dc-chart-zoom span{font-size:11px;line-height:1.4}.dc-chart-zoom button{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;padding:6px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.dc-chart-zoom button:hover:not(:disabled){background:var(--ds-soft,var(--secondary-background-color))}.dc-chart-zoom button:disabled{opacity:.3;cursor:default}.dc-chart-zoom button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.dc-chart-zoom svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}';
+  style.textContent='.dc-chart-zoom{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:4px 0;color:var(--ds-fg2,var(--secondary-text-color));font:inherit}.dc-chart-zoom span{font-size:11px;line-height:1.4}.dc-chart-zoom button{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;padding:6px;border:0;border-radius:50%;background:transparent;color:inherit;cursor:pointer}.dc-chart-zoom button:hover:not(:disabled){background:var(--ds-soft,var(--secondary-background-color))}.dc-chart-zoom button:disabled{opacity:.3;cursor:default}.dc-chart-zoom button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.dc-chart-zoom svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}';
   bar.className='dc-chart-zoom';bar.setAttribute('role','group');bar.setAttribute('aria-label',T('Chart zoom'));
   bar.innerHTML='<span>'+zoomHint()+'</span><button type="button" data-chart-zoom="reset" aria-label="'+esc(T('Reset zoom'))+'" title="'+esc(T('Reset zoom'))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2.6 8.4M3 4v6h6"/></svg></button>';
   host.before(style);if(options.controlsHost){options.controlsHost.append(bar);bar.style.cssText='margin:0 0 0 auto;min-width:0';}else host.before(bar);host.style.touchAction='none';
@@ -392,7 +411,10 @@ function haFmt(hass) {
 }
 const LEVEL_KEYS = ["sensor.battery_level", "sensor.fuel_level", "sensor.remaining_range", "sensor.fuel_range"]; /* levels protected from 0/unavailable values from the API */
 const BATT_KWH = { phev: 18.4, ev: 68.8 };
-const autoKwh = (hass, c) => (hasFuel(hass, c) ? BATT_KWH.phev : BATT_KWH.ev);
+const autoKwh = (hass, c) => {
+  const own = Number(c.capability?.auto_capacity_kwh);
+  return own > 0 ? own : (hasFuel(hass, c) ? BATT_KWH.phev : BATT_KWH.ev);
+};
 const SETTING_KEYS = Object.keys(DEFAULTS);
 
 const HERO_FILES = {
@@ -429,6 +451,8 @@ const SEAT = '<path class="k" fill-rule="evenodd" d="M4.6 5.2C4.1 3.3 5.2 1.7 7 
 const ICONS = {
   wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   plan: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/>",
+  limit: '<rect x="7" y="4.6" width="10" height="16.4" rx="2.2"/><path d="M10 2.2h4"/><path class="a" d="M12.6 8.6 9.9 13.2h2.1l-.6 3.6 2.7-4.6h-2.1z"/><path d="M3.6 10.4h3M17.4 10.4h3" stroke-width="1.9"/>',
+  nolimit: '<path d="M12 12c-1.8-2.6-3.4-4-5.2-4a4 4 0 0 0 0 8c1.8 0 3.4-1.4 5.2-4zm0 0c1.8 2.6 3.4 4 5.2 4a4 4 0 0 0 0-8c-1.8 0-3.4 1.4-5.2 4z"/>',
   poweron: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0\"/><circle class=\"k\" cx=\"19\" cy=\"19\" r=\"3\"/>",
   poweroff: "<path d=\"M12 3v9M7 5.5a8 8 0 1 0 10 0M3 3l18 18\"/>",
   wallbox: "<rect x=\"5\" y=\"3\" width=\"12\" height=\"18\" rx=\"2\"/><path d=\"M17 8h2l2 2v7a2 2 0 0 1-4 0M8 18h6\"/><path class=\"a\" d=\"M12 6 8 12h3l-1 4 5-7h-3z\"/>",
@@ -436,6 +460,8 @@ const ICONS = {
   garage: "<path d=\"m2 10 10-7 10 7M4 9v12h16V9M7 21V11h10v10M7 14h10M7 17h10\"/>",
   trip: "<circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"18\" cy=\"19\" r=\"2\"/><path d=\"M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8\"/>",
   pin: "<path d=\"M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0z\"/><circle class=\"a\" cx=\"12\" cy=\"10\" r=\"2.5\"/>",
+  /* Two corners leaving the box: Expand Map, never a location pin. */
+  expand: "<path d=\"M9 4H4v5M15 20h5v-5\"/><path class=\"a\" d=\"M4 4l6 6M20 20l-6-6\"/>",
   timer: "<circle cx=\"12\" cy=\"14\" r=\"8\"/><path d=\"M9 2h6M12 2v4M18 5l2 2M12 9v5l3 2\"/>",
   precond: '<path style="fill:currentColor;stroke:none" transform="translate(1 3.273) scale(0.03051)" fill-rule="evenodd" d="M46 548 L46 557 L48 562 L51 566 L61 571 L618 571 L627 567 L631 562 L633 557 L633 548 L630 542 L625 537 L617 534 L292 534 L291 535 L280 535 L279 534 L62 534 L54 537 L48 543 Z M506 0 L498 4 L492 12 L491 17 L491 65 L490 66 L470 55 L453 43 L442 39 L430 42 L425 47 L422 54 L423 65 L429 73 L478 104 L483 106 L491 112 L491 140 L492 141 L492 151 L491 152 L491 214 L489 215 L479 210 L474 206 L457 197 L389 156 L380 155 L371 159 L365 167 L364 177 L366 183 L372 190 L402 207 L410 213 L419 217 L447 235 L469 247 L470 249 L373 303 L367 309 L365 313 L364 323 L366 329 L373 336 L377 338 L388 338 L413 325 L452 302 L478 289 L489 282 L491 283 L491 366 L485 371 L470 379 L428 405 L424 410 L422 416 L422 424 L425 431 L429 435 L435 438 L446 438 L457 432 L465 426 L489 413 L490 414 L490 469 L491 473 L497 481 L503 484 L511 485 L520 481 L524 477 L527 471 L527 457 L528 456 L527 453 L527 434 L528 433 L528 415 L529 414 L544 422 L567 438 L574 441 L583 441 L589 438 L594 433 L597 423 L596 416 L594 412 L589 407 L540 376 L528 367 L528 283 L529 282 L538 286 L548 293 L559 298 L612 329 L616 383 L620 392 L623 395 L632 399 L641 398 L646 395 L652 387 L653 384 L652 362 L651 361 L651 351 L652 350 L697 375 L709 374 L713 372 L718 366 L720 362 L720 351 L718 347 L709 339 L686 327 L670 317 L672 315 L706 299 L711 294 L714 287 L714 280 L712 274 L708 269 L700 265 L691 265 L656 282 L654 282 L632 294 L628 294 L612 284 L601 279 L594 274 L566 259 L559 254 L552 251 L550 248 L629 205 L688 237 L699 238 L705 236 L709 233 L714 224 L714 216 L712 210 L705 203 L672 186 L670 183 L711 161 L716 156 L718 152 L719 142 L717 137 L712 131 L704 128 L698 128 L680 136 L655 150 L654 149 L654 143 L655 142 L658 117 L659 116 L658 105 L656 101 L649 95 L641 93 L635 94 L627 99 L622 109 L622 115 L620 122 L620 128 L619 129 L619 135 L618 136 L618 142 L617 143 L613 171 L610 174 L529 217 L528 216 L528 113 L538 105 L543 103 L592 72 L597 64 L598 55 L595 47 L590 42 L586 40 L578 39 L567 43 L529 67 L528 66 L528 14 L527 11 L520 3 L513 0 Z M243 0 L236 2 L228 10 L208 47 L199 61 L194 72 L181 93 L177 101 L176 111 L179 118 L183 122 L189 125 L222 125 L224 127 L225 146 L230 168 L236 183 L258 224 L264 241 L266 251 L266 265 L262 284 L254 301 L230 337 L218 359 L213 371 L208 394 L208 421 L212 440 L218 456 L229 476 L238 487 L247 491 L256 491 L265 487 L271 480 L273 475 L273 463 L271 458 L262 445 L254 426 L252 417 L253 395 L256 384 L263 368 L289 327 L299 307 L306 287 L307 277 L308 276 L308 268 L309 267 L308 242 L303 220 L297 205 L288 187 L283 180 L273 159 L268 144 L267 127 L269 125 L302 125 L305 124 L313 117 L315 111 L315 104 L310 93 L294 67 L290 58 L285 51 L262 9 L256 3 L252 1 Z M67 0 L56 5 L51 12 L46 23 L42 28 L20 69 L7 90 L1 102 L1 107 L0 108 L2 116 L10 124 L13 125 L46 125 L49 127 L50 144 L55 165 L64 186 L84 221 L90 237 L92 247 L92 266 L87 285 L74 309 L57 332 L47 348 L39 364 L32 391 L32 417 L33 418 L34 428 L37 439 L47 461 L56 475 L65 486 L75 491 L85 491 L93 487 L98 482 L101 475 L101 462 L98 456 L84 437 L78 423 L76 415 L76 393 L80 381 L88 365 L113 329 L126 305 L134 280 L135 264 L136 263 L135 241 L130 219 L114 185 L99 159 L93 141 L92 127 L96 125 L127 125 L131 123 L138 115 L139 103 L86 8 L81 3 L77 1 Z"/>',
   wifi: "<path d=\"M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8 16a6 6 0 0 1 8 0\"/><circle class=\"k\" cx=\"12\" cy=\"20\" r=\"1\"/>",
@@ -622,10 +648,21 @@ const UI = {
     if (/^\d+(\.\d+)?$/.test(t)) { const m = Math.round(Number(t)); return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); }
     return raw ?? "";
   },
+  /* The stored Companion charging target as it acts: 0 (off), 1–99 (including a value saved by an older version),
+     or 100 (full, never an early stop). A new save still uses 0 or 50–100 in steps of 5. */
+  chargeTargetValue(raw) {
+    const v = Number(raw);
+    return Number.isFinite(v) && Number.isInteger(v) && v >= 0 && v <= 100 ? v : 0;
+  },
+  /* True for a working limit that the old range allowed but a new save refuses (45, 77, 97, …). */
+  chargeTargetLegacy(raw) {
+    const v = UI.chargeTargetValue(raw);
+    return v > 0 && v < 100 && (v < 50 || v % 5 !== 0);
+  },
   /* Charging target (advisory). Returns the goal, whether it is already reached and, while charging, an estimated time to reach it. The estimate assumes the car's remaining time runs to 100 % at a steady rate; charging slows near the top, so it is never a promise. Null when no goal is set. */
   chargeTarget(battery, charging, remaining, target, now = Date.now()) {
-    const goal = Number(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
-    if (!Number.isFinite(goal) || goal < 50 || goal > 100 || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
+    const goal = UI.chargeTargetValue(target), pct = Number(battery), m = /^(\d+):(\d{1,2})/.exec(String(UI.leftHm(remaining) || ""));
+    if (!goal || battery === null || battery === undefined || !Number.isFinite(pct)) return null;
     const level = Math.min(100, Math.max(0, pct)), reached = level >= goal;
     let eta = null;
     if (charging && !reached && level < 100 && m) {
@@ -740,7 +777,7 @@ const NFX = {
   top: { w: 750, h: 750 }
 };
 const nfxGround = (kind, href) => {
-  const g = NFX[kind], p = "nf-" + kind, u = esc(href), W = g.w, H = g.h;
+  const g = NFX[kind], p = "nf-" + kind, u = esc(layerAsset(href)), W = g.w, H = g.h;
   const sh = `<filter id="${p}-sh" x="-15%" y="-25%" width="130%" height="170%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.7 0"/><feGaussianBlur stdDeviation="${kind === "top" ? 9 : 4.5}"/></filter>`;
   if (kind === "top") return `<svg class="nfx nfx-g nfx-top" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><defs>${sh}<filter id="${p}-sh2" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2 0"/><feGaussianBlur stdDeviation="3"/></filter></defs><image class="nf-sh" href="${u}" width="${W}" height="${H}" preserveAspectRatio="none" filter="url(#${p}-sh)"/><image class="nf-sh2" href="${u}" width="${W}" height="${H}" preserveAspectRatio="none" filter="url(#${p}-sh2)"/></svg>`;
   const [ox, oy] = g.o, k = g.k, D = 70, ang = Math.round(Math.atan(k) * 1800 / Math.PI) / 10;
@@ -762,7 +799,7 @@ const nfxGround = (kind, href) => {
 };
 const nfxLight = (kind, href) => {
   const g = NFX[kind]; if (!g || kind === "top") return "";
-  const p = "nl-" + kind, u = esc(href);
+  const p = "nl-" + kind, u = esc(layerAsset(href));
   return `<svg class="nfx nfx-l" viewBox="0 0 ${g.w} ${g.h}" preserveAspectRatio="none" aria-hidden="true"><defs><filter id="${p}-rim" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feMorphology in="SourceAlpha" operator="erode" radius="3" result="in"/><feComposite in="SourceAlpha" in2="in" operator="out" result="edge"/><feGaussianBlur in="edge" stdDeviation="1.6" result="e"/><feFlood class="nl-c1" result="c1"/><feComposite in="c1" in2="e" operator="in"/></filter><linearGradient id="${p}-gd" x1="0" y1="0" x2="1" y2="0"><stop offset="0" class="nl-s1"/><stop offset=".45" stop-opacity="0" class="nl-s1"/><stop offset=".6" stop-opacity="0" class="nl-s2"/><stop offset="1" class="nl-s2"/></linearGradient><mask id="${p}-m" maskUnits="userSpaceOnUse" x="0" y="0" width="${g.w}" height="${g.h}"><image href="${u}" width="${g.w}" height="${g.h}" preserveAspectRatio="none" filter="url(#${p}-wh)"/></mask><filter id="${p}-wh" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/></filter></defs><rect class="nl-wash" width="${g.w}" height="${g.h}" fill="url(#${p}-gd)" mask="url(#${p}-m)"/></svg>`;
 };
 /* English source keys; secondary translations load from lang/<code>.js. */
@@ -777,7 +814,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261208-05`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261213-02`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -967,6 +1004,240 @@ const OTHER_KEYS = [
   ...["front_left", "front_right", "rear_left", "rear_right"].flatMap((p) => [`sensor.${p}_tire_pressure`]),
   ...["front_left", "front_right"].flatMap((p) => [`number.${p}_seat_heating_level`, `number.${p}_seat_ventilation_level`]),
 ];
+/* ───────────────────────── Vehicle location model ─────────────────────────
+ * One model for every surface: the Embedded section, the Expandable row, the Popup Quick Action, the shared window
+ * and the Control Center. It reads one Home Assistant device_tracker, checks the coordinates, resolves the Home
+ * Assistant zone and says how old the reading is. It never renders, never polls, never stores and never sends
+ * anything. The coordinates stay in the browser: no request, no log line, no file.
+ * A missing, unknown or unavailable reading is a normal state, not an error. */
+const LOCATION_MODES = ["embed", "expand", "popup", "hero"];
+/* One zoom for every surface (the map card's default_zoom and the engine's own zoom). 15 showed about 1.3 km across
+ * the 348 px hero, so a street name was unreadable; 16 shows about 650 m and keeps the car in its context. The modal is
+ * large enough for 16 as well, so a marker never jumps when the window opens. */
+const LOCATION_ZOOM = 16;
+const LOCATION_EARTH_R = 6371000;
+const LOCATION_ZONE_CACHE = new WeakMap();
+
+/* The chosen display mode; Expandable is the default. */
+function locMode(c) { return c && LOCATION_MODES.includes(c.location_mode) ? c.location_mode : "expand"; }
+
+/* A number or null. Zero is a real value: it is never treated as "missing". */
+function locNum(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/* The coordinate pair, only when both values are finite and inside the allowed range. A valid zero stays valid. */
+function locCoord(lat, lon) {
+  const a = locNum(lat), b = locNum(lon);
+  if (a === null || b === null || a < -90 || a > 90 || b < -180 || b > 180) return null;
+  return { lat: a, lon: b };
+}
+
+/* Home Assistant reports a zone as its name turned into a key (slugify: lower case, runs of anything else become
+ * one underscore). zone.home keeps that key when its friendly name is renamed, so both are kept and compared. */
+function locSlug(value) {
+  return String(value || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+/* For a zone or an entity icon: Material Design icons only (what the Home Assistant phone apps can draw). */
+function locIcon(value, fallback) { const v = String(value || "").trim(); return /^mdi:[a-z0-9-]{1,80}$/.test(v) ? v : fallback; }
+
+/* Trackers that are never the car: another person, a phone, a watch or a tablet. */
+const LOCATION_FOREIGN = /(phone|person|owner|user|watch|tablet|ipad|iphone|android|pixel|galaxy|spouse|family)/i;
+
+/* Automatic discovery: a device_tracker of the same Home Assistant device as the car, or one with the vehicle
+ * prefix. Several equally good candidates mean "ask the user": the card never guesses a tracker. */
+function locEntityAuto(hass, c) {
+  const reg = hass && hass.entities, states = (hass && hass.states) || {};
+  if (!reg || !c) return "";
+  const devices = new Set();
+  for (const key of ["lock.doors", "sensor.battery_level", "sensor.remaining_range"]) {
+    const id = typeof resolveId === "function" ? resolveId(hass, c, key) : "";
+    const dev = id && reg[id] && reg[id].device_id;
+    if (dev) devices.add(dev);
+  }
+  const prefix = (typeof effPrefix === "function" ? effPrefix(hass, c) : "") || c.prefix || "";
+  const named = prefix ? `device_tracker.${prefix}_` : "";
+  const rows = [];
+  for (const [id, entry] of Object.entries(reg)) {
+    if (!id.startsWith("device_tracker.") || !entry || entry.disabled_by || entry.hidden_by) continue;
+    const sameDevice = !!entry.device_id && devices.has(entry.device_id), sameName = !!named && id.startsWith(named);
+    if (!sameDevice && !sameName) continue;
+    if (["mobile_app", "person"].includes(String(entry.platform || ""))) continue;
+    const attrs = (states[id] && states[id].attributes) || {};
+    const name = String(entry.name || attrs.friendly_name || id);
+    if (LOCATION_FOREIGN.test(name) || LOCATION_FOREIGN.test(id)) continue;
+    rows.push({ id, score: (sameDevice ? 2 : 0) + (sameName ? 2 : 0) + (attrs.latitude !== undefined && attrs.longitude !== undefined ? 1 : 0) });
+  }
+  if (!rows.length) return "";
+  rows.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  /* Two equally good trackers: the choice is ambiguous, so discovery offers nothing and the user picks one. */
+  if (rows.length > 1 && rows[1].score === rows[0].score) return "";
+  return rows[0].id;
+}
+
+/* The entity in use: the one the user chose, otherwise the discovered one. */
+function locEntity(hass, c) {
+  const manual = String((c && c.location_entity) || "").trim();
+  return manual || locEntityAuto(hass, c);
+}
+
+/* Every zone of the home, with its coordinates, radius, name, icon and passive flag. */
+function locZones(hass) {
+  const states = (hass && hass.states) || null;
+  if (!states) return [];
+  const hit = LOCATION_ZONE_CACHE.get(states);
+  if (hit) return hit;
+  const out = [];
+  for (const [id, st] of Object.entries(states)) {
+    if (!id.startsWith("zone.")) continue;
+    const a = (st && st.attributes) || {}, at = locCoord(a.latitude, a.longitude);
+    if (!at) continue;
+    const radius = locNum(a.radius);
+    const name = String(a.friendly_name || id.slice(5));
+    out.push({
+      id, slug: id.slice(5), name, keys: [id.slice(5).toLowerCase(), locSlug(name), name.toLowerCase()],
+      icon: locIcon(a.icon, ""), radius: radius !== null && radius >= 0 ? radius : 100,
+      passive: a.passive === true, lat: at.lat, lon: at.lon,
+    });
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id));
+  LOCATION_ZONE_CACHE.set(states, out);
+  return out;
+}
+
+/* Distance in metres between two points (the same great-circle rule Home Assistant uses for zones). */
+function locDistance(a, b) {
+  const rad = (d) => (d * Math.PI) / 180, dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * LOCATION_EARTH_R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/* The home zone of Home Assistant (`zone.home`), when it has coordinates: the map's place of last resort.
+ * It is never a vehicle position and never a zone the tracker reported; it only lets the map draw something
+ * while the car has no fix. No home zone means no stand-in.
+ */
+function locHome(zones) { return (zones || []).find((z) => z.slug === "home") || null; }
+
+/* The zone around a coordinate: the smallest one that contains it, then the name, so the answer is stable.
+ * Active zones win; a passive zone is used only when no active zone contains the point. */
+function locZoneAt(zones, coord) {
+  if (!coord || !zones || !zones.length) return null;
+  const inside = zones.filter((z) => locDistance(coord, z) <= z.radius);
+  if (!inside.length) return null;
+  const active = inside.filter((z) => !z.passive);
+  const pool = active.length ? active : inside;
+  pool.sort((a, b) => a.radius - b.radius || a.id.localeCompare(b.id));
+  return pool[0];
+}
+
+/* The zone a tracker reports (Home Assistant puts the zone's key in the state, or "not_home" outside every zone).
+ * The tracker's own state is authoritative: when it names a zone, that zone wins over a coordinate match, exactly
+ * as it does in Home Assistant, so the two never disagree on screen. */
+function locZoneNamed(zones, value) {
+  const key = String(value || "").trim().toLowerCase();
+  if (!key || ["unknown", "unavailable", "not_home", ""].includes(key)) return null;
+  const bare = key.startsWith("zone.") ? key.slice(5) : key;
+  return zones.find((z) => z.keys.includes(bare) || z.keys.includes(key)) || null;
+}
+
+/* The reading. `last` is the in-memory last known fix of this card (never written anywhere).
+ * status: off (not enabled) · none (no entity) · missing (entity gone) · unavailable · unknown ·
+ *         invalid (no usable coordinate pair) · ok (a real position) */
+function locRead(hass, c, last) {
+  const mode = locMode(c), hide = !(c && c.location_hide === false);
+  const model = { configured: !!(c && c.location_on), mode, hide, entity: "", status: "off", coord: null, zone: null, home: null, mapped: false,
+    accuracy: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null };
+  if (!model.configured) return model;
+  const entity = locEntity(hass, c);
+  model.entity = entity;
+  if (!entity) return { ...model, status: "none" };
+  /* The home zone is read for every state: a tracker without a fix still gets a real map surface, and the
+   * section never shows an empty box where the map should be. */
+  const zones = locZones(hass), home = locHome(zones);
+  const st = hass && hass.states && hass.states[entity];
+  if (!st) return { ...model, status: "missing", home, lastKnown: locLastKnown(last, entity) };
+  const state = String(st.state || "").toLowerCase(), a = st.attributes || {};
+  const coord = locCoord(a.latitude, a.longitude);
+  const accuracy = locNum(a.gps_accuracy);
+  const observed = [a.last_seen, a.last_reported, a.gps_updated].map((v) => Date.parse(v)).find((t) => Number.isFinite(t));
+  const base = { ...model, home, accuracy: accuracy !== null && accuracy >= 0 ? accuracy : null,
+    updated: Date.parse(st.last_updated) ? st.last_updated : null, observed: observed ? new Date(observed).toISOString() : null };
+  if (state === "unavailable") {
+    /* A zone name as the state is still a real reading: Home Assistant keeps it until the tracker reports again. */
+    const zone = locZoneNamed(zones, state);
+    return { ...base, status: "unavailable", zone, lastKnown: locLastKnown(last, entity) };
+  }
+  if (state === "unknown") return { ...base, status: "unknown", lastKnown: locLastKnown(last, entity) };
+  /* The tracker's own state comes first: it is what Home Assistant shows everywhere else.
+   * `not_home` is Home Assistant's own answer (the car is outside every zone), so the coordinates only place the
+   * marker; they never turn Away into a zone the tracker did not report. A state that names no zone but is not
+   * `not_home` (a place name from another integration) is the one case where the coordinates answer instead. */
+  const reported = locZoneNamed(zones, state);
+  const zone = reported || (state === "not_home" ? null : locZoneAt(zones, coord));
+  if (!coord && !zone) return { ...base, status: "invalid" };
+  return { ...base, status: "ok", coord, zone, mapped: !!coord };
+}
+
+/* The last known fix of this session only: nothing is written to disk, so a restart never invents a position. */
+function locLastKnown(last, entity) {
+  if (!last || last.entity !== entity || !last.coord) return null;
+  return { coord: last.coord, at: last.at || null };
+}
+
+/* "just now", "5 min ago", "2 h ago", "3 d ago" from a moment in milliseconds. */
+function locAgo(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const min = Math.round(ms / 60000);
+  if (min < 1) return T("just now");
+  if (min < 60) return T("{0} min ago", min);
+  if (min < 1440) return T("{0} h ago", Math.floor(min / 60));
+  return T("{0} d ago", Math.floor(min / 1440));
+}
+
+/* What every surface shows: the name, the icon, the tone and the small second line.
+ * Unknown, unavailable and missing readings never look like a position. */
+function locView(m, now) {
+  const at = now || Date.now();
+  if (m.configured && m.status === "ok") {
+    const zone = m.zone;
+    const when = m.observed || m.updated, age = when ? at - Date.parse(when) : NaN;
+    const fresh = Number.isFinite(age) ? locAgo(age) : "";
+    return {
+      text: zone ? zone.name : T("Away"),
+      icon: locIcon(zone && zone.icon, "pin"),
+      sub: m.mapped ? T("GPS available") : T("Map shows your home zone"), live: true, zone: !!zone, tone: "",
+    };
+  }
+  if (m.configured && m.lastKnown) {
+    return { text: T("Last known location"), icon: "pin", sub: T("Last reported location"), live: false, zone: false, tone: "" };
+  }
+  const text = m.status === "missing" ? T("Entity not found") : T("Location not available");
+  return { text, icon: "pin", sub: m.status === "none" ? T("Choose a location entity") : T("Waiting for vehicle GPS data"), live: false, zone: false, tone: "muted" };
+}
+
+/* A short key for the card's own render signature. Coordinates are hashed: the card never keeps them as text. */
+function locSig(hass, c) {
+  if (!c || !c.location_on) return "-";
+  const m = locRead(hass, c);
+  return [m.status, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy].join("|");
+}
+
+/* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
+function locAction(hass, c) {
+  if (!c || !c.location_on || locMode(c) !== "popup") return false;
+  const m = locRead(hass, c);
+  return m.status === "ok" || c.location_hide === false;
+}
+
+/* The Popup Quick Action follows the same model as the map and the window. It never sends a command. */
+function locActionView(hass, c) {
+  const m = locRead(hass, c);
+  const v = locView(m);
+  return { icon: m.status === "ok" ? v.icon : "pin", text: v.text, ok: m.status === "ok" };
+}
 const TIRES = [ // bx/by: value box centre on the top-view image (%); tx/ty: wheel position on it (%)
   { id: "front_left", bx: 17, by: 26, tx: 34.5, ty: 26, name: "Front left" },
   { id: "front_right", bx: 83, by: 26, tx: 65.5, ty: 26, name: "Front right" },
@@ -1076,11 +1347,11 @@ ha-icon.i { --mdc-icon-size: var(--is, 20px); width: var(--is, 20px); height: va
 /* switches, segments, tabs and press feedback: source/companion-shared.css */
 `;
 /* Shared interface rules from source/companion-shared.css (written by scripts/build-tokens.cjs). */
-const SHARED_CSS = /*ui:begin*/":where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:#fff!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:checked{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\ninput.sw:checked::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}"/*ui:end*/;
+const SHARED_CSS = /*ui:begin*/":where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}"/*ui:end*/;
 const VARS = `
-  --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: 52,211,153; --ds-fu: 52,211,153;
-  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:22%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,22%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
-  --ds-fg: var(--primary-text-color, #fff); --ds-fg2: rgba(255,255,255,.72); --ds-fg2: color-mix(in srgb, var(--primary-text-color, #fff) 72%, transparent);
+  --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: var(--ds-ok); --ds-fu: var(--ds-ok);
+  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-parked:light-dark(#8793a1,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#8b949e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
+  --ds-fg: var(--primary-text-color, #fff); --ds-fg2: color-mix(in srgb, var(--primary-text-color, #fff) 72%, transparent);
   --ds-line: rgba(var(--rgb-primary-text-color, 255,255,255), .12); --ds-soft: rgba(var(--rgb-primary-text-color, 255,255,255), .06);
   --ds-card: var(--ha-card-background, var(--card-background-color, #202226));
 `;
@@ -1335,6 +1606,121 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 @keyframes ds-d3 { 0%,31% { background:rgb(var(--ds-ac)); } 33.3%,100% { background:rgba(255,255,255,.28); } }
 @media (prefers-reduced-motion: reduce) { .status .rf { animation:none; } .status .rf:not(:first-child), .status .rd { display:none; } }
 
+/* Vehicle location: the Ambient Map (Embedded), the Location Strip (Expandable), the Hero Map view and the card's
+ * framing of the shared window (source/companion-location.js). The window carries its own rules with its markup, so
+ * the same window renders in the card and in the Control Center from one source; only the card's own surface is here.
+ * No colours of its own: every tone is a design token or a Home Assistant theme colour, so light and dark follow. */
+.locsec { position:relative; display:block; min-width:0; padding:0; border:0; background:none; }
+.locsec[hidden] { display:none; }
+.loc-note { display:grid; place-items:center; gap:2px; margin:0; min-height:96px; padding:12px; border-radius:var(--ds-tr); background:var(--ds-soft); color:var(--ds-fg2); font-size:13px; text-align:center; }
+
+/* Shared small parts */
+.loc-ic { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:11px; background:color-mix(in srgb, var(--card-background-color) 70%, transparent); color:rgb(var(--ds-info)); }
+.loc-ic ha-icon { --mdc-icon-size:19px; width:19px; height:19px; }
+.locsec.muted .loc-ic { color:var(--ds-fg2); }
+.loc-tx { display:flex; flex-direction:column; gap:1px; min-width:0; flex:1; text-align:start; }
+.loc-tx b { font-size:16px; font-weight:700; line-height:1.2; overflow-wrap:anywhere; }
+.loc-tx small { font-size:11.5px; color:var(--ds-fg2); overflow-wrap:anywhere; }
+.loc-tx small:empty { display:none; }
+
+/* ── Embedded: the Ambient Map ──
+ * The native map is the surface; a soft gradient in the card's own colour makes the text readable on light and on dark
+ * tiles. It stays at the top and the bottom edges, so most of the preview is undimmed. There is no border, no shadow
+ * and no nested card, so the map blends into the vehicle card. */
+.locamb { position:relative; height:140px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); isolation:isolate; }
+.locamb > .loc-map { position:absolute; inset:0; height:auto; border-radius:0; }
+.locamb-g { position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 46%, transparent) 0%, transparent 22%),
+    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 92%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 60%, transparent) 24%, transparent 48%); }
+.locamb-b { position:absolute; left:0; right:0; bottom:0; z-index:2; display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; padding:0 12px 12px; border:0; background:none; color:var(--primary-text-color); font:inherit; text-align:start; cursor:pointer; }
+.locamb-b:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
+.locamb-k { flex-basis:100%; font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:var(--ds-fg2); }
+.locamb-c { flex-basis:100%; margin:0; font-size:11px; color:var(--ds-fg2); }
+.locamb-c:empty, .locamb-c[hidden] { display:none; }
+
+/* ── Expandable: the Location Strip ──
+ * A compact row on the card's own surface, about 68 px high. The map is created only when the row opens. */
+.loc-strip-w { display:flex; flex-direction:column; min-width:0; }
+.loc-strip { display:flex; align-items:center; gap:10px; width:100%; min-height:68px; padding:0 12px; box-sizing:border-box; border:0; border-radius:var(--ds-tr); background:var(--ds-soft); color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.loc-strip:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:-2px; }
+.loc-strip:hover { background:color-mix(in srgb, var(--ds-soft) 70%, var(--card-background-color)); }
+.loc-chev { flex:none; width:9px; height:9px; margin:0 6px 3px 2px; border-right:2px solid currentColor; border-bottom:2px solid currentColor; transform:rotate(45deg); opacity:.65; transition:transform .2s ease; }
+.loc-strip[aria-expanded="true"] .loc-chev { transform:rotate(225deg); margin-bottom:-2px; }
+.loc-body { display:flex; flex-direction:column; min-width:0; margin-top:6px; overflow:hidden; border-radius:var(--ds-tr); background:var(--ds-soft); }
+.loc-body .loc-map { border-radius:0; }
+.loc-body .loc-go.wide { margin-top:0; height:40px; border:0; border-top:1px solid var(--ds-line); border-radius:0; background:transparent; }
+.loc-cap { margin:0; padding:6px 2px 0; font-size:11.5px; color:var(--ds-fg2); text-align:center; }
+.loc-cap[hidden] { display:none; }
+.loc-go { display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0; border:1px solid var(--ds-line); border-radius:10px; background:none; color:var(--ds-fg2); cursor:pointer; }
+.loc-go ha-icon { --mdc-icon-size:18px; width:18px; height:18px; }
+.loc-go.wide { display:flex; align-items:center; justify-content:center; gap:6px; width:100%; height:36px; margin-top:8px; font:inherit; font-size:12.5px; border-radius:var(--ds-tr); }
+.loc-go:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:2px; }
+
+/* ── One map surface ──
+ * The native engine fills its box; the fallback card is stripped of its frame with Home Assistant's own card
+ * variables, so no shadow DOM is touched. */
+.loc-map { position:relative; width:100%; height:200px; overflow:hidden; border-radius:14px; background:var(--ds-soft); }
+.loc-map > * { display:block; width:100%; height:100%; }
+.loc-map > ha-map { display:block; width:100%; height:100%; border:0; border-radius:inherit; background:transparent; }
+.loc-map > hui-map-card, .loc-map > ha-map-card { --ha-card-border-width:0; --ha-card-border-radius:0; --ha-card-border-color:transparent; --ha-card-box-shadow:none; --ha-card-background:transparent; }
+/* The Appearance Studio's stand-in: no map tiles are requested for a synthetic position. */
+.loc-map-demo { display:grid; place-items:center; background:repeating-linear-gradient(45deg, var(--ds-soft), var(--ds-soft) 10px, transparent 10px, transparent 20px); }
+.loc-map-tag { display:inline-flex; align-items:center; min-height:28px; padding:0 10px; border:1px dashed var(--ds-line); border-radius:999px; background:var(--card-background-color); color:var(--ds-fg2); font-size:11.5px; font-weight:600; }
+
+/* ── Hero Map: the vehicle area shows the map instead of the vehicle ──
+ * The hero keeps its size. The vehicle layers and the status lines fade out, the map fades in over the same box.
+ * Map View has one overlay system only: the map, its own localized edge fades and the two lines of text. The hero's
+ * decorative shades are hidden, because they sit above the map (z-index 5) and dimmed it and its text. */
+.hmap { position:absolute; inset:0; z-index:2; overflow:hidden; opacity:0; pointer-events:none; background:var(--card-background-color); transition:opacity .24s ease; }
+.hero[data-hmap="1"] .hmap { opacity:1; pointer-events:auto; }
+.hmap[hidden] { display:none; }
+.hmap-map { position:absolute; inset:0; background:var(--card-background-color); }
+/* A map that is loading or unavailable keeps the hero's size and gets a neutral surface of its own: one compact line,
+   never the vehicle's blue artwork behind disconnected words. */
+.hmap .loc-nomap { position:absolute; inset:0; display:grid; place-items:center; margin:0; min-height:0; padding:16px 18px; border-radius:0; background:var(--ds-soft); color:var(--ds-fg2); font-size:13px; text-align:center; }
+.hmap-map > * { display:block; width:100%; height:100%; }
+.hmap-map > ha-map { border:0; border-radius:inherit; background:transparent; }
+.hmap-map > hui-map-card, .hmap-map > ha-map-card { --ha-card-border-width:0; --ha-card-border-radius:0; --ha-card-border-color:transparent; --ha-card-box-shadow:none; --ha-card-background:transparent; }
+/* One coherent overlay: a short fade under the header and a localized fade behind the location text. Nothing covers
+   the middle of the map, the native zoom control (top left) or the attribution (bottom right). */
+.hmap-veil { position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(to bottom, color-mix(in srgb, var(--card-background-color) 62%, transparent) 0%, transparent 24%),
+    linear-gradient(to top, color-mix(in srgb, var(--card-background-color) 94%, transparent) 0%, color-mix(in srgb, var(--card-background-color) 82%, transparent) 32%, transparent 52%); }
+.hmap-info { position:absolute; left:18px; right:62px; bottom:14px; z-index:4; display:grid; gap:2px; color:var(--primary-text-color); }
+/* The label sits over map tiles: the primary token, slightly soft, stays readable on light and on dark tiles. */
+.hmap-k { font-size:10px; letter-spacing:.16em; text-transform:uppercase; font-weight:800; color:color-mix(in srgb, var(--primary-text-color) 82%, transparent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hmap-info b { font-size:clamp(18px, 4.8vw, 22px); font-weight:750; line-height:1.15; overflow-wrap:anywhere; }
+.hmap.muted .hmap-info b { font-size:clamp(16px, 4.2vw, 19px); font-weight:650; }
+.hmap-info small { font-size:12px; line-height:1.35; color:var(--ds-fg2); overflow-wrap:anywhere; }
+.hmap-info small:empty { display:none; }
+.hmap-open { position:absolute; right:14px; bottom:14px; z-index:4; display:grid; place-items:center; width:34px; height:34px; padding:0; white-space:nowrap; border:1px solid var(--ds-line); border-radius:999px; background:color-mix(in srgb, var(--card-background-color) 82%, transparent); color:var(--primary-text-color); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+.hmap-open ha-icon { --mdc-icon-size:16px; width:16px; height:16px; }
+/* The toolbar switch reads as selected while Map View is on: the same subtle green the card uses for an active state. */
+.hero .meta .rfs.locbtn.on { background: rgba(var(--ds-ok), .26) !important; border:1px solid rgba(var(--ds-ok), .55) !important; color: rgb(var(--ds-ok)); }
+.hmap-open:focus-visible { outline:2px solid rgb(var(--ds-info)); outline-offset:2px; }
+/* Every vehicle and decoration layer leaves Map View: the shades and the sky would darken the native map, and the
+   settings action would share the bottom-right slot with the Expand Map action. visibility (not just opacity) also
+   takes the hidden action out of the tab order and out of the pointer path. The title goes too: the native zoom
+   control sits in the top-left corner, and a white title over a bright map has no contrast. */
+.hero[data-hmap="1"] .hbox, .hero[data-hmap="1"] .status, .hero[data-hmap="1"] .tells, .hero[data-hmap="1"] .fxs,
+.hero[data-hmap="1"] .shade-left, .hero[data-hmap="1"] .shade-top, .hero[data-hmap="1"] .shade-bot,
+.hero[data-hmap="1"] .sky, .hero[data-hmap="1"] .fx, .hero[data-hmap="1"] .title, .hero[data-hmap="1"] .plate { visibility:hidden; opacity:0; }
+.hero[data-hmap="1"] .foot { display:none; }
+.hero[data-hmap="1"] .total { display:none; }
+@media (prefers-reduced-motion: reduce) { .hmap { transition:none; } .loc-chev { transition:none; } }
+@media (max-width: 380px) {
+  .meta .rfs { width:28px; height:28px; }
+  .locamb { height:124px; }
+  .loc-map { height:170px; }
+  .hmap-info b { font-size:19px; }
+}
+
+/* ── The shared window in the card's own box ──
+ * The map is the surface, so the box gives it every pixel: no padding, no gap, no separate card around it. */
+.box.loc { padding:0; gap:0; }
+.box.loc.wide { max-width:720px; }
+/* A section on the card follows the same width and edges as the other sections. */
+ha-card[data-pad="none"] > .locsec { margin-inline:3px; }
 /* Temperature / battery tiles */
 .stats { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .t2 { position:relative; overflow:hidden; min-height:118px; padding: 10px 14px 12px; border-radius: var(--ds-tr); background: var(--ds-soft); border:1px solid var(--ds-line); text-align:left; color: var(--ds-fg); }
@@ -1353,7 +1739,7 @@ ha-card[data-pfx="neon"] .act .ring { display:none; } ha-card[data-pfx="neon"] .
 .t2.tempc .ts b { font-size: 24px; line-height: 1.05; } /* inside temperature value only */
 /* The title is a .tt, the same class as the 30 px icons, which gave the title a 30 px box: 14 px of empty space under the word. The title now sizes to its text, and the first line sits 6 px below it. */
 .t2.tempc .tt, .t2.batt .tt { width:auto; height:auto; } .t2.tempc .ts, .t2.batt .ts { margin-top: 6px; }
-.t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
+.t2w:has(> .cpb) > .t2.batt .tt, .t2w:has(> .cpb) > .t2.batt .lg { margin-right:28px; } .t2w:has(> .cpb + .cpl) > .t2.batt .tt { margin-right:64px; } /* the plan button sits in the top-right corner: keep the title and range rows out of its column */
 .t2.batt .lg:not(.hv) { margin-top:7px; gap:.4px; } .t2.batt .lg span { line-height:1; } /* the two range rows share the Temperature tile's lines: 7 px puts "115" on the "Inside" line (both tops at the same y), and the .4 px gap puts "492" on the 22 °C line, so the two rows are as far apart as Inside and 22 °C (measured at 390 px: 14.9 px both sides) */
 .t2 .ts.chg, .t2 .ts.chg b { color: rgb(var(--ds-ac)); } .t2.batt .ts { max-width: 58%; } .t2 .ts .sub { font-size: 12px; color: var(--ds-fg2); }
 /* "Charging now" ↔ time remaining: fast upward scroll with blur (6 s cycle, ~2.5 s rest). --d keeps the phase the same when the tile is rebuilt. */
@@ -1399,12 +1785,12 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .t2 .ts.chg.cap-b { margin:0; max-width:none; padding:2px 10px; border-radius:999px; background: rgba(var(--ds-ac), .15); border:1px solid rgba(var(--ds-ac), .22); font-size:11px; } .t2 .ts.chg.cap-b b { font-size:11px; }
 .cap-g { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; } .cap-g.one { grid-template-columns:minmax(0,1fr); }
 .cap-c { background: rgba(0,0,0,.22); border:1px solid var(--ds-line); border-radius:16px; padding:9px 10px; display:flex; flex-direction:column; gap:6px; min-width:0; }
-.cap-r { display:flex; justify-content:space-between; align-items:center; gap:4px; font-size:11.5px; } .cap-l { display:flex; align-items:center; gap:4px; color: var(--ds-fg2); font-weight:500; min-width:0; } .cap-l .i { --is:13px; color: rgb(var(--cc)); }
-.cap-p { color: rgb(var(--cc)); font-size:13px; font-weight:700; }
+.cap-r { display:flex; justify-content:space-between; align-items:center; gap:4px; font-size:11.5px; } .cap-l { display:flex; align-items:center; gap:4px; color: var(--ds-fg2); font-weight:500; min-width:0; } .cap-l .i { --is:13px; color: rgb(var(--ds-ac)); }
+.cap-p { color: rgb(var(--ds-ac)); font-size:13px; font-weight:700; }
 .cap-v { display:flex; align-items:baseline; gap:4px; } .cap-v b { font-size:clamp(17px, 7cqw, 22px); font-weight:700; color: var(--ds-fg); letter-spacing:-.02em; line-height:1; } .cap-v small { font-size:11px; color: var(--ds-fg2); }
 .cap-t { position:relative; height:6px; border-radius:3px; background: var(--ds-line); overflow:hidden; }
-.cap-t i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; background: rgb(var(--cc)); transition: width .8s ease; }
-.cap-t .fg { right:0; opacity:.28; } .cap-t .fp { width:16%; left:var(--fs); box-shadow:0 0 6px rgba(var(--cc), .9); transition:none; animation: ds-capflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
+.cap-t i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; background: rgb(var(--ds-ac)); transition: width .8s ease; }
+.cap-t .fg { right:0; opacity:.28; } .cap-t .fp { width:16%; left:var(--fs); box-shadow:0 0 6px rgba(var(--ds-ac), .9); transition:none; animation: ds-capflow 2.4s cubic-bezier(.45,.05,.55,.95) infinite, ds-chgfade 2.4s linear infinite; }
 @keyframes ds-capflow { from { left:var(--fs); } to { left:var(--fe); } }
 .cap-f { display:flex; justify-content:space-between; font-size:11.5px; color: var(--ds-fg2); padding:0 2px; } .cap-f b { color: var(--ds-fg); font-weight:600; }
 @container (max-width: 249px) { .cap-w { display:none; } }
@@ -1509,13 +1895,13 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .pbv small { font-size:16px; margin:3px 0 0 3px; letter-spacing:0; }
 .ptr { position:relative; height:30px; margin-top:4px; }
 .ptr input { -webkit-appearance:none; appearance:none; position:absolute; inset:0; width:100%; height:100%; margin:0; background:transparent; cursor:pointer; touch-action:pan-y; }
-.ptr::before { content:""; position:absolute; left:0; right:0; top:12px; height:6px; border-radius:6px; background: linear-gradient(90deg, #38bdf8, #5bd68a 45%, #fb923c, #ef4444); pointer-events:none; }
+.ptr::before { content:""; position:absolute; left:0; right:0; top:12px; height:6px; border-radius:6px; background: linear-gradient(90deg, rgb(var(--ds-info)), rgb(var(--pc-charge)) 45%, rgb(var(--pc-heat)), rgb(var(--ds-bad))); pointer-events:none; }
 .ptr input::-webkit-slider-runnable-track { height:30px; background:transparent; }
 .ptr input::-moz-range-track { height:30px; background:transparent; }
 .ptr input::-webkit-slider-thumb { -webkit-appearance:none; width:26px; height:26px; margin-top:2px; border-radius:50%; background:#fff; border:5px solid rgb(var(--ds-info)); box-sizing:border-box; box-shadow:0 2px 10px rgba(0,0,0,.5); }
 .ptr input::-moz-range-thumb { width:26px; height:26px; border-radius:50%; background:#fff; border:5px solid rgb(var(--ds-info)); box-sizing:border-box; box-shadow:0 2px 10px rgba(0,0,0,.5); }
-.pk.cold .ptr input::-webkit-slider-thumb { border-color: rgb(56,189,248); } .pk.hot .ptr input::-webkit-slider-thumb { border-color: rgb(251,146,60); }
-.pk.cold .ptr input::-moz-range-thumb { border-color: rgb(56,189,248); } .pk.hot .ptr input::-moz-range-thumb { border-color: rgb(251,146,60); }
+.pk.cold .ptr input::-webkit-slider-thumb { border-color: rgb(var(--ds-info)); } .pk.hot .ptr input::-webkit-slider-thumb { border-color: rgb(var(--pc-heat)); }
+.pk.cold .ptr input::-moz-range-thumb { border-color: rgb(var(--ds-info)); } .pk.hot .ptr input::-moz-range-thumb { border-color: rgb(var(--pc-heat)); }
 .ptk { display:flex; justify-content:space-between; margin-top:2px; font-size:11px; color: var(--ds-fg2); }
 .pk .pt { text-align:center; font-size:12px; color: var(--ds-fg2); }
 .pk .pw { position:relative; height:60px; overflow:hidden; }
@@ -1532,7 +1918,7 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .pk .pc { position:absolute; left:50%; bottom:0; width:28px; height:3px; transform:translateX(-50%); border-radius:3px; background: rgb(var(--ds-info)); pointer-events:none; }
 .pk .pf { position:absolute; top:0; bottom:0; width:56px; z-index:2; pointer-events:none; }
 .pk .pf.l { left:0; background: linear-gradient(to right, var(--pkbg), transparent); } .pk .pf.r { right:0; background: linear-gradient(to left, var(--pkbg), transparent); }
-.pk.cold .pc { background: rgb(56,189,248); } .pk.hot .pc { background: rgb(251,146,60); }
+.pk.cold .pc { background: rgb(var(--ds-info)); } .pk.hot .pc { background: rgb(var(--pc-heat)); }
 .vti { display:block; background:currentColor; -webkit-mask:var(--m) center / contain no-repeat; mask:var(--m) center / contain no-repeat; }
 .vti.iso { width:17px; height:9px; } .vti.top { width:8px; height:16px; }
 #vgi { position:relative; }
@@ -1646,13 +2032,18 @@ ${energyTileCss()}.cap-h { display:flex; align-items:center; justify-content:spa
 .companion-credit{font-size:10px;line-height:1.5;color:var(--ds-fg2);opacity:.7;text-align:center;margin:0 12px 10px;pointer-events:none}.foot:hover, .foot:focus-visible { opacity:1; } .foot .i { --is: 14px; } .foot .sets { display:inline-flex; align-items:center; gap:6px; } .foot.nosets { cursor:default; pointer-events:none; } .foot.nosets .sets { display:none; }
 
 /* Sheet */
-.sheet { overscroll-behavior: contain; position:fixed; inset:0; z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; background: rgba(0,0,0,calc(.62 * var(--scrim, 1))); backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); -webkit-backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
+.sheet { overscroll-behavior: contain; position:fixed; inset:0; z-index:100000; display:none; align-items:flex-end; justify-content:center; padding:10px; background: rgba(0,0,0,calc(.62 * var(--scrim, 1))); backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); -webkit-backdrop-filter: blur(calc(var(--scrim, 1) * 12px)); box-sizing:border-box; } /* the blur follows the drawer: it grows while it opens, shrinks as it is dragged down or closed */
 /* fluid performance: while a window is open or the card is off screen, the effects behind freeze */
 ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off *::before, ha-card.off *::after { animation-play-state: paused !important; }
-.sheet.show, .sheet.closing { display:flex; } .sheet.closing { pointer-events:none; } /* the drawer spring sets --dy and --scrim */
+.sheet.show, .sheet.closing { display:flex; }
+.sheet.closing { pointer-events:auto; } /* the scrim keeps blocking until the spring has finished, so a tap cannot reach the card while the drawer leaves */
+.sheet.closing .box { pointer-events:none; } /* but nothing inside it can still be pressed */
+/* the drawer spring sets --dy and --scrim */
 @media (min-width:640px) { .sheet { align-items:center; } .box { opacity: var(--scrim, 1); } }
 .box { overscroll-behavior: contain; width:100%; max-width:560px; max-height:70%; min-height:min(300px, 100%); box-sizing:border-box; display:flex; flex-direction:column; padding:var(--cp-sheet-p) var(--cp-sheet-p) 12px; border-radius:var(--cp-sheet-r); background: linear-gradient(var(--ha-card-background, var(--card-background-color, #222)), var(--ha-card-background, var(--card-background-color, #222))), var(--primary-background-color, #1c1c1c); /* opaque even when the theme card colour is translucent: the hero never shows through */ border:1px solid var(--ds-line); transform: translate3d(0, var(--dy, 0px), 0); will-change: transform; overflow:hidden; }
-.box.wide { overflow:hidden; max-height:94%; } .box.confirm { min-height:0; }
+.box.wide { overflow:hidden; } .box.confirm { min-height:0; }
+/* The Energy & Costs workspace is the one wide workspace: its two-column composition needs the room. */
+.box.wide.enw { max-width:1040px; }
 .stpanel { display:flex; flex-direction:column; gap:12px; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 4px; min-height:0; }
 .sth { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; } .sth b { font-size:34px; font-weight:800; line-height:1; font-variant-numeric:tabular-nums; } .sth span { margin-left:4px; font-size:15px; font-weight:600; color: var(--ds-fg2); } .sth small { font-size:11.5px; color: var(--ds-fg2); text-align:right; }
 .sttabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:12px; background: rgba(var(--rgb-primary-text-color,255,255,255),.05); border:1px solid var(--ds-line); } .sttabs button { height:36px; border:0; border-radius:9px; background:transparent; color: var(--ds-fg2); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer; } .sttabs button.on { background: rgba(var(--ds-ac, var(--ds-ok)), .16); color: rgb(var(--ds-ac, var(--ds-ok))); }
@@ -1683,7 +2074,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .lksw button:disabled { opacity:.6; cursor:default; } .lksw button.go { color: var(--cp-accent); background: var(--cp-on-bg); box-shadow: inset 0 0 0 1px var(--cp-on-line); } .lkh.q { color: var(--ds-fg); font-weight:600; font-size:14px; }
 .btn.ic { display:flex; align-items:center; justify-content:center; gap:8px; } .btn.ic .i { --is:20px; }
 .t2.batt { position:relative; } .t2w { position:relative; display:flex; min-width:0; } .t2w > .t2 { flex:1; min-width:0; } @container (min-width:176px) { .t2w:has(> .cpb) .gauge { right:-30px; bottom:-49px; } .t2w:has(> .cpb) .gauge .c.hl { padding-bottom:22px; } } /* on a wide tile the ring would touch the clock button, so it sits a little lower and further left (the limit tick stays clear of the clock at every value) */ /* the plan button sits beside the tile, not inside it, so the two controls never nest */
-.cpb { position:absolute; top:8px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
+.cpb { position:absolute; top:7px; right:8px; z-index:3; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid var(--ds-line); background: var(--ds-soft); color: var(--ds-fg2); display:flex; align-items:center; justify-content:center; cursor:pointer; } .cpb .i { --is:17px; } .t2w > .cpb + .cpl { right:44px; } .cpb.cpl.n { flex-direction:column; gap:1px; } .cpb.cpl.n .i { --is:11px; } .cpn { font-size:10px; font-weight:700; letter-spacing:-.03em; line-height:1; font-variant-numeric:tabular-nums; } /* the limit button sits left of the clock, the same 28 px circle: the limit icon with the number under it, or the no-limit icon alone */ .cpb.on { color: rgb(var(--ds-ac)); border-color: rgba(var(--ds-ac), .5); }
 .tile[data-plan] { position:relative; cursor:pointer; } .tile[data-plan] .cpd { top:10px; right:12px; }
 .tile[data-cl-tile] { cursor:default; } .tile[data-cl-tile="stopped"] { cursor:pointer; } .tile[data-cl-tile="paused"] .i, .tile[data-cl-tile="unavailable"] .i, .tile[data-cl-tile="no_target"] .i { color: rgb(var(--ds-warn)); } .tile[data-cl-tile="failed"] .i { color: rgb(var(--ds-bad)); }
 .cpd { position:absolute; top:-2px; right:-2px; width:9px; height:9px; border-radius:50%; background: rgb(var(--ds-ac)); } .cpd::after { content:""; position:absolute; inset:0; border-radius:50%; background: rgb(var(--ds-ac)); animation: cppulse 1.8s ease-out infinite; }
@@ -1712,7 +2103,7 @@ ha-card:has(.sheet.show) *:not(.sheet):not(.sheet *), ha-card.off *, ha-card.off
 .hd .ttl { min-width:0; } .hd .ver { display:block; margin-top:2px; font-size:11px; font-weight:500; letter-spacing:.02em; color: var(--ds-fg2); opacity:.75; }
 .hd, .vtop { -webkit-user-select:none; user-select:none; } .vtop { touch-action:pan-x; }
 .hd { touch-action:none; flex:none; display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
-.box.nfl { min-height:0; } .nfpanel { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px 2px 2px; --design-ok: var(--ds-ac-sp); --design-pass: var(--ds-ok-sp); --design-inner: var(--ds-soft); --design-line: var(--ds-line); --design-fg: var(--ds-fg); --design-muted: var(--ds-fg2); --design-bad: var(--ds-bad-sp); --design-warn: var(--ds-warn-sp); --design-info: var(--ds-info-sp); --design-accent-fg: #fff; }
+.box.nfl { min-height:0; } .nfpanel { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px 2px 2px; --design-ok: var(--ds-ac-sp); --design-pass: var(--ds-ok-sp); --design-inner: var(--ds-soft); --design-line: var(--ds-line); --design-fg: var(--ds-fg); --design-muted: var(--ds-fg2); --design-bad: var(--ds-bad-sp); --design-warn: var(--ds-warn-sp); --design-info: var(--ds-info-sp); --design-accent-fg: var(--cp-ink); }
 .nfpanel .activity-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 0 10px; } .nfpanel .activity-heading h3 { display:none; } .nfpanel .activity-heading { justify-content:flex-end; } .nfpanel .activity-count { font-size:12px; color:var(--ds-fg2); } .nfpanel .activity-alert { border-radius:16px; } .nfpanel .activity-title { font-weight:600; } .nfpanel .activity-heading>div { display:flex; align-items:center; gap:10px; } .nfpanel .activity-list { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
 .nfpanel button { font:inherit; cursor:pointer; color:var(--ds-fg); border-radius:12px; border:1px solid var(--ds-line); background:var(--ds-soft); padding:8px 12px; min-height:36px; } .nfpanel .activity-delete-all, .nfpanel .activity-confirm-delete { color:rgb(var(--ds-bad)); border-color:rgba(var(--ds-bad),.3); background:rgba(var(--ds-bad),.08); } .nfpanel .activity-confirm-delete { color:#fff; background:rgb(var(--ds-bad)); } .nfpanel .activity-delete { width:40px; min-width:40px; height:40px; padding:0; background:none; border:0; color:var(--ds-fg2); } .nfpanel .activity-footer { display:flex; justify-content:center; padding:12px 0 0; } .nfpanel .activity-footer:empty { display:none; } .nfpanel .activity-footer>div { min-height:40px; } .nfpanel [hidden] { display:none !important; } .nfpanel .hint, .nfpanel .notification-info { font-size:12px; color:var(--ds-fg2); text-align:center; margin:8px 0; }
 .hd.sh { gap:12px; padding:2px 4px 0; margin-bottom:6px; } .hd.sh .ttl { flex:1; } .hd.sh h3 { margin:0; font-size:18px; font-weight:600; letter-spacing:.01em; } .hd .eic { flex:none; width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background: rgba(var(--ds-ac), .16); color: rgb(var(--ds-ac)); } .hd .eic .i { --is:19px; }
@@ -1782,7 +2173,6 @@ ${SHARED_CSS}
 
 const SETTINGS_CSS = `
 .hero img[data-n="charging"], .hero img[data-n="charging_unlocked"], .hero img[data-n="complete"], .cvb img[data-n^="cable"] { filter: hue-rotate(var(--ds-ac-rot, 0deg)) saturate(var(--ds-ac-sat, 1)); }
-.asw { display:grid; grid-template-columns:repeat(auto-fill,minmax(84px,1fr)); gap:10px; padding:6px 2px 10px; } .asw button { display:flex; flex-direction:column; align-items:stretch; gap:7px; min-height:44px; padding:7px; border-radius:14px; border:1px solid var(--ds-line); background:var(--ds-soft); color:var(--ds-fg2); font:inherit; font-size:12px; cursor:pointer; transition: scale .32s var(--cp-spring), border-color .15s ease, box-shadow .15s ease; } .asw button .blk { display:grid; place-items:center; height:34px; border-radius:9px; background:rgb(var(--sw)); color:rgb(var(--swi)); } .asw button .blk svg { opacity:0; transition: opacity .15s ease; } .asw button.on { border-color:rgb(var(--sw)); box-shadow:0 0 0 1px rgb(var(--sw)); color:var(--ds-fg); } .asw button.on .blk svg { opacity:1; } .asw button { --cp-press:.96; } .asw button:focus-visible { outline:2px solid rgb(var(--sw)); outline-offset:2px; } .asw button span { text-align:center; line-height:1.2; }
 .csw { display:flex; gap:14px; flex-wrap:wrap; padding:6px 2px 10px; } .csw button { flex:none; width:46px; height:36px; min-width:46px; border-radius:8px; padding:0; border:2px solid var(--ds-line); cursor:pointer; box-shadow: inset 0 0 0 2px rgba(0,0,0,.28); transition: scale .32s var(--cp-spring); } .csw button { --cp-press:.92; } .csw button.on { border-color: rgb(var(--ds-info)); box-shadow: 0 0 0 3px rgba(var(--ds-info), .4), inset 0 0 0 2px rgba(0,0,0,.28); }
 :host { display:block; ${VARS} color: var(--ds-fg); }
 ${BASE_CSS}
@@ -1830,19 +2220,19 @@ h4 { margin:0 0 2px; font-size:11.5px; font-weight:700; letter-spacing:.08em; te
 .wtiles { display:flex; flex-direction:column; gap:8px; } .wtiles .tile.wide { margin-top:0; }
 .wtiles.two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .wtiles.two .tile.wide { height:100%; min-width:0; }
 .orow:has(.stp) { grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:6px 8px 6px 12px; border-radius:13px; background: var(--ds-soft); } .stp { display:flex; align-items:center; gap:2px; padding:3px; border-radius:12px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .05); } .stp .mv { width:34px; height:34px; } .stp input { width:44px !important; height:34px; padding:0; border:0 !important; border-radius:9px; box-shadow:none !important; background:transparent !important; text-align:center; font-weight:700; color: var(--ds-fg); -moz-appearance:textfield; } .stp input::-webkit-outer-spin-button, .stp input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; } .stp b { min-width:22px; margin-left:-4px; font-size:12px; font-weight:600; color: var(--ds-fg2); }
-.tgt { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:16px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); } .tgh { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; } .tgt-t { display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; font-size:13.5px; } .tgt-t small { font-size:12px; color: var(--ds-fg2); } .adv { font-style:normal; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; color:#e8b64a; background:rgba(232,182,74,.14); border:1px solid rgba(232,182,74,.4); } .tv { flex:none; padding:6px 12px; border-radius:12px; font-size:14px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border:1px solid rgba(var(--ds-ac, var(--ds-ok)), .4); } .rng { width:100%; margin:2px 0; accent-color: rgb(var(--ds-ac, var(--ds-ok))); } .rng.dim { opacity:.45; } .pres { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; } .pre { height:44px; border-radius:13px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); color: var(--ds-fg2); font-size:13px; font-weight:600; cursor:pointer; } .pre.on { color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border-color: rgba(var(--ds-ac, var(--ds-ok)), .5); }
+.tgt { display:flex; flex-direction:column; gap:10px; padding:12px; border-radius:16px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); } .tgh { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; } .tgt-t { display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; font-size:13.5px; } .tgt-t small { font-size:12px; color: var(--ds-fg2); } .adv { font-style:normal; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; color:rgb(var(--ds-warn));background:rgba(var(--ds-warn),.14);border:1px solid rgba(var(--ds-warn),.4); } .tv { flex:none; padding:6px 12px; border-radius:12px; font-size:14px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border:1px solid rgba(var(--ds-ac, var(--ds-ok)), .4); } .rng { width:100%; margin:2px 0; accent-color: rgb(var(--ds-ac, var(--ds-ok))); } .rng.dim { opacity:.45; } .pres { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; } .pre { height:44px; border-radius:13px; border:1px solid var(--ds-line); background: rgba(var(--rgb-primary-text-color, 255,255,255), .04); color: var(--ds-fg2); font-size:13px; font-weight:600; cursor:pointer; } .pre.on { color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); border-color: rgba(var(--ds-ac, var(--ds-ok)), .5); }
 .pos { flex:none; display:grid; place-items:center; min-width:22px; height:22px; padding:0 4px; box-sizing:border-box; border-radius:7px; font-size:11.5px; font-weight:700; font-variant-numeric:tabular-nums; color: rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)), .14); } .row.off .pos { color: var(--ds-fg2); background: rgba(var(--rgb-primary-text-color, 255,255,255), .06); }
 .pvg { grid-template-columns:var(--fxc, repeat(auto-fit, minmax(130px, 1fr))); } .fx.pv { min-height:0; padding:8px 8px 10px; gap:8px; } .pvp { position:relative; display:block; width:100%; height:74px; border-radius:10px; overflow:hidden; background: linear-gradient(180deg, rgba(var(--rgb-primary-text-color,255,255,255),.07), rgba(var(--rgb-primary-text-color,255,255,255),.02)); color: rgb(var(--ds-ac, var(--ds-ok))); font-style:normal; }
 .pcar { position:absolute; left:-6%; bottom:-6px; width:84%; height:auto; object-fit:contain; filter: drop-shadow(0 4px 4px rgba(0,0,0,.45)); pointer-events:none; }
 .pl { z-index:1; text-shadow:0 1px 3px rgba(0,0,0,.85); position:absolute; right:7px; top:7px; display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; font-weight:700; white-space:nowrap; text-align:right; } .pl em { font-style:normal; font-size:13px; font-weight:800; } .pl small { font-size:8.5px; font-weight:600; opacity:.85; } .pl small.u { letter-spacing:.08em; } .pl.line { top:8px; font-size:9px; } .pl.big em { font-size:20px; } .pl.big em small { font-size:9px; margin-left:1px; } .pl.port { top:22px; right:30px; } .pdot { position:absolute; right:12px; top:31px; width:16px; height:2px; background: linear-gradient(90deg, rgb(var(--ds-ac, var(--ds-ok))), rgba(var(--ds-ac, var(--ds-ok)),.2)); } .pdot::after { content:""; position:absolute; right:-6px; top:-3px; width:6px; height:6px; border-radius:50%; border:1.5px solid rgb(var(--ds-ac, var(--ds-ok))); background: rgba(var(--ds-ac, var(--ds-ok)),.3); }
-.pt { position:absolute; inset:8px 10px; display:flex; flex-direction:column; justify-content:center; color: var(--ds-fg); } .pt small { font-size:9px; color: var(--ds-fg2); font-weight:600; } .pt b { font-size:16px; font-weight:800; } .pring { position:absolute; right:0; top:50%; width:46px; height:46px; transform:translateY(-50%) rotate(-90deg); } .pring circle, .pgauge path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke-width:4; stroke-linecap:round; } .pring .v, .pgauge .v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pring .f { stroke: var(--energy-fuel, #ffcb66); } .pt.g { align-items:center; text-align:center; } .pgauge { width:66px; height:36px; margin-bottom:-14px; } .pt.g b { font-size:14px; } .pvp:has(.pt.en) { height:104px; } .pt.en.l .pr { right:6px; bottom:6px; width:clamp(64px, 46%, 84px); } .pt.en.l .pr path.lm-t { fill:rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke:none; } .pt.en.l .pr path.lm-w { fill:rgb(var(--ds-ac, var(--ds-ok))); stroke:none; opacity:.85; } .pt.en.l .lm-f { fill:none; stroke:var(--energy-fuel, #ffcb66); stroke-width:3.4; stroke-linecap:round; } .pt.en.l .lm-ft { stroke:rgba(var(--rgb-primary-text-color,255,255,255),.12); } .pt.en.l .pc { font-size:12px; } .pt.en { inset:0; display:block; text-align:left; } .pt.en .et { position:absolute; left:11px; top:9px; font-style:normal; font-size:11px; font-weight:700; color: var(--ds-fg); } .pt.en .ei { display:flex; align-items:center; gap:3px; font-size:9.5px; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .ei .i, .pt.en .pf .i { --is: 11px; } .pt.en .ei b { font-size:12px; font-weight:700; color: var(--ds-fg); } .pt.en .ei small { font-size:9px; } .pt.en .el { position:absolute; left:11px; top:34px; display:flex; flex-direction:column; gap:6px; } .pt.en .pr { position:absolute; right:-14px; bottom:-22px; width:clamp(78px, 58%, 112px); aspect-ratio:1; } .pt.en .pr svg { position:absolute; inset:0; width:100%; height:100%; } .pt.en .pr path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:8; stroke-linecap:round; } .pt.en .pr path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pr path.v.f { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en .pc { position:absolute; display:flex; flex-direction:column; align-items:center; gap:1px; line-height:1; } .pt.en .pr .pc { inset:0; justify-content:center; } .pt.en .pc b { font-size:19px; font-weight:800; color: var(--ds-fg); } .pt.en .pc b small { font-size:10px; color: var(--ds-fg2); } .pt.en .pf { display:flex; align-items:center; gap:2px; font-size:10px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pf small { font-size:8px; } .pt.en .phg { position:absolute; left:50%; top:22px; width:112px; height:auto; transform:translateX(-50%); } .pt.en .phg path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:14; stroke-linecap:round; } .pt.en .phg path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .phg .in path.v { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en.g .pc { left:50%; top:46px; transform:translateX(-50%); } .pt.en .pbo { position:absolute; left:10px; right:10px; bottom:6px; display:flex; justify-content:space-between; }
+.pt { position:absolute; inset:8px 10px; display:flex; flex-direction:column; justify-content:center; color: var(--ds-fg); } .pt small { font-size:9px; color: var(--ds-fg2); font-weight:600; } .pt b { font-size:16px; font-weight:800; } .pring { position:absolute; right:0; top:50%; width:46px; height:46px; transform:translateY(-50%) rotate(-90deg); } .pring circle, .pgauge path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke-width:4; stroke-linecap:round; } .pring .v, .pgauge .v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pring .f { stroke: var(--energy-fuel); } .pt.g { align-items:center; text-align:center; } .pgauge { width:66px; height:36px; margin-bottom:-14px; } .pt.g b { font-size:14px; } .pvp:has(.pt.en) { height:104px; } .pt.en.l .pr { right:6px; bottom:6px; width:clamp(64px, 46%, 84px); } .pt.en.l .pr path.lm-t { fill:rgba(var(--rgb-primary-text-color,255,255,255),.12); stroke:none; } .pt.en.l .pr path.lm-w { fill:rgb(var(--ds-ac, var(--ds-ok))); stroke:none; opacity:.85; } .pt.en.l .lm-f { fill:none; stroke:var(--energy-fuel); stroke-width:3.4; stroke-linecap:round; } .pt.en.l .lm-ft { stroke:rgba(var(--rgb-primary-text-color,255,255,255),.12); } .pt.en.l .pc { font-size:12px; } .pt.en { inset:0; display:block; text-align:left; } .pt.en .et { position:absolute; left:11px; top:9px; font-style:normal; font-size:11px; font-weight:700; color: var(--ds-fg); } .pt.en .ei { display:flex; align-items:center; gap:3px; font-size:9.5px; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .ei .i, .pt.en .pf .i { --is: 11px; } .pt.en .ei b { font-size:12px; font-weight:700; color: var(--ds-fg); } .pt.en .ei small { font-size:9px; } .pt.en .el { position:absolute; left:11px; top:34px; display:flex; flex-direction:column; gap:6px; } .pt.en .pr { position:absolute; right:-14px; bottom:-22px; width:clamp(78px, 58%, 112px); aspect-ratio:1; } .pt.en .pr svg { position:absolute; inset:0; width:100%; height:100%; } .pt.en .pr path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:8; stroke-linecap:round; } .pt.en .pr path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pr path.v.f { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en .pc { position:absolute; display:flex; flex-direction:column; align-items:center; gap:1px; line-height:1; } .pt.en .pr .pc { inset:0; justify-content:center; } .pt.en .pc b { font-size:19px; font-weight:800; color: var(--ds-fg); } .pt.en .pc b small { font-size:10px; color: var(--ds-fg2); } .pt.en .pf { display:flex; align-items:center; gap:2px; font-size:10px; font-weight:700; color: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .pf small { font-size:8px; } .pt.en .phg { position:absolute; left:50%; top:22px; width:112px; height:auto; transform:translateX(-50%); } .pt.en .phg path { fill:none; stroke: rgba(var(--rgb-primary-text-color,255,255,255),.1); stroke-width:14; stroke-linecap:round; } .pt.en .phg path.v { stroke: rgb(var(--ds-ac, var(--ds-ok))); } .pt.en .phg .in path.v { stroke: rgba(var(--ds-ac, var(--ds-ok)),.6); } .pt.en.g .pc { left:50%; top:46px; transform:translateX(-50%); } .pt.en .pbo { position:absolute; left:10px; right:10px; bottom:6px; display:flex; justify-content:space-between; }
 .pfxd { position:absolute; left:50%; top:50%; width:38px; height:38px; margin:-19px 0 0 -19px; border-radius:50%; background: rgba(var(--rgb-primary-text-color,255,255,255),.08); border:1px solid var(--ds-line); box-sizing:border-box; }
 .pfxd.arc::before { content:""; position:absolute; inset:-4px; border-radius:50%; background: conic-gradient(rgb(var(--ds-ac, var(--ds-ok))) 0 28%, transparent 28%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); animation: pfx-spin 1.1s linear infinite; }
 .pfxd.pulse { animation: pfx-pulse 1.6s ease-in-out infinite; border-color: rgba(var(--ds-ac, var(--ds-ok)),.6); }
 .pfxd.neon::before { content:""; position:absolute; inset:-4px; border-radius:50%; background: conic-gradient(#00dcff, #ff28b9, rgb(var(--ds-ac, var(--ds-ok))), #00dcff); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); animation: pfx-spin 2s linear infinite; } .pfxd.neon { box-shadow: 0 0 14px rgba(var(--ds-ac, var(--ds-ok)),.4); }
 @keyframes pfx-spin { to { transform: rotate(360deg); } } @keyframes pfx-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(var(--ds-ac, var(--ds-ok)),.55); } 50% { box-shadow: 0 0 0 9px rgba(var(--ds-ac, var(--ds-ok)),0); } }
 .list.cols { display:grid; grid-template-columns:repeat(var(--lc,2), minmax(0,1fr)); gap:8px; } .list.cols .row { position:relative; box-sizing:border-box; min-width:0; height:44px; padding:0 4px 0 8px; gap:8px; } .list.cols .row > span { flex:1; min-width:0; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; word-break:break-word; font-size:12.5px; line-height:1.2; } .list.cols .row .mv { position:absolute; width:1px; height:1px; margin:-1px; padding:0; border:0; overflow:hidden; clip:rect(0 0 0 0); } .list.cols .row .mv:focus-visible { position:static; width:28px; height:28px; margin:0; overflow:visible; clip:auto; border:1px solid var(--ds-line); border-radius:8px; } /* the arrows stay for the keyboard: hidden until focused */ .list.cols { align-items:start; } .list.cols .row.pin-parent { height:auto; padding:0 4px 4px 8px; } .list.cols .row.pin-parent > .grip, .list.cols .row.pin-parent > span, .list.cols .row.pin-parent > .swb { align-self:center; } .list.cols .row.pin-parent > span, .list.cols .row.pin-parent > .swb { min-height:44px; display:flex; align-items:center; } .list.cols .pin-sub { padding-left:26px; }
-.list .row.status-tile { box-shadow: inset 3px 0 0 var(--ds-ok, #2e9e5b); } .status-tile .lk { flex:none; width:16px; text-align:center; font-size:15px; line-height:1; color:var(--ds-fg2); } .status-tile > span { flex:1; min-width:0; } .status-tile.off > span { opacity:.45; } .status-tile.dep { opacity:.5; } .status-tile.dep .swb { pointer-events:none; } .row { display:flex; align-items:center; gap:8px; padding:7px 8px 7px 11px; border-radius:13px; background: var(--ds-soft); min-height:44px; }
+.list .row.status-tile { box-shadow: inset 3px 0 0 var(--ds-ok); } .status-tile .lk { flex:none; width:16px; text-align:center; font-size:15px; line-height:1; color:var(--ds-fg2); } .status-tile > span { flex:1; min-width:0; } .status-tile.off > span { opacity:.45; } .status-tile.dep { opacity:.5; } .status-tile.dep .swb { pointer-events:none; } .row { display:flex; align-items:center; gap:8px; padding:7px 8px 7px 11px; border-radius:13px; background: var(--ds-soft); min-height:44px; }
 .row > span { flex:1; min-width:0; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; } .row > span small { display:block; font-size:11px; color: var(--ds-fg2); }
 .row.off > span { opacity:.45; } .row.unused { opacity:.4; pointer-events:none; } .row > .i { color: var(--ds-fg2); }
 .row.tg { cursor:pointer; text-align:left; border:0; width:100%; } .row.tg.on > .i { color: rgb(var(--ds-info)); }
@@ -1980,7 +2370,7 @@ ${T.moon ? `<circle cx="${sx}" cy="${sy}" r="${T.r}" fill="${sc}" mask="url(#skm
 /* Feature components that update after each card render. The order is fixed here, not by file order; a module registers its
    component once with registerCardComponent({ id, update(card), mount?(card), destroy?(card) }). update runs after every _render
    call, also when the base render stops early at its signature check; mount runs on connect, destroy (in reverse order) on disconnect. */
-const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost"];
+const CARD_COMPONENT_ORDER = ["design", "charge-prompt", "refuel", "charge-curve", "charge-cost", "location"];
 const CARD_COMPONENTS = new Map();
 function registerCardComponent(component) {
   if (!CARD_COMPONENT_ORDER.includes(component.id)) throw new Error("Unknown card component: " + component.id);
@@ -2001,6 +2391,7 @@ class DeepalS05Card extends HTMLElement {
     this._pending = {}; this._flashes = {}; this._opt = {}; this._last = {};
     this._toastState = null; this._confirm = null; this._numSheet = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; this._nfAct = null; this._pcSheet = false; this._pcEl = null; this._pcAct = null; this._planSheet = false; this._chargingPart = null; this._pcStyle = undefined; this._stSheet = null; this._statsPart = null;
     this._sig = null; this._built = false;
+    this._heroMap = false; /* Hero Map: true shows the map in the hero instead of the vehicle. Temporary UI state, never saved. */
   }
 
   static getStubConfig() { return { type: `custom:${TAG}`, prefix: "s05" }; }
@@ -2065,6 +2456,7 @@ class DeepalS05Card extends HTMLElement {
     for (const a of [this._el && this._el.actions, this._el && this._el.info]) if (a && a._scRO) { a._scRO.disconnect(); a._scRO = null; }
     for (const image of this.shadowRoot.querySelectorAll("img")) { clearTimeout(image._retryTimer); image._retryTimer = null; }
     clearInterval(this._skyTick); this._skyTick = 0; this._notifications?.destroy();
+    this._ctGone = true; { const w = this._ctWin; this._ctWin = null; try { w?.close?.(); } catch (_) { /* the card must never be blocked by the window */ } }
     for (const p of Object.values(this._pending || {})) clearTimeout(p.timer); this._pending = {}; for (const f of Object.values(this._flashes || {})) clearTimeout(f.timer); this._flashes = {}; this.__climate?.destroy(); for (const e of Object.values(this._sigHold || {})) clearTimeout(e.timer); this._sigHold = {};
     /* timers that concern only the screen (not the saving ones) */
     for (const t of ["_toastTimer", "_confirmTimer", "_optTimer"]) clearTimeout(this[t]);
@@ -2198,7 +2590,7 @@ class DeepalS05Card extends HTMLElement {
     const ms = JSON.stringify(this._compMaintenance || null);
     const cu = [...(this._c.info_custom || [])].map((x) => this._eobj(x.entity)?.state ?? "∅").join("|");
     return [st, cu, ms, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
-      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id : "", String(this._diagSheet), String(this._lockSheet), String(this._lockAsk), String(this._enSheet), String(this._nfSheet), String(this._pcSheet), String(this._planSheet), String(this._stSheet), this._numSheet ? this._numSheet.id : "", (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
+      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id : "", String(this._diagSheet), String(this._lockSheet), String(this._lockAsk), String(this._enSheet), String(this._nfSheet), String(this._pcSheet), String(this._planSheet), String(this._locSheet), String(this._heroMap), locSig(this._hass, this._c), String(this._stSheet), this._numSheet ? this._numSheet.id : "", (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
       JSON.stringify(this._c), JSON.stringify(this._opt), String(this._tpend), String(this._moreOpen), String(this._imgOpen), String((this._tgt() || {}).state), String(this._view), JSON.stringify((this._hass && this._hass.locale) || null), String((this._obj("lock.doors") || {}).last_changed), this._toastState ? this._toastState.msg : ""].join("#");
   }
   _force() { this._sig = null; if (this._hass && this._c) this._render(); }
@@ -2405,6 +2797,8 @@ class DeepalS05Card extends HTMLElement {
       honk: { confirm: "honk", icon: "horn", sub: "sound signal", btn: "button.honk_horn", call: ["button", "press", "button.honk_horn"] },
       find: { confirm: "find", icon: "find", sub: "locate", btn: "button.flash_lights_and_honk", call: ["button", "press", "button.flash_lights_and_honk"] },
       refresh: { confirm: "refresh", icon: "refresh", sub: this._age(), btn: "button.refresh_vehicle_data", watch: "sensor.last_updated", timeout: 25000, call: ["button", "press", "button.refresh_vehicle_data"] },
+      /* Read-only: it opens the shared Vehicle Location window and never sends a command. Hidden unless Popup mode is on. */
+      location: (() => { const v = locActionView(this._hass, this._c); return { icon: v.icon, sub: v.text, locsheet: true }; })(),
     };
     return [...BUTTON_IDS, "refresh"].map((id) => {
       const a = { id, label: BUTTON_LABELS[id], ...all[id] };
@@ -2437,6 +2831,7 @@ class DeepalS05Card extends HTMLElement {
     const a = this._actions().find((x) => x.id === id);
     if (!a || a.disabled || this._pending[id]) return;
     if (a.pcsheet) { this._pcSheet = true; return this._force(); }
+    if (a.locsheet) { if (!locRead(this._hass, this._c).configured) return; this._locSheet = true; return this._force(); }
     if (a.open) { this._view = a.open; return this._force(); }
     if (!a.call) { this._flash(id, "error"); this._toast(a.unsupported || "The action is not supported", "error"); return; }
     if (a.confirm && this._c.confirm.includes(a.confirm)) {
@@ -2569,7 +2964,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261213-02`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -2603,9 +2998,9 @@ class DeepalS05Card extends HTMLElement {
     }
     this._onAction("lock");
   }
-  _closeSheet() { clearTimeout(this._confirmTimer); if (this._confirm && this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; if (this._nfAct) { this._nfAct.destroy(); this._nfAct = null; } this._pcSheet = false; this._pcEl = null; if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); } this._planSheet = false; this._chargingPart?.closePlan(); this._stSheet = null; this._numSheet = null; this._statsPart?.close(); this._force(); }
-  _popupBox() { if (!this._el) return null; if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet) return this._el.box; return this._view ? this._el.vbox : null; }
-  _closeTop() { if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet) return this._closeSheet(); if (this._view) { this._view = null; this._force(); } }
+  _closeSheet() { clearTimeout(this._confirmTimer); if (this._confirm && this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; if (this._nfAct) { this._nfAct.destroy(); this._nfAct = null; } this._pcSheet = false; this._pcEl = null; if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); } this._planSheet = false; this._chargingPart?.closePlan(); this._locSheet = false; this._stSheet = null; this._numSheet = null; this._statsPart?.close(); this._force(); }
+  _popupBox() { if (!this._el) return null; if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet || this._locSheet) return this._el.box; return this._view ? this._el.vbox : null; }
+  _closeTop() {     if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet || this._locSheet) return this._closeSheet(); if (this._view) { this._view = null; this._force(); } }
   _key(e) {
     /* inside the card's shadow root e.target is retargeted to this element, so read the real node from the path;
        getRootNode() keeps a document-level listener from acting on another card's tiles */
@@ -2655,6 +3050,26 @@ class DeepalS05Card extends HTMLElement {
     history.pushState(null, "", "/deepal-companion#preconditioning" + (section ? "/" + section : ""));
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
+  /* The limit button on the Energy tile opens the Control Center's own Charge target window right here over the card: the window
+     is loaded from companion-control-center.js on demand and is the same code and markup as there (nothing is copied into the
+     card). It gets the card in place of the panel: the live settings, this vehicle, the backend request, and the card's own save
+     for the limit. Charger Setup, linked from the window, is the only part that leaves the card. The settings preview never opens it. */
+  async _openChargeTarget() {
+    if (this._isCompanionPreview || this._ctWin) return;
+    const card = this, UI = window.__DEEPAL_COMPANION_UI;
+    this._ctWin = { loading: true }; this._ctGone = false;
+    try {
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261213-02`);
+      const host = {
+        get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
+        t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
+        patch: (p) => card._patch(p), status: (msg, kind) => card._toast(msg, kind === "error" ? "error" : kind === "success" ? "ok" : undefined),
+        navigate: (kind) => { history.pushState(null, "", "/deepal-companion#control-center/" + kind); window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); },
+        onClose: () => { card._ctWin = null; } };
+      if (this._ctGone || !this.isConnected) { this._ctWin = null; return; } /* the card was removed while the window code loaded */
+      this._ctWin = mod.mountChargeTarget(host);
+    } catch (error) { this._ctWin = null; this._toast(UI.tError ? UI.tError(error?.message) : (error?.message || String(error)), "error"); }
+  }
   _openDashboard() {
     history.pushState(null, "", "/deepal-companion");
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
@@ -2665,7 +3080,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261208-05`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261213-02`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -2685,7 +3100,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261208-05`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261213-02`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
@@ -2751,7 +3166,8 @@ class DeepalS05Card extends HTMLElement {
     const c = this._c, file = c.images[k] || HERO_FILES[k] || DASH_FILES[k];
     if (/^(https?:)?\/\//.test(file) || file.startsWith("/")) return idx === 0 ? file : null;
     const bases = c.image_path ? [normPath(c.image_path)] : [`${SCRIPT_BASE}images/car/`];
-    return bases[idx] ? bases[idx] + file : null;
+    const base = bases[idx];
+    return base ? (c.image_path ? base + file : assetUrl(base + file)) : null;
   }
   _layerBase() { return `${SCRIPT_BASE}images/`; }
 
@@ -2859,7 +3275,7 @@ class DeepalS05Card extends HTMLElement {
   /* Mirrored view: only the writing on the number plate is flipped back so it reads correctly (a cut of the base image over the mirrored plate) */
   _plateFix(base) {
     const P = { l: .188, t: .575, w: .0693, h: .036 };
-    return `<div class="pl" aria-hidden="true" style="left:${P.l * 100}%;top:${P.t * 100}%;width:${P.w * 100}%;height:${P.h * 100}%;background-image:url(${esc(base)});background-size:${100 / P.w}% ${100 / P.h}%;background-position:${P.l / (1 - P.w) * 100}% ${P.t / (1 - P.h) * 100}%"></div>`;
+    return `<div class="pl" aria-hidden="true" style="left:${P.l * 100}%;top:${P.t * 100}%;width:${P.w * 100}%;height:${P.h * 100}%;background-image:url(${esc(layerAsset(base))});background-size:${100 / P.w}% ${100 / P.h}%;background-position:${P.l / (1 - P.w) * 100}% ${P.t / (1 - P.h) * 100}%"></div>`;
   }
   _hdlSvg(top) {
     const r = top ? HDL_TOP.map(([k, x, y]) => `<rect data-d="${k}" x="${x - 2}" y="${y - 12}" width="4" height="24" rx="2"/>`) : HDL_ISO.map(([k, x, y, a]) => `<rect data-d="${k}" x="${x - 11}" y="${y - 2}" width="22" height="4" rx="2" transform="rotate(${a} ${x} ${y})"/>`);
@@ -2869,9 +3285,9 @@ class DeepalS05Card extends HTMLElement {
     const st = (o, a) => `<stop offset="${o}" style="stop-color:rgb(var(--ds-warn));stop-opacity:${a}"/>`;
     const gr = TURN_ISO.map((t, i) => { const [x1, y1, x2, y2] = t.d.match(/-?[\d.]+/g); return `<linearGradient id="ds-tg${i}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${st(0, .5)}${st(.2, 1)}${st(.8, 1)}${st(1, .5)}</linearGradient>`; }).join("");
     const el = TURN_ISO.map((t, i) => `<g data-t="${t.k}" data-i="${i}"${t.show ? ' style="display:none"' : ""}>${t.haze || ""}<path class="gl" d="${t.d}" stroke="url(#ds-tg${i})"${t.haze ? ' style="stroke-width:4.2"' : ""}/><path class="cr" d="${t.d}" stroke-width="${t.w}" stroke="url(#ds-tg${i})"/></g>`).join("");
-    const mk = (f) => { const u = esc(`${base}${f}.webp`); return `-webkit-mask-image:url(${u});mask-image:url(${u})`; };
+    const mk = (f) => { const u = esc(layerAsset(`${base}${f}.webp`)); return `-webkit-mask-image:url(${u});mask-image:url(${u})`; };
     const dc = `<g class="drlc"><path class="dgw" d="M129 224.8 L125.9 236.3"/><path class="dcw" d="M129 224.8 L125.9 236.3"/></g>`; /* white corner lamp of the far side while the position lamp is on */
-    return `<div class="tnt" data-mn="${esc(`${base}drl_mask.webp`)}" data-mt="${esc(`${base}drl_mask_tri.webp`)}" style="${mk("drl_mask")}"></div><div class="amb" style="${mk("drl_mask_line")}"></div><svg class="trn" viewBox="0 0 750 500" aria-hidden="true"><defs>${gr}</defs>${dc}${el}</svg>`;
+    return `<div class="tnt" data-mn="${esc(layerAsset(`${base}drl_mask.webp`))}" data-mt="${esc(layerAsset(`${base}drl_mask_tri.webp`))}" style="${mk("drl_mask")}"></div><div class="amb" style="${mk("drl_mask_line")}"></div><svg class="trn" viewBox="0 0 750 500" aria-hidden="true"><defs>${gr}</defs>${dc}${el}</svg>`;
   }
   /* Soft amber haze in the air behind the rear left corner (behind the car, not on the bodywork) while the left turn signal / hazard is on */
   _turnBack() {
@@ -2954,7 +3370,7 @@ class DeepalS05Card extends HTMLElement {
     const h = haFmt(this._hass).hour(Date.now());
     return h >= 6 && h < 16 ? "neon-day" : h >= 16 && h < 20 ? "neon-afternoon" : "neon-night";
   }
-  _neonImg(ph) { const u = `${this._layerBase()}neon/neon_${ph.slice(5)}.webp`; return `<img class="bg" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">`; }
+  _neonImg(ph) { const u = esc(layerAsset(`${this._layerBase()}neon/neon_${ph.slice(5)}.webp`)); return `<img class="bg" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()"><img class="mn" src="${u}" alt="" draggable="false" decoding="async" onerror="this.remove()">`; }
   _skySet(on) {
     const el = this._el.sky; if (!el) return;
     const ph = on ? this._skyPhase() : "";
@@ -2994,7 +3410,7 @@ class DeepalS05Card extends HTMLElement {
       if (this._cvtKey !== key || !el.cvt.firstChild) {
         this._cvtKey = key; this._cvtL = this._topLayers(color);
         const nb = root + "top/" + color + "/base.webp";
-        el.cvt.innerHTML = nfxGround("top", nb) + this._cvtL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(root + "top/" + d + "/" + n + ".webp")}" alt="" decoding="async">`).join("") + this._hdlSvg(true);
+        el.cvt.innerHTML = nfxGround("top", nb) + this._cvtL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "top/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._hdlSvg(true);
         this._cvtImgs = [...el.cvt.querySelectorAll("img")];
         this._cvBaseGuard(el.cvt, true);
         this._cvtFresh = true;
@@ -3008,7 +3424,7 @@ class DeepalS05Card extends HTMLElement {
       if (this._cvKey !== key || !this._cvImgs || !el.cva.firstChild) {
         this._cvKey = key; this._cvL = this._isoLayers(color, wheels, true);
         const nb = root + "iso/" + color + "/base.webp";
-        el.cva.innerHTML = nfxGround("iso", nb) + this._turnBack() + this._cvL.map(([n, d, , , , k]) => `<img data-n="${n}"${k ? ` class="${k}"` : ""} data-src="${esc(root + "iso/" + d + "/" + n + ".webp")}" alt="" decoding="async">`).join("") + this._plateFix(nb) + nfxLight("iso", nb) + this._hdlSvg(false) + this._turnSvg(root + "iso/common/");
+        el.cva.innerHTML = nfxGround("iso", nb) + this._turnBack() + this._cvL.map(([n, d, , , , k]) => `<img data-n="${n}"${k ? ` class="${k}"` : ""} data-src="${esc(layerAsset(root + "iso/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("") + this._plateFix(nb) + nfxLight("iso", nb) + this._hdlSvg(false) + this._turnSvg(root + "iso/common/");
         this._cvImgs = [...el.cva.querySelectorAll("img")];
         this._cvBaseGuard(el.cva);
         this._cvFresh = true;
@@ -3056,10 +3472,10 @@ class DeepalS05Card extends HTMLElement {
   _cvbEnsure(root) {
     if (this._cvbRoot === root && this._el.cvb.firstChild) return;
     this._cvbRoot = root;
-    const ci = (n) => `<img data-n="${n}" data-src="${esc(root + "carga/" + n + ".webp")}" alt="" decoding="async">`;
+    const ci = (n) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "carga/" + n + ".webp"))}" alt="" decoding="async">`;
     const nb = root + "carga/base.webp";
     this._el.cvb.innerHTML = `${nfxGround("carga", nb)}${ci("base")}${ci("cable_connected")}${ci("cable_charging")}<svg viewBox="0 0 750 500" preserveAspectRatio="none" aria-hidden="true"><path class="cb" d="${CARGA_D}"/><path class="cf" d="${CARGA_D}"/>
-        <g class="pt" transform="translate(${CARGA_PORT[0]} ${CARGA_PORT[1]})"><circle class="pg" r="9"/><circle class="pr" r="6"/><circle class="pr r2" r="6"/></g></svg><img class="sweep" alt="" data-src="${esc(root + "carga/base.webp")}">`;
+        <g class="pt" transform="translate(${CARGA_PORT[0]} ${CARGA_PORT[1]})"><circle class="pg" r="9"/><circle class="pr" r="6"/><circle class="pr r2" r="6"/></g></svg><img class="sweep" alt="" data-src="${esc(layerAsset(root + "carga/base.webp"))}">`;
   }
   /* The hero photos load only when needed (not in Car View) */
   _loadPhotos() {
@@ -3076,7 +3492,7 @@ class DeepalS05Card extends HTMLElement {
       this._isoL = this._topLayers(color);
       const lines = TIRES.map((t) => `<line data-pin="${t.id}" x1="${t.bx * 7.5}" y1="${t.by * 7.5}" x2="${t.tx * 7.5}" y2="${t.ty * 7.5}"/><circle data-pin="${t.id}" class="halo" cx="${t.tx * 7.5}" cy="${t.ty * 7.5}" r="13"/><circle data-pin="${t.id}" cx="${t.tx * 7.5}" cy="${t.ty * 7.5}" r="6"/>`).join("");
       const pills = TIRES.map((t) => `<div class="tp na" data-t="${t.id}" style="left:${t.bx}%;top:${t.by}%"><div class="n">${esc(T(t.name))}</div><div class="v">--</div><div class="s"></div></div>`).join("");
-      el.viso.innerHTML = `<div class="isop"><div class="isoi sq">${this._isoL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(root + "top/" + d + "/" + n + ".webp")}" alt="" decoding="async">`).join("")}<svg class="tl" viewBox="0 0 750 750" aria-hidden="true">${lines}</svg>${pills}</div></div>`;
+      el.viso.innerHTML = `<div class="isop"><div class="isoi sq">${this._isoL.map(([n, d]) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "top/" + d + "/" + n + ".webp"))}" alt="" decoding="async">`).join("")}<svg class="tl" viewBox="0 0 750 750" aria-hidden="true">${lines}</svg>${pills}</div></div>`;
       this._isoImgs = [...el.viso.querySelectorAll("img")];
       const base = el.viso.querySelector('img[data-n="base"]');
       el.vmiss.hidden = true;
@@ -3112,7 +3528,7 @@ class DeepalS05Card extends HTMLElement {
         <div class="hero" id="hero">
           <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div>
           <div class="hero-top"><div><div class="title" id="ttl"><span id="nm">${esc(c.name || "Deepal S05")}</span><span class="plate" id="plate"></span></div><div class="total" id="total" role="button" tabindex="0"></div></div>
-            <div class="meta" id="meta"><button class="rfs dgb" id="dgb" hidden></button><button class="rfs nfbell" id="nfbell" hidden></button><button class="rfs vtg" id="vtg" hidden></button><button class="rfs" id="rfs" data-id="refresh"></button></div></div>
+            <div class="meta" id="meta"><button class="rfs locbtn" id="locbtn" hidden></button><button class="rfs dgb" id="dgb" hidden></button><button class="rfs nfbell" id="nfbell" hidden></button><button class="rfs vtg" id="vtg" hidden></button><button class="rfs" id="rfs" data-id="refresh"></button></div></div>
           <div class="status" id="status"></div>
           <div class="tells" id="tells"></div>
           <div class="sky" id="sky"></div>
@@ -3123,6 +3539,11 @@ class DeepalS05Card extends HTMLElement {
           <div class="fxs"><svg viewBox="0 0 500 278" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path class="cb" d="${CHG_D}"/><path class="cf" d="${CHG_D}"/>
             <g class="pt" transform="translate(${CHG_PORT[0]} ${CHG_PORT[1]})"><circle class="pg" r="7"/><circle class="pr" r="5"/><circle class="pr r2" r="5"/></g></svg><img class="sweep" alt="" src=""></div>
             <div class="chgbox" id="chgbox" hidden></div><i class="chgline" id="chgline" hidden></i>
+          </div>
+          <div class="hmap" id="hmap" hidden>
+            <div class="hmap-map" data-loc-map></div><div class="hmap-veil" aria-hidden="true"></div>
+            <div class="hmap-info"><span class="hmap-k" data-loc-kicker>${esc(T("Vehicle location"))}</span><b data-loc-name></b><small data-loc-sub></small><small class="hmap-m" data-loc-meta></small></div>
+            <button class="hmap-open" data-loc-open type="button" aria-label="${esc(T("Open map"))}" title="${esc(T("Open map"))}">${ico("expand")}</button>
           </div>
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
         </div>
@@ -3150,7 +3571,7 @@ class DeepalS05Card extends HTMLElement {
     sr.getElementById("toast").addEventListener("click", () => { clearTimeout(this._toastTimer); this._toastState = null; this._force(); });
     this._skyP = undefined;
     this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
-      toast: g("toast"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), pkp: g("pkp"), pkv: g("pkv"), pkr: g("pkr"), pktk: g("pktk"), vmiss: g("vmiss"), vextra: g("vextra"),
+      toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), pkp: g("pkp"), pkv: g("pkv"), pkr: g("pkr"), pktk: g("pktk"), vmiss: g("vmiss"), vextra: g("vextra"),
       vsheet: g("vsheet"), vtctl: g("vtctl"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), chgline: g("chgline"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
     { const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
@@ -3167,7 +3588,12 @@ class DeepalS05Card extends HTMLElement {
       img.dataset.i = "0";
       this._imgChain(img, "key");
     });
-    this._el.vsheet.addEventListener("click", (e) => { if (e.target === this._el.vsheet) { this._view = null; this._force(); } });
+    /* The scrim is the sheet element itself. A tap that starts and ends on it closes; a drag that starts on the content
+       and ends outside it does not (that is a slider, a map pan or a scroll, not a dismissal). */
+    for (const s of [this._el.vsheet, this._el.sheet]) {
+      s.addEventListener("pointerdown", (e) => { s._scrimDown = e.target === s; }, true);
+    }
+    this._el.vsheet.addEventListener("click", (e) => { if (e.target === this._el.vsheet && this._el.vsheet._scrimDown) { this._view = null; this._force(); } });
     this._el.veh.addEventListener("error", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = false; }, true);
     this._el.veh.addEventListener("load", (e) => { if (e.target?.dataset?.l === "base") this._el.vmiss.hidden = true; }, true);
     this._el.vbox = g("vbox");
@@ -3177,6 +3603,8 @@ class DeepalS05Card extends HTMLElement {
     this._climate.wheelInit(); this._bindPress();
     this._el.rfs.addEventListener("click", () => this._onAction("refresh"));
     this._el.vtg.addEventListener("click", (e) => { e.stopPropagation(); this._toggleView(); });
+    /* Hero Map: a read-only view switch. It never sends a vehicle command. */
+    this._el.locbtn.addEventListener("click", (e) => { e.stopPropagation(); if (this._el.locbtn.hidden) return; this._heroMap = !this._heroMap; this._force(); });
     this._el.stats.addEventListener("click", (e) => {
       const tp = e.target.closest("[data-tp]"); if (tp) { if (!tp.disabled) this._tempStep(Number(tp.dataset.tp)); return; }
       const b = e.target.closest("[data-id]"); if (b) return this._onAction(b.dataset.id);
@@ -3206,7 +3634,7 @@ class DeepalS05Card extends HTMLElement {
     this._el.tells.addEventListener("click", (e) => { if (e.target.closest("[data-diag-open]")) { this._diagSheet = true; this._force(); } });
     this._el.foot.addEventListener("click", () => { if (this._c.show_customize === false) return; this._openDashboard(); });
     this._el.sheet.addEventListener("click", (e) => {
-      if (e.target === this._el.sheet) return this._closeSheet();
+      if (e.target === this._el.sheet) { if (this._el.sheet._scrimDown) this._closeSheet(); return; }
       const pl = e.target.closest("[data-plan-sw],[data-plan-save]"); if (pl) return this._planAct(pl);
       const lk = e.target.closest("[data-lk]");
       if (lk) return this._lockPick(lk.dataset.lk);
@@ -3351,7 +3779,7 @@ class DeepalS05Card extends HTMLElement {
       return `<div class="cell ${tone}"><button class="act ${tone} ${a.on && !off ? "on" : ""} ${state}" data-id="${a.id}" ${a.disabled || off ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label)}">${ico(icon)}${dot}${ring}</button>${showT ? `<span class="cap t">${esc(a.label)}</span>` : ""}${showS && sub ? `<span class="cap s${pend ? " wait" : ""}">${esc(sub)}</span>` : ""}</div>`;
     };
     clearTimeout(this._pendTick); if (Object.keys(this._pending).length) this._pendTick = setTimeout(() => { if (this.isConnected) this._force(); }, 1000); /* the waiting text counts the seconds */
-    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id));
+    const vis = c.buttons.filter((id) => !c.buttons_hidden.includes(id) && !(id === "location" && !locAction(this._hass, c)));
     let imgMore = [], imgInRow = false;
     if (this._moreOpen === undefined) this._moreOpen = !!lsRead(`deepal-companion-more:${this._companion.view_id}`);
     if (lay === "split") {
@@ -3475,7 +3903,7 @@ class DeepalS05Card extends HTMLElement {
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
     const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
-      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn() });
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn() });
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
         <div class="tt">${esc(T("Temperature"))}</div>
@@ -3567,8 +3995,8 @@ class DeepalS05Card extends HTMLElement {
     } else if (this._enSheet) {
       /* Energy sheet: the code is in energy/energy.js and loads only when it opens */
       if (!this._enEl || !el.box.contains(this._enEl)) {
-        el.box.className = "box wide nfp";
-        el.box.innerHTML = sheetHd("bolt", "Energy");
+        el.box.className = "box wide nfp enw";
+        el.box.innerHTML = sheetHd("bolt", T("Energy"), T("Consumption, charging and expenses"));
         const d = document.createElement("div"); d.className = "enpanel"; d.innerHTML = loaderHtml("bolt");
         el.box.appendChild(d); this._enEl = d;
         loadEnergy().then((ok) => { if (this._enEl !== d) return; if (ok && window.__DEEPAL_COMPANION_ENERGY.panel) window.__DEEPAL_COMPANION_ENERGY.panel(d, this); else d.innerHTML = `<p class="hint">${esc(T("The energy file didn’t load. Check that the energy folder is next to the card file."))}</p>`; });
@@ -3593,6 +4021,10 @@ class DeepalS05Card extends HTMLElement {
         el.box.appendChild(d); this._pcEl = d; this._loadPrecondition(d);
       }
       el.sheet.classList.add("show");
+    } else if (this._locSheet) {
+      el.box.className = "box wide loc";
+      this._locationPart().sheet(el.box);
+      el.sheet.classList.add("show");
     } else if (this._numSheet) {
       this._numRender(el.box);
       el.sheet.classList.add("show");
@@ -3603,7 +4035,7 @@ class DeepalS05Card extends HTMLElement {
     } else {
       el.sheet.classList.remove("show");
     }
-    el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._planSheet ? "Charge plan" : "Deepal Companion");
+    el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._planSheet ? "Charge plan" : this._locSheet ? T("Vehicle location") : "Deepal Companion");
     this._focusSync();
   }
 
@@ -3614,9 +4046,10 @@ class DeepalS05Card extends HTMLElement {
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-seats]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._view = "seats"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-ms]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._stSheet = "__maintenance"; this._force(); });
     root.addEventListener("click", (e) => { if (!e.target.closest("[data-plan]")) return; e.stopPropagation(); this._planSheet = true; this._planDraft = null; this._force(); });
+    root.addEventListener("click", (e) => { if (!e.target.closest("[data-limit]")) return; e.stopPropagation(); this._noClickUntil = Date.now() + 500; this._openChargeTarget(); });
     root.addEventListener("click", (e) => { const t = e.target.closest("[data-cl-tile]"); if (!t || t.dataset.clTile !== "stopped") return; e.stopPropagation(); this._clAsk(); });
     root.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-ms],[data-seats],[data-cl-resume]")) return;
+      if (e.button > 0 || e.target.closest("[data-id],[data-tp],[data-more],[data-himore],.hpanel,[data-page],[data-plan],[data-limit],[data-ms],[data-seats],[data-cl-resume]")) return;
       const t = e.target.closest("[data-ent],[data-open]"); if (!t) return;
       st = { t, x: e.clientX, y: e.clientY, held: false };
       st.timer = setTimeout(() => { if (st) { st.held = true; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} this._hold(st.t); } }, 520);
@@ -3631,6 +4064,16 @@ class DeepalS05Card extends HTMLElement {
   /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
   _noChain(sheet) {
     let y0 = 0, x0 = 0, axis = null;
+    /* a wheel on the backdrop must not scroll the dashboard behind it (a modal dialog does not stop scrolling by itself) */
+    sheet.addEventListener("wheel", (e) => {
+      for (const n of e.composedPath()) {
+        if (n === sheet) break;
+        if (!(n instanceof Element)) continue;
+        const oy = getComputedStyle(n).overflowY;
+        if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight + 1) return; /* this part scrolls itself */
+      }
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
     sheet.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; axis = null; }, { passive: true });
     sheet.addEventListener("touchmove", (e) => {
       if (!e.cancelable) return;
@@ -3902,6 +4345,7 @@ class DeepalS05Card extends HTMLElement {
  * and in the Home Assistant editor (saved in the card YAML). */
 const ALL_FILES = { ...HERO_FILES, ...DASH_FILES };
 const heroBases = (c) => (c.image_path ? [normPath(c.image_path)] : [`${SCRIPT_BASE}images/car/`]);
+/* heroBases is only an address prefix; the caller adds the version query for built-in photos (see _probe). */
 
 /* "Energy" sheet: a separate file (energy/energy.js), loads only when the battery tile is tapped */
 let _enP = null;
@@ -3913,7 +4357,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261208-05`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261213-02`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -4062,7 +4506,15 @@ class DeepalS05Settings extends HTMLElement {
       <label class="field inline">Labels ${this._sel("button_labels", c.button_labels, [["none", "No labels"], ["status", "Status only"], ["title", "Title only"], ["both", "Title + status (2 lines)"]])}</label>
       ${c.button_layout === "image" || c.button_layout === "swipe" ? this._opt(c.button_layout === "swipe" ? "Buttons per page" : "Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), c.button_layout === "swipe" ? "Swipe left for the next buttons." : "The first buttons in the list go in the main row, the rest under “More”.") : ""}${c.button_layout === "split" || !c.button_layout ? `${this._opt("Main buttons", this._seg("button_primary", String(c.button_primary || 4), [["3", "3"], ["4", "4"], ["5", "5"]]), "The first buttons in the list go in the main row, the rest under “More”.")}${this._opt("The rest", this._seg("buttons_more", c.buttons_more || "collapse", [["collapse", "Hidden"], ["show", "Always visible"]]))}` : ""}
       ${this._opt("Size", this._seg("button_size", c.button_size, [["s", "Small"], ["m", "Medium"], ["l", "Large"]]))}
-      ${this._infoHtml(c)}`;
+      ${this._infoHtml(c)}
+      <h4>Vehicle location</h4>
+      <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
+      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card.")))}
+      ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
+      <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
+      ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map."))}
+      ${this._tg("location_hide", c.location_hide !== false, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
+      ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Location button follows Control buttons above."))}</p>` : ""}` : ""}`;
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
   _tileWide(attr, k, l, sub, on, ic) { return `<button class="tile wide ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span><b>${l}</b><small>${sub}</small></span><i class="tk"></i></button>`; }
@@ -4082,7 +4534,7 @@ class DeepalS05Settings extends HTMLElement {
   _chgPreviews(c) {
     /* the card's own car photo (same colour as the card), small, so the preview shows the real result */
     const color = CAR_COLORS.some((x) => x[0] === c.car_color) ? c.car_color : "black", src = `${SCRIPT_BASE}images/` + "iso/" + color + "/base.webp";
-    const car = `<img class="pcar" src="${esc(src)}" alt="" loading="lazy" decoding="async">`;
+    const car = `<img class="pcar" src="${esc(layerAsset(src))}" alt="" loading="lazy" decoding="async">`;
     return [
       ["line", "Line", `${car}<b class="pl line">⚡ 7.2 kW · 1h 20m · AC</b>`],
       ["text", "Text", `${car}<b class="pl txt"><em>7.2 kW</em><small>1h 20m remaining</small><small class="u">AC</small></b>`],
@@ -4251,6 +4703,15 @@ class DeepalS05Settings extends HTMLElement {
         <button class="btn sm" data-addent data-mapping-step ${this._form.mkey ? "" : "hidden"} ${this._mappingState().off ? "disabled" : ""}>${ico("plus")} ${esc(I18N.t("Use this entity", []))}</button><small data-mapping-msg role="status">${esc(this._mappingState().text)}</small></div></details>
       <div class="note" id="note">${esc(this._note)}</div>`;
   }
+  /* Refuelling needs its one source entity. Say so when the chosen source cannot work, instead of showing a detector
+     as on while the backend has it off. The saved choice and the tank capacity are never changed here. */
+  _refuelSourceNote(c) {
+    if (!this._hass?.states) return "";
+    const id = resolveId(this._hass, c, "sensor.fuel_volume"), state = this._hass.states[id];
+    const known = state && !["unavailable", "unknown", "none", "None", ""].includes(String(state.state));
+    if (known) return "";
+    return `<p class="hint" data-refuel-source-missing>${esc(T("Refuelling detection is off: the fuel volume sensor {0} was not found or is unavailable. Fix the entity, or choose Fuel level.", `<code>${esc(id)}</code>`))}</p>`;
+  }
   _tabTank(c) {
     return hasFuel(this._hass, c) ? `<h4>Tank</h4>
       ${this._orow("Full-tank fuel range (km)", this._num("fuel_max", c.fuel_max, "1"), "0 = automatic (940 km for the hybrid). Enter a positive value to override.")}
@@ -4292,7 +4753,7 @@ class DeepalS05Settings extends HTMLElement {
     const test = (urls, cb) => { const im = new Image(); let i = 0; im.onload = () => cb(urls[i]); im.onerror = () => { i++; i < urls.length ? (im.src = urls[i]) : cb(null); }; im.src = urls[0]; };
     Object.keys(ALL_FILES).forEach((k) => {
       const f = c.images[k] || ALL_FILES[k];
-      const urls = /^(https?:)?\/\/|^\//.test(f) ? [f] : hb.map((b) => b + f);
+      const urls = /^(https?:)?\/\//.test(f) || f.startsWith("/") ? [f] : hb.map((b) => c.image_path ? b + f : assetUrl(b + f));
       test(urls, (u) => {
         const th = sr.querySelector(`[data-probe-hero="${k}"]`), st = sr.querySelector(`[data-st-hero="${k}"]`);
         if (th && u) th.style.backgroundImage = `url("${String(u).replace(/["\\\n\r()]/g, encodeURIComponent)}")`;
@@ -4332,7 +4793,8 @@ class DeepalS05Settings extends HTMLElement {
       ${hasFuel(this._hass, c) ? `<h4>Refuelling</h4>
       <div class="wtiles">${this._tileWide("data-tgl", "refuel_detection", "Refuelling detection", "Spots petrol fill-ups and asks for the litres and cost on the card. Turning it off keeps saved refuellings.", c.refuel_detection !== false, ico("fuel"))}</div>
       ${this._opt("Measure refuelling with", `<div class="wtiles two">${this._tileWide("data-sset", "refuel_source|volume", "Fuel volume (default)", "Litres straight from the fuel volume sensor.", c.refuel_source !== "level", ico("fuel"))}${this._tileWide("data-sset", "refuel_source|level", "Fuel level", "Litres calculated from the fuel level (%) and tank size.", c.refuel_source === "level", ico("fuel"))}</div>`, "No fuel volume sensor? Choose Fuel level. Saved refuellings stay when you switch.")}
-      ${this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.")}` : ""}
+      ${c.refuel_source === "volume" ? this._refuelSourceNote(c) : ""}
+      ${c.refuel_source === "level" ? this._orow("Fuel tank capacity (L)", this._stp("fuel_tank_l", c.fuel_tank_l, 1, "L"), "Used only with Fuel level. 20–120 L, default 51.") : ""}` : ""}
       <h4>Charging curve</h4>
       ${this._orow("A pause longer than this starts a new charge (min)", this._stp("charge_curve_gap", c.charge_curve_gap, 1, "min"), "In the live curve, a pause shorter than this keeps one charge; a longer pause starts a new one. 1–120, default 15.")}
       ${this._orow("Refresh the charging curve every (min)", this._stp("charge_curve_refresh", c.charge_curve_refresh, 1, "min"), "While charging, the curve moves to the current time this often, even without new car data. 1–60, default 5.")}
@@ -4509,7 +4971,7 @@ class DeepalS05Settings extends HTMLElement {
         s.has(id) ? s.delete(id) : s.add(id);
         return this._emit({ [key]: [...s] });
       }
-      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") v = cur === 0 && dir > 0 ? 50 : dir < 0 && cur <= 50 ? 0 : v; return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
+      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const now = window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(cur) ?? 0; v = dir > 0 ? (now === 0 ? 50 : Math.min(100, Math.ceil((now + 1) / 5) * 5)) : (now <= 50 ? 0 : Math.max(50, Math.floor((now - 1) / 5) * 5)); } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
       if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }
@@ -5038,7 +5500,7 @@ class CompanionChoice extends HTMLElement {
   static resizeStyles(){for(const picker of CompanionChoice.live)picker.syncAppearance?.();}
   constructor(){
     super();this.attachShadow({mode:'open'});this.options=[];this._value='';this._disabled=false;
-    this.shadowRoot.innerHTML='<style>:host{display:block;min-width:0;width:100%}*{box-sizing:border-box}button{font:inherit;color:inherit;cursor:pointer}.field{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:var(--choice-padding,10px 12px);border:var(--choice-border,1px solid var(--ds-line,rgba(127,127,127,.35)));border-radius:var(--choice-radius,var(--cp-ctl-r,12px));background:var(--choice-background,var(--ds-soft,var(--secondary-background-color,#262626)));color:var(--choice-color,var(--ds-fg,var(--primary-text-color,#eee)));font:var(--choice-font,inherit);text-align:start}.field:focus-visible{outline:2px solid var(--primary-color,#63cba3);outline-offset:2px}.field:disabled{opacity:.5;cursor:default}.field span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chevron{flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 4px 4px 0;opacity:.65}.menu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--divider-color,#454545);border-radius:12px;background:var(--card-background-color,#252525);color:var(--primary-text-color,#eee);box-shadow:0 12px 32px #0005;overflow:auto;overscroll-behavior:contain;z-index:10000}.menu:not(:popover-open){display:none}.option{display:block;width:100%;min-height:42px;border:0;border-radius:8px;padding:10px 12px;background:none;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere}.option[aria-selected=true]{background:color-mix(in srgb,var(--primary-color,#63cba3) 18%,transparent);color:var(--primary-color,#63cba3)}.option:hover,.option:focus{outline:0;background:color-mix(in srgb,var(--primary-color,#63cba3) 12%,transparent)}</style><button class="field" type="button" aria-haspopup="listbox" aria-expanded="false"><span></span><i class="chevron" aria-hidden="true"></i></button><div class="menu" role="listbox" popover="auto"></div>';
+    this.shadowRoot.innerHTML='<style>:host{display:block;min-width:0;width:100%}*{box-sizing:border-box}button{font:inherit;color:inherit;cursor:pointer}.field{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:var(--choice-padding,10px 12px);border:var(--choice-border,1px solid var(--ds-line,rgba(127,127,127,.35)));border-radius:var(--choice-radius,var(--cp-ctl-r,12px));background:var(--choice-background,var(--ds-soft,var(--secondary-background-color)));color:var(--choice-color,var(--ds-fg,var(--primary-text-color)));font:var(--choice-font,inherit);text-align:start}.field:focus-visible{outline:2px solid var(--cp-accent);outline-offset:2px}.field:disabled{opacity:.5;cursor:default}.field span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.chevron{flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 4px 4px 0;opacity:.65}.menu{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid var(--divider-color);border-radius:12px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:0 12px 32px #0005;overflow:auto;overscroll-behavior:contain;z-index:10000}.menu:not(:popover-open){display:none}.option{display:block;width:100%;min-height:42px;border:0;border-radius:8px;padding:10px 12px;background:none;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere}.option[aria-selected=true]{background:color-mix(in srgb,var(--cp-accent) 18%,transparent);color:var(--cp-accent)}.option:hover,.option:focus{outline:0;background:color-mix(in srgb,var(--cp-accent) 12%,transparent)}</style><button class="field" type="button" aria-haspopup="listbox" aria-expanded="false"><span></span><i class="chevron" aria-hidden="true"></i></button><div class="menu" role="listbox" popover="auto"></div>';
     this.button=this.shadowRoot.querySelector('.field');this.menu=this.shadowRoot.querySelector('.menu');
     this.button.addEventListener('click',()=>this.open());
     this.button.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();this.open(event.key);}});
@@ -5134,12 +5596,44 @@ window.__DEEPAL_COMPANION_UI = {
   /* A page that left the DOM drops its observer, so a closed dashboard is not kept in memory. */
   pruneLanguage() { I18N.prune(); },
   t: (s, ...a) => I18N.t(s, a),
+  /* the one charging-target range, shared by the card, the Control Center and the settings */
+  chargeTargetValue: (raw) => UI.chargeTargetValue(raw),
+  chargeTargetLegacy: (raw) => UI.chargeTargetLegacy(raw),
   tError,
   settingsTag: SETTINGS_TAG,
   version: CARD_VERSION,
   credit: CARD_CREDIT,
   normalize: config => mergeConfig(config, {}),
   resolveId,
+  /* Vehicle location: one model and one window for every surface (the card, the Appearance Studio preview and the
+     Control Center). The card bundle owns the code; a page outside the card reads it here instead of keeping a second
+     copy of the zones, the mode or the map adapter. */
+  location: {
+    enabled: (config) => !!(config && config.location_on),
+    read: (hass, config, last) => locRead(hass, config, last),
+    view: (model, now) => locView(model, now),
+    mode: (config) => locMode(config),
+    entity: (hass, config) => locEntity(hass, config),
+    action: (hass, config) => locAction(hass, config),
+    actionView: (hass, config) => locActionView(hass, config),
+    ago: (ms) => locAgo(ms),
+    /* The shared window in a host outside the card. `head: false` leaves the title and the close button to the host's
+       own sheet. The handle repaints the window and drops its map with it. */
+    mount(host, options = {}) {
+      if (!host) return null;
+      const part = new CompanionLocationPart({
+        el: () => (options.el ? options.el() : { box: host }),
+        config: () => (typeof options.config === "function" ? options.config() : options.config) || {},
+        hass: () => (typeof options.hass === "function" ? options.hass() : options.hass) || null,
+        vehicle: () => (typeof options.vehicle === "function" ? options.vehicle() : options.vehicle) || "",
+        preview: () => false, head: () => options.head !== false,
+        connected: () => true, dark: () => true, force: () => {}, open: () => {},
+        sheetOpen: () => true,
+      });
+      part.sheet(host);
+      return { refresh: () => part.sheet(host), destroy: () => part.destroy() };
+    },
+  },
   /* The card's own list of states that mean "no value"; the Control Center reads the same list. */
   noValue: BAD,
   format: hass => haFmt(hass),
@@ -5207,6 +5701,7 @@ window.__DEEPAL_COMPANION_UI = {
     const states=mode==='live'?hass.states:{...hass.states},now=card?._previewScenarioTime||new Date().toISOString();
     const put=(key,value,attributes={})=>{const id=resolveId(hass,config,key);states[id]={...(states[id]||{}),entity_id:id,state:String(value),attributes:{...(states[id]?.attributes||{}),...attributes},last_changed:now,last_updated:now};};
     if(mode!=='live'){
+      if(String(mode).indexOf('loc-')===0)this.previewLocation(states,card,mode);
       OPEN_ITEMS.forEach(([key])=>put(key,'off'));DIAG.forEach(([key])=>put(key,'off'));
       put('lock.doors','locked');put('binary_sensor.cloud_connection','on');
       const sim=mode==='limit-wait'?'ac':mode==='limit-stop'?'plugged':mode,charging=sim==='ac'||sim==='dc',plugged=charging||sim==='plugged'||sim==='complete';
@@ -5248,8 +5743,24 @@ window.__DEEPAL_COMPANION_UI = {
       const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;
     }});
   },
+  /* Appearance Studio: a synthetic Vehicle Location state. It writes only into the preview's copy of the states (never
+     to the real hass), so the owner can inspect all three modes and the shared window while the real tracker is unknown.
+     The preview card points at the synthetic tracker; the saved configuration is untouched. */
+  previewLocation(states,card,mode){
+    const preset=String(mode).slice(4),now=new Date().toISOString(),id='device_tracker.companion_preview_location';
+    const zones={home:['Home','mdi:home',10.10,10.10,120],work:['Work','mdi:briefcase',10.42,10.30,100],garage:['Garage','mdi:garage',10.104,10.104,40]};
+    for(const [slug,[name,icon,latitude,longitude,radius]] of Object.entries(zones))states['zone.'+slug]={entity_id:'zone.'+slug,state:'0',attributes:{friendly_name:name,icon,latitude,longitude,radius,passive:false},last_changed:now,last_updated:now};
+    const inside=preset==='home'?zones.home:preset==='work'?zones.work:preset==='zone'?zones.garage:null;
+    const at=inside?{latitude:inside[2],longitude:inside[3],gps_accuracy:12}:preset==='away'?{latitude:10.9,longitude:10.9,gps_accuracy:18}:{};
+    const state=preset==='unknown'?'unknown':preset==='away'?'not_home':preset==='zone'?'garage':preset;
+    states[id]={entity_id:id,state,attributes:{source_type:'gps',...at},last_changed:now,last_updated:now};
+    if(card){if(card._locPreviewOriginal===undefined)card._locPreviewOriginal={on:card._c.location_on,entity:card._c.location_entity};card._c.location_on=true;card._c.location_entity=id;}
+    return id;
+  },
   applyPreview(card,hass,mode='live',interactive=card?._previewCanClick||false){
     if(!card||!hass)return;
+    /* Leaving a synthetic location state puts the preview's own configuration back (the saved one was never touched). */
+    if(String(mode).indexOf('loc-')!==0&&card._locPreviewOriginal!==undefined){card._c.location_on=card._locPreviewOriginal.on;card._c.location_entity=card._locPreviewOriginal.entity;delete card._locPreviewOriginal;}
     if(card._previewMode!==mode)card._previewChargePromptDone=false;
     if(mode==='charge-detected'&&!card._previewChargePromptDone){if(!card._compChargePrompt)card._compChargePrompt={id:'preview-charge',s:Date.now()-3600000,e:Date.now(),from:58,to:68,gain:10,kwh:1.84,live:false,profiles:[{id:'home',name:'Home',price:.25,free:false},{id:'work',name:'Work',price:0,free:true},{id:'ionity',name:'IONITY',price:.5,free:false}]};}
     else card._compChargePrompt=null;
@@ -5314,7 +5825,7 @@ const companionDesign = (config={},name="") => {
 };
 /* Refuelling strip and fuel history (companion-refuel.js); the Energy sheet adds the same text to its own styles. */
 const companionFuelCss=`
-.fuel-strip,.fh-x{--fuel-warn:light-dark(#a85a06,#ffcb66);--fuel-ok:light-dark(#0b7a4b,#4ade80)}
+.fuel-strip,.fh-x{--fuel-warn:var(--series-unpriced);--fuel-ok:var(--series-free)}
 .fp-pump{color:var(--fuel-ok)}
 .fp-chip{flex:none;padding:3px 8px;border-radius:999px;border:1px solid rgba(var(--ds-warn,250,204,21),.35);background:rgba(var(--ds-warn,250,204,21),.1);color:var(--fuel-warn);font-size:11px;font-weight:600;white-space:nowrap}
 .fp-row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1fr) 44px;gap:8px;align-items:stretch}
@@ -5352,7 +5863,9 @@ const companionFuelCss=`
 const companionDesignCss = `
 :host{width:100%;margin-inline:auto;container-type:inline-size}
 ha-card[data-companion-design]{position:relative}
-.sheet{pointer-events:none;background:transparent;overscroll-behavior:auto}
+/* The scrim is a real backdrop even when it is visually transparent: it covers the viewport, takes the tap that dismisses
+   the popup, and keeps the wheel and the touches from reaching the card and the dashboard behind it. */
+.sheet{pointer-events:auto;background:transparent;overscroll-behavior:contain}
 .sheet>.box{pointer-events:none;box-shadow:0 14px 60px #0009}.sheet.show>.box{pointer-events:auto}
 ha-card[data-companion-design=energy]{display:flex;flex-direction:column}
 ha-card[data-companion-design=energy]>.hero{order:1!important}
@@ -5865,6 +6378,8 @@ class CompanionStats {
   }
 }
 
+/* The one charge-plan window policy of the card UI (the backend has the same rule and is authoritative). */
+const PLAN_MIN_MINUTES = 5, PLAN_MAX_MINUTES = 1435;
 /* Charging controls for one card: the charge plan (Deepal schedule switch with start/end time and Until full) and the
    charger limit status (row, tile, Charge anyway). One instance per card. It owns the plan sheet panel, the unsaved plan draft
    and the charger-limit fetch state (every 15 s while the limit is on, every 5 minutes while it is off; one request at a time).
@@ -5889,10 +6404,13 @@ class CompanionCharging {
   planHas() { return !!this.deps.obj("switch.charge_schedule") && !!this.deps.obj("time.charge_schedule_start") && !!this.deps.obj("time.charge_schedule_end"); }
   planOn() { return this.deps.s("switch.charge_schedule") === "on"; }
   planFullHas() { return !!this.deps.obj("switch.charge_schedule_to_full"); }
-  planFull() { return this.planFullHas() && this.deps.s("switch.charge_schedule_to_full") === "on"; }
-  /* A car without the Until full switch (S05 EV) takes a plan with only a start time, like the car and the Deepal app do: the End
-     field may stay empty and the car then charges until it is done. True when this draft is such a plan. */
-  planEndless(q) { return !!q && !q.full && !q.end && !this.planFullHas(); }
+  /* Until full is the same choice on every car. A car with the switch (S05 PHEV) keeps it in that switch; a car without it (S05 EV)
+     has no end time instead: a plan with a start and no end is "until full", and saving "until full" sends only a start time. */
+  planFull() { return this.planFullHas() ? this.deps.s("switch.charge_schedule_to_full") === "on" : !!this.planTime("charge_schedule_start") && !this.planTime("charge_schedule_end") && !this.planEndUnavailable(); }
+  /* An end time entity that is unavailable is not an intentionally empty end: only unknown (no end set) means until full. */
+  planEndUnavailable() { return (this.deps.obj("time.charge_schedule_end") || {}).state === "unavailable"; }
+  /* True when this draft is an Until full plan on a car without the switch: the backend then saves it without an end time. */
+  planEndless(q) { return !!q && !!q.full && !this.planFullHas(); }
   /* Deepal Alternative marks a plan saved in the Deepal app or on the car (S05 PHEV) as not controllable: the car rejects changing it from Home Assistant. A missing attribute (BEV, older versions) means controllable. */
   planLocked() { return (this.deps.obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
   /* The editor is read only for a plan set in the app or car, or for a user without permission to control the plan. */
@@ -5904,13 +6422,41 @@ class CompanionCharging {
     const on = this.planOn();
     return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
   }
-  planSub(q) { return q.on ? (this.planEndless(q) ? T("From {0}", q.start || "--:--") : q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
-  /* The Deepal app refuses a plan whose end is less than 30 minutes after its start (across midnight too). */
+  /* The charge limit button beside the clock: a round button, the size of the clock, with the limit icon and the selected limit under
+     it (97), or the no-limit icon alone when there is none (Off, or 100 %). It opens the Control Center's own Charge target window
+     over the card (card.js loads it), so the card has no second limit editor. The number is accent coloured while the limiter is live. Shown when the Companion backend
+     is there (the limit itself runs in the backend), and in the settings preview. */
+  limitBtn() {
+    const h = this.deps.hass(); if (!h || (!h.companionRequest && !this.deps.preview())) return "";
+    /* The same rule as the Control Center: changing the target is administrator-only (the backend refuses anyone else).
+       The settings preview shows the button without a user. */
+    if (!this.deps.preview() && h.user && h.user.is_admin === false) return "";
+    const demo = this.clDemo();
+    const raw = (window.__DEEPAL_COMPANION_UI?.chargeTargetValue || ((v) => Number(v) || 0))(this.deps.config().charge_target);
+    const t = demo && !raw ? 80 : raw;
+    /* 100 % is a valid full target, but it never stops a charge: the button shows the no-limit icon for it,
+       exactly as the charger limit treats it. A legacy 45/77/97 stays visible because it still works. */
+    const set = Number.isFinite(t) && t > 0 && t < 100, legacy = !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(t);
+    const live = (this.clCurrent() || {}).mode === "live";
+    const name = T("Charge limit") + ": " + (set ? t + "%" + (legacy ? " · " + T("Legacy target") : "") : T("Off"));
+    return `<button class="cpb cpl${set ? " n" : ""}${set && live ? " on" : ""}" data-limit aria-label="${esc(name)}" title="${esc(name)}">${set ? `${ico("limit")}<b class="cpn">${t}</b>` : ico("nolimit")}</button>`;
+  }
+  planSub(q) { return q.on ? (q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
+  /* Minutes from start to end on the car's clock, across midnight. The policy itself lives in one place:
+     PLAN_MIN_MINUTES/PLAN_MAX_MINUTES here, plan_window_error() in the backend (which is authoritative). */
   planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
   /* Save stays off until something differs from what the car has now (switch, start, end or Until full). */
   planChanged(q) { const full = this.planFull(); return q.on !== this.planOn() || q.start !== this.planTime("charge_schedule_start") || !!q.full !== full || (!q.full && q.end !== this.planTime("charge_schedule_end")); }
   planSyncSave() { const sv = this.planEl?.querySelector("[data-plan-save]"); if (sv) sv.disabled = !!this.busy || this.planReadOnly() || !this.planOk(this.draft) || !this.planChanged(this.draft); }
-  planOk(q) { return !!q.start && (!!q.full || this.planEndless(q) || (!!q.end && this.planGap(q.start, q.end) >= 30)); }
+  /* Save is allowed when something may be sent. Switching the plan off never needs a valid window, so a plan
+     stored by the app or the car with a short window can always be disabled. */
+  planOk(q) {
+    if (!q.start) return false;
+    if (!q.on || q.full) return true;
+    if (!q.end) return false;
+    const gap = this.planGap(q.start, q.end);
+    return gap >= PLAN_MIN_MINUTES && gap <= PLAN_MAX_MINUTES;
+  }
   async planPaint() {
     const d = this.planEl; if (!d) return;
     if (this.deps.style() === undefined) { /* the time fields and labels are the preconditioning panel's own, so its stylesheet is reused */
@@ -5919,19 +6465,17 @@ class CompanionCharging {
       if (this.planEl !== d) return;
     }
     const q = this.draft || (this.draft = { on: this.planOn(), start: this.planTime("charge_schedule_start"), end: this.planTime("charge_schedule_end"), full: this.planFull() });
-    const hasFull = this.planFullHas();
     const lk = this.planLocked(), denied = this.planDenied(), dis = lk || denied ? " disabled" : "", ptz = (this.deps.obj("time.charge_schedule_start") || {}).attributes?.time_zone;
     const fld = (label, k) => `<div class="f cpc"><div class="lab"><span>${esc(T(label))}</span></div><input type="time" data-plan-t="${k}" aria-label="${esc(T(label))}" value="${esc(q[k])}"${dis}></div>`;
     /* End: a small "Until full" pill sits on the End card; when on, the time field becomes "Until full / No cutoff" */
-    const pill = hasFull ? `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>` : "";
+    const pill = `<button type="button" class="cpfp${q.full ? " on" : ""}" data-plan-full aria-pressed="${q.full ? "true" : "false"}" aria-label="${esc(T("Charge until full"))}" title="${esc(T("No end time: the car charges until the battery is full."))}"${dis}>${esc(T("Until full"))}</button>`;
     const endCard = `<div class="f cpc"><div class="lab"><span>${esc(T("End"))}</span>${pill}</div>${q.full ? `<div class="cpfb"><b>${ico("battery")}<em>${esc(T("Until full"))}</em></b><span>${esc(T("No cutoff"))}</span></div>` : `<input type="time" data-plan-t="end" aria-label="${esc(T("End"))}" value="${esc(q.end)}"${dis}>`}</div>`;
-    const endless = !hasFull ? `<p class="cpne" data-plan-endless${this.planEndless(q) ? "" : ' style="display:none"'}>${esc(T("No end time: the car charges until the battery is full."))}</p>` : "";
     d.innerHTML = `<style>${this.deps.style()}</style>${lk ? `<p class="lkh" data-plan-locked>${esc(T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here."))}</p>` : denied ? `<p class="lkh" data-plan-denied>${esc(T("You do not have permission to change the charge plan."))}</p>` : ""}<button class="cpr${q.on ? " on" : ""}" data-plan-sw role="switch" aria-checked="${q.on}"${dis}><span>${esc(T("Scheduled charging"))}<small data-plan-sub>${esc(this.planSub(q))}</small></span><i class="sw ${q.on ? "on" : ""}"></i></button>
-      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>${endless}
+      <div class="pc cpq"><div class="two">${fld("Start", "start")}${endCard}</div></div>
       <button class="cpsave" data-plan-save${lk || denied || this.busy || !this.planOk(q) || !this.planChanged(q) ? " disabled" : ""}>${esc(T("Save plan"))}</button>${ptz ? `<p class="cptz">${esc(T("Car time zone"))} ${esc(ptz)}</p>` : ""}`;
     const fb = d.querySelector("[data-plan-full]");
     if (fb) fb.addEventListener("click", () => { this.draft.full = !this.draft.full; this.planPaint(); d.querySelector("[data-plan-full]")?.focus({ preventScroll: true }); });
-    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); const note = d.querySelector("[data-plan-endless]"); if (note) note.style.display = this.planEndless(this.draft) ? "" : "none"; }));
+    d.querySelectorAll("[data-plan-t]").forEach((i) => i.addEventListener("input", () => { this.draft[i.dataset.planT] = i.value; this.planSyncSave(); const sub = d.querySelector("[data-plan-sub]"); if (sub) sub.textContent = this.planSub(this.draft); }));
   }
   async planAct(b) {
     const q = this.draft; if (!q || this.busy || this.planReadOnly()) return;
@@ -5949,32 +6493,41 @@ class CompanionCharging {
   }
   /* What is wrong with a draft before anything is sent ("" when it can be sent). Shared with the Control Center's plan editor. */
   planProblem(q) {
-    const full = !!q.full && this.planFullHas(), tm = /^\d\d:\d\d$/, open = this.planEndless(q);
+    const full = !!q.full, tm = /^\d\d:\d\d$/;
     if (this.planLocked()) return T("This plan was set in the Deepal app or in the car. Turn it off there first, then set it here.");
     if (this.planDenied()) return T("You do not have permission to change the charge plan.");
-    if (!tm.test(q.start) || (!full && !open && !tm.test(q.end))) return T(full || open ? "Choose a start time." : "Choose a start and end time.");
-    if (!full && !open && this.planGap(q.start, q.end) < 30) return T("The end time must be at least 30 minutes after the start time.");
+    if (!tm.test(q.start)) return T(full ? "Choose a start time." : "Choose a start and end time.");
+    if (!q.on) return "";  /* switching off is always allowed */
+    if (full) return "";
+    if (!tm.test(q.end)) return T("Choose a start and end time.");
+    const gap = this.planGap(q.start, q.end);
+    if (gap === 0) return T("The end time must be different from the start time.");
+    if (gap < PLAN_MIN_MINUTES) return T("The end time must be at least 5 minutes after the start time.");
+    if (gap > PLAN_MAX_MINUTES) return T("The end time must be at most 1435 minutes (23 hours 55 minutes) after the start time.");
     return "";
   }
   /* The commands for a valid draft: the Deepal schedule service, then the Until full switch when it changes. Shared with the
      Control Center's plan editor, so both places send exactly the same thing. */
   async planSend(q) {
-    const full = !!q.full && this.planFullHas(), tm = /^\d\d:\d\d$/;
-    /* The car service always needs an end time; with "until full" the switch replaces it, so use one the app would accept. */
+    const full = !!q.full, tm = /^\d\d:\d\d$/;
+    /* The car service always needs an end time; with "until full" the switch replaces it, so the backend uses the
+       stored end or start + 8 h. The card computes that fallback only when there is no Companion backend. */
     const old = this.planTime("charge_schedule_end"), m = (t) => { const [h, n] = t.split(":").map(Number); return h * 60 + n; };
     const plus8 = (() => { const v = (m(q.start) + 480) % 1440; return String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0"); })();
-    const end = tm.test(q.end) && this.planGap(q.start, q.end) >= 30 ? q.end : (tm.test(old) && this.planGap(q.start, old) >= 30 ? old : plus8);
+    const usable = (t) => { const gap = tm.test(t) ? this.planGap(q.start, t) : -1; return gap >= PLAN_MIN_MINUTES && gap <= PLAN_MAX_MINUTES; };
+    const fallback = usable(q.end) ? q.end : (usable(old) ? old : plus8);
     const change = this.planFullHas() && full !== this.planFull(), open = this.planEndless(q);
     const h = this.deps.hass();
     /* No end time on a car without the Until full switch: the Deepal schedule service always needs an end, so only the Companion
        backend can send it (it asks Deepal Alternative for a plan without an end, as the car and the Deepal app save it). */
     if (open) {
       if (!h.companionRequest) throw new Error(T("A plan without an end time needs the Deepal Companion integration."));
-      await h.companionRequest("plan_set", { start_time: q.start, end_time: end, enabled: !!q.on, no_end: true }); return;
+      await h.companionRequest("plan_set", { start_time: q.start, end_time: q.end || "", enabled: !!q.on, no_end: true }); return;
     }
-    /* The backend checks the user's permission on the plan entities and sends the same two commands (the schedule service, then the Until full switch when it changes). Without the Companion backend the card sends them itself. */
-    if (h.companionRequest) { await h.companionRequest("plan_set", { start_time: q.start, end_time: end, enabled: !!q.on, ...(change ? { until_full: full } : {}) }); return; }
-    await h.callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: end, enabled: !!q.on });
+    /* The backend checks the user's permission on the plan entities, validates the window and owns the end fallback,
+       then sends the same two commands. Without the Companion backend the card sends them itself. */
+    if (h.companionRequest) { await h.companionRequest("plan_set", { start_time: q.start, end_time: full || !q.end ? "" : q.end, enabled: !!q.on, ...(change ? { until_full: full } : {}) }); return; }
+    await h.callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: fallback, enabled: !!q.on });
     if (change) await h.callService("switch", full ? "turn_on" : "turn_off", { entity_id: this.deps.id("switch.charge_schedule_to_full") });
   }
   /* Charger limit status for the charging block: asked now and then while the car is plugged in (the limit itself runs in the backend). */
@@ -6026,8 +6579,7 @@ class CompanionCharging {
 /* The Control Center's plan editor reuses this class for the plan state and commands (no second implementation). */
 if (window.__DEEPAL_COMPANION_UI) window.__DEEPAL_COMPANION_UI.ChargingControls = CompanionCharging;
 
-/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick and
-   Limit pill, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
+/* Energy tile for one card: the battery/fuel tile in the stats row (ring or half gauge, ranges, SOC and fuel %, charge-limit tick, charging roll), its exclusive styles and the animation-keeping write of the stats row. Pure functions: the card passes
    its values in (energyTileMarkup) and the charger limit comes from Charging Controls as limitOn; the plan button is its markup.
    Function declarations, so the card stylesheet can include energyTileCss() although this file comes later in the bundle. */
 function energyTileCss() {
@@ -6041,7 +6593,7 @@ function energyTileCss() {
 .gauge .c .gf { display:inline-flex; align-items:center; gap:2px; font-size:15px; font-weight:700; letter-spacing:-.02em; margin-top:2px; } .gauge .c .gf svg.i { width:14px; height:14px; transform:none; overflow:visible; }
 .gauge .c small { font-size:12px; font-weight:500; color: var(--ds-fg2); }
 .gauge .c .lim { margin-top:2px; font-size:10.5px; font-weight:500; letter-spacing:0; line-height:1.2; color: var(--ds-fg2); white-space:nowrap; } .gauge .c .lim b { font-weight:700; color: var(--ds-fg); opacity:.85; } /* charge limit under the fuel percentage: quiet text, the value a little stronger */
-.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; } .t2.batt .lim-pill { position:absolute; left:12px; bottom:10px; padding:2px 8px; border-radius:999px; background:rgba(var(--ds-ac),.16); color:var(--ds-fg); font-size:11px; font-weight:500; line-height:1.3; white-space:nowrap; pointer-events:none; z-index:2; } /* with the limit line the stack sits higher, so the last line stays inside the tile */
+.gauge .c.hl { padding-bottom:16px; box-sizing:border-box; } .t2.batt { position:relative; }
 .t2.batt[data-eui=gauge] { container-type:inline-size; } .t2.batt[data-eui=gauge] > .lg:not(.hv) { display:none; }
 .hg { position:relative; width:100%; margin-top:6px; pointer-events:none; }
 .t2 .lg.hv { flex-direction:row; justify-content:space-between; gap:6px; margin-top:6px; }
@@ -6095,9 +6647,9 @@ function energyLiquidY(pct) {
   return 50 - (lo + hi) / 2;
 }
 /* The tile markup. m: bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining (charge time left), chargeTarget,
-   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton. */
+   limitOn, energyUi, energySheet, chgRoll, batteryId, planButton, limitButton. */
 function energyTileMarkup(m) {
-  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton } = m;
+  const { bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging, leftTxt, remaining, chargeTarget, limitOn, energyUi, energySheet, chgRoll: rollOn, batteryId, planButton, limitButton } = m;
   const num = (n) => (n === null ? "--" : Math.round(n)), cl = (x) => (x === null ? 0 : Math.min(100, Math.max(0, x)));
   const chgSub = "";
   /* Circle: the percentage corresponds to the VISIBLE arc (from the bottom edge of the tile to the right edge), not the whole circle */
@@ -6106,7 +6658,6 @@ function energyTileMarkup(m) {
   const oEnd = at(o0, o1, bat);
   const clOn = limitOn; /* the limit is on only in live mode: when it is off there is no tick and no pill */
   const tgState = UI.chargeTarget(bat, charging, remaining, chargeTarget), tgMark = tgState && tgState.goal < 100 ? (() => { const a = Math.min(at(o0, o1, tgState.goal), o1 - 8.6) * Math.PI / 180, /* never behind the tile edge */ ln = (cls) => `<line class="${cls}" x1="${f1(50 + 41.0 * Math.cos(a))}" y1="${f1(50 + 41.0 * Math.sin(a))}" x2="${f1(50 + 47.0 * Math.cos(a))}" y2="${f1(50 + 47.0 * Math.sin(a))}"/>`; return ln(clOn ? "tg" : "tg off"); })() : ""; /* live limit: info colour; off or dry run: a muted tick, so the target still shows */ /* the limit tick is a plain white notch inside the battery band (ring r 44, stroke 8.5: band 39.75 to 48.25), from radius 41.0 to 47.0 so it keeps about 1.25 units of clearance on each edge; no halo or outline, and it never reaches the plan clock. A 100 % limit is the end of the ring itself (at the tile edge), so it gets no tick */
-  const limPill = tgState && clOn && tgState.goal < 100 ? `<span class="lim-pill">${esc(T("Limit {0}%", tgState.goal))}</span>` : ""; /* shown only while the limit is on; bottom-left of the tile */
   const flow = charging && bat !== null && bat < 99.5 ? `<circle class="fg" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - oEnd)} 360" stroke-dashoffset="-${f1(oEnd)}"/><circle class="fp" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="25 360" style="--fs:-${f1(oEnd)};--fe:-${f1(Math.max(oEnd, o1 - 25))}"/>` : "";
   /* Liquid style (the third choice): the outer ring itself is the battery reservoir, filled from the bottom up both sides.
      Waves and bubbles move only while charging, the level moves smoothly between REPORTED readings only (nothing is
@@ -6150,7 +6701,7 @@ function energyTileMarkup(m) {
         ${energyUi === "liquid" ? lqMarkup : `<div class="gauge"><svg viewBox="0 0 100 100" aria-hidden="true">
           <circle class="tr" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(o1 - o0)} 360" stroke-dashoffset="-${f1(o0)}"/><circle class="ev" cx="50" cy="50" r="44" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(oEnd - o0)} 360" stroke-dashoffset="-${f1(o0)}"/>${flow}${tgMark}
           ${fu ? `<circle class="tr" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(i1 - i0)} 360" stroke-dashoffset="-${f1(i0)}"/><circle class="fu" cx="50" cy="50" r="33" stroke-width="8.5" pathLength="360" stroke-dasharray="${f1(at(i0, i1, fuelPct) - i0)} 360" stroke-dashoffset="-${f1(i0)}"/>` : ""}</svg>
-          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}${limPill}`}</div>${planButton}</div>`;
+          <div class="c"><span>${bat === null ? "--" : Math.round(bat)}<small>%</small></span>${fu ? `<span class="gf" style="color:rgb(${fuRgb})">${fuelPct === null ? "--" : Math.round(cl(fuelPct))}<small>%</small></span>` : ""}</div></div>`}`}</div>${planButton}${limitButton || ""}</div>`;
 }
 /* Liquid style: the level and the fuel ring glide from the previous REPORTED reading to the new one (Web Animations on the
    fresh nodes). A rewrite of the row for another reason continues a running glide at its point. Nothing is ever animated past
@@ -6249,10 +6800,10 @@ const FUEL=window.__DEEPAL_COMPANION_FUEL={
   },
   fmt(hass,currency){
     const lang=hass?.locale?.language||'en',cur=currency||hass?.config?.currency||'EUR',f=haFmt(hass),nums=haNumberLocale(hass);
-    const money=(value,digits)=>{try{return new Intl.NumberFormat(nums,{style:'currency',currency:cur,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+cur;}};
+    const money=(value,digits,code)=>{const unit=code||cur;try{return new Intl.NumberFormat(nums,{style:'currency',currency:unit,...(digits?{minimumFractionDigits:digits,maximumFractionDigits:digits}:{})}).format(value);}catch(_){return new Intl.NumberFormat(nums,{maximumFractionDigits:digits||2}).format(value)+' '+unit;}};
     let symbol=cur;try{symbol=new Intl.NumberFormat(nums,{style:'currency',currency:cur}).formatToParts(0).find(p=>p.type==='currency')?.value||cur;}catch(_){}
     return {lang,money,symbol,
-      price:value=>Number.isFinite(value)?money(value,3)+'/L':'–/L',
+      price:(value,code)=>Number.isFinite(value)?money(value,3,code)+'/L':'–/L',
       litres:value=>new Intl.NumberFormat(nums,{maximumFractionDigits:1,minimumFractionDigits:1}).format(value)+' L',
       input:(value,digits=2)=>Number.isFinite(value)?new Intl.NumberFormat(lang,{maximumFractionDigits:digits,useGrouping:false}).format(value):'',
       when:t=>f.dm(t)+' · '+f.hm(t),day:t=>f.dm(t),f};
@@ -6384,7 +6935,7 @@ FUEL.mountHistory=async function(body,card,ctx={}){
   body.querySelectorAll('.fh-x').forEach(n=>n.remove());
   const fm=FUEL.fmt(hass,data.currency),admin=hass?.user?.is_admin!==false,box=document.createElement('div');box.className='fh-x';
   const sum=data.summary||{};
-  const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price):''].filter(Boolean).join(' · '):'';
+  const fuelLine=sum.count?[sum.count+' × '+fm.litres(sum.litres||0),sum.average_price!=null?fm.price(sum.average_price,sum.currency):'',sum.mixed?T('Different currencies are not added'):''].filter(Boolean).join(' · '):'';
   const acts=(admin?'<button type="button" class="cc-button fh-plus" data-fh="add">'+ico('plus')+esc(T('Add refuelling'))+'</button>':'')+(ctx.actions||'');
   /* ctx.merge (costs tab): one "This month" list, the caller's rows ({t, html}, display only) mixed with the refuellings by date, newest first */
   const merge=ctx.merge,items=merge?[...data.rows.map(row=>({t:row.t,html:FUEL.rowHtml(row,fm,admin).replace('<div class="fh-row"','<div class="fh-row" role="listitem"')})),...(merge.rows||[])].sort((a,b)=>b.t-a.t):null;
@@ -6436,7 +6987,7 @@ FUEL.mountHistory=async function(body,card,ctx={}){
 };
 FUEL.rowHtml=function(row,fm,admin){
   const mark=row.source==='manual'?'<span class="fh-mk">'+esc(T('manual'))+'</span>':row.litres_corrected!=null?'<span class="fh-mk c">'+esc(T('corrected'))+'</span>':'<span class="fh-mk">≈ '+esc(row.source==='fuel_percent'?T('from fuel level'):T('estimate'))+'</span>';
-  const value=row.total!=null?'<b>'+esc(fm.money(row.total))+'</b>'+(row.price_per_litre!=null?'<small>'+esc(fm.price(row.price_per_litre))+'</small>':''):'<span class="fh-pend">'+esc(T('Cost pending'))+'</span>';
+  const value=row.total!=null?'<b>'+esc(fm.money(row.total,2,row.currency))+'</b>'+(row.price_per_litre!=null?'<small>'+esc(fm.price(row.price_per_litre,row.currency))+'</small>':''):'<span class="fh-pend">'+esc(T('Cost pending'))+'</span>';
   return '<div class="fh-row" data-refuel="'+esc(row.id)+'"><span class="fh-ic">'+ico('fuel')+'</span><div class="fh-m"><b>'+esc(fm.when(row.t))+'</b><small>'+(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+esc(fm.litres(row.litres))+' '+mark+'</small></div><div class="fh-v">'+value+'</div>'+(admin?'<button type="button" class="fh-ed" data-fh-edit="'+esc(row.id)+'" aria-expanded="false" aria-label="'+esc(T('Edit refuelling'))+'" title="'+esc(T('Edit refuelling'))+'">'+ico('pen')+'</button>':'<span></span>')+'</div>';
 };
 
@@ -6454,7 +7005,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.1&rev=20261208-05').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.2&rev=20261213-02').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});
@@ -6848,7 +7399,7 @@ function climateSheetMarkup(c) {
 function climateSeatsMarkup(layerBase) {
   const B = `${layerBase}interior/`;
   const btns = INT_SPOTS.map(([id, , icon, name, x, y]) => `<button class="sbtn ${icon === "seatvent" ? "cool" : "hot"}" data-spot="${id}" style="left:${x}%;top:${y}%" aria-label="${esc(I18N.t(name, []))}" title="${esc(name)}">${ico(icon)}<span class="lvl"><i></i><i></i><i></i></span></button>`).join("");
-  return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(B)}base.webp?r=2" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(B + n)}.webp?r=2" alt="">`).join("")}${btns}</div></div>`;
+  return `<div class="ipane"><div class="ipi"><img data-l="base" src="${esc(layerAsset(B + "base.webp"))}" alt="">${INT_LAYERS.map((n) => `<img class="l" data-l="${n}" src="${esc(layerAsset(B + n + ".webp"))}" alt="">`).join("")}${btns}</div></div>`;
 }
 function climateSeatIndicator(c, level) {
   const L = level, pick = (h, v) => (L(h) > 0 ? "h" : L(v) > 0 ? "v" : "");
@@ -7128,6 +7679,617 @@ function vehicleCvGate(box, imgs) {
   need.forEach((im) => im.addEventListener("load", check));
   timer = setTimeout(reveal, 6000);
 }
+
+/* ───────────────────────── Vehicle location on the card ─────────────────────────
+ * Embedded section, Expandable row, Popup Quick Action and the shared window, all on the one model of
+ * source/core/location-model.js. The map is Home Assistant's own map surface: no key, no subscription and no
+ * second map engine. It is created only when it is seen and dropped when the section closes, the card is
+ * removed or the window closes, so a disabled or collapsed feature costs nothing.
+ * The card stays the only command authority: nothing here sends a service call. */
+
+/* ─────────────── The native map surface ───────────────
+ * The Lovelace Map Card is a frame around Home Assistant's own map element `ha-map`. `ha-map` draws the tiles,
+ * the marker, the GPS accuracy circle, the zoom controls and the attribution, and it takes the theme from the
+ * Home Assistant theme itself. We use that element directly, so the map is a surface and never a card inside
+ * our card. The map card is the fallback for a frontend whose engine cannot be driven on its own; its frame is
+ * then removed with Home Assistant's own card variables, never by touching its shadow DOM.
+ * Nothing here loads a map library, a tile provider or a key of its own. */
+const LOCATION_MAP_ENGINE = "ha-map";
+/* Card elements that wrap the engine; used only by the fallback. */
+const LOCATION_MAP_TAGS = ["hui-map-card", "ha-map-card"];
+
+/* ─────────────── Opt-in map diagnosis ───────────────
+ * What the map can be built from is not the same on every page: a dashboard sets the card loader, a custom panel
+ * page does not until some Home Assistant map has loaded there. When no map appears, one line per step says which
+ * part the page was missing. Off by default: nothing is printed unless the owner asks for it with
+ * `window.__DEEPAL_MAP_DEBUG = true` in the browser console or `?map_debug=1` in the page address. The switch is
+ * read on every step, so it can be turned on without a reload; no coordinate, no entity state and no token is ever
+ * in these lines. Nothing is stored: this file keeps no browser state. */
+function locMapDebug() {
+  try {
+    return window.__DEEPAL_MAP_DEBUG === true || /(?:^|[?&])map_debug=1(?:&|$)/.test(String(location.search || ""));
+  } catch (_) { return false; }
+}
+function locMapLog(text, host) {
+  if (!locMapDebug()) return;
+  try { console.info("Deepal map:", text + (host ? " · box " + (host.dataset.map || "none") : "")); } catch (_) { /* a log must never block the map */ }
+}
+
+/* A card element that is already registered on this page, if any. Only the fallback needs one. */
+function locMapEngine() { for (const tag of LOCATION_MAP_TAGS) if (customElements.get(tag)) return tag; return ""; }
+
+/* Home Assistant's own card loader (window.loadCardHelpers) is available on every page of the frontend: it is set
+ * once by the app entry point. Its createCardElement(config) imports the card module on demand, so the native map
+ * card is defined even when nothing on the page has used a map before. The promise is kept for the session: one
+ * loader, one registration, no repeated imports. A loader that is not there yet is looked up again on the next
+ * attempt: a card can be built before the frontend has set it, and a cached "absent" would lose the map for good.
+ * A failed load is not kept either, so a page that was briefly offline can still get its map. */
+let LOCATION_HELPERS = null;
+function locCardHelpers() {
+  if (LOCATION_HELPERS) return LOCATION_HELPERS;
+  const load = typeof window !== "undefined" && typeof window.loadCardHelpers === "function" ? window.loadCardHelpers : null;
+  if (!load) return Promise.resolve(null);
+  LOCATION_HELPERS = Promise.resolve().then(() => load()).then((helpers) => (helpers && typeof helpers.createCardElement === "function" ? helpers : null)).catch(() => {
+    LOCATION_HELPERS = null;
+    return null;
+  });
+  return LOCATION_HELPERS;
+}
+
+/* The map card's own configuration (fallback only). `theme_mode: "auto"` lets it follow hass.themes.darkMode
+ * itself, so a theme change never needs a new map and never loses the zoom, pan or the marker. hours_to_show 0
+ * keeps the history trail off: no recorder query and no path of past positions. */
+function locMapConfig(entity) {
+  return { type: "map", entities: [entity], default_zoom: LOCATION_ZOOM, hours_to_show: 0, theme_mode: "auto" };
+}
+
+/* The map engine on its own, or null when this frontend cannot drive it directly.
+ * The element takes its entity list as `entities` (HaMapEntity objects, 2025.12 and later) or as `nodes`
+ * (older releases); it reads the states, the theme and the connection from Home Assistant's contexts, and an
+ * older release needs the `hass` property. Every difference between those two contracts stays here. */
+function locMapNative(hass, entity) {
+  if (!entity || !customElements.get(LOCATION_MAP_ENGINE)) return null;
+  try {
+    const el = document.createElement(LOCATION_MAP_ENGINE);
+    el.className = "loc-native";
+    const nodes = [{ entity_id: entity }];
+    /* hass first: the entity setter reads the tracker state at once in every release we know, so it must already
+       have the states. A release that takes the connection from a context ignores the property. */
+    const takesHass = "hass" in el;
+    if (takesHass) el.hass = hass;
+    let wired = false;
+    if ("entities" in el) { el.entities = nodes; wired = true; }
+    if ("nodes" in el) { el.nodes = nodes; wired = true; }
+    if (!wired) return null;
+    if ("zoom" in el) el.zoom = LOCATION_ZOOM;
+    if ("themeMode" in el) el.themeMode = "auto";
+    else if ("darkMode" in el) el.darkMode = hass?.themes?.darkMode !== false;
+    /* One fit when the map loads, so the car is in view; a later update never resets the zoom or pan of the user. */
+    if ("autoFit" in el) el.autoFit = false;
+    if ("fitZones" in el) el.fitZones = false;
+    return el;
+  } catch (error) {
+    /* No coordinates are in this message, and there is nothing to repair: the caller shows the fallback note. */
+    console.warn("Deepal Companion: the Home Assistant map could not start.", error && error.message);
+    return null;
+  }
+}
+
+/* One element from an already registered card tag (the last resort, and the path when the loader is absent). */
+function locMapBuild(tag, hass, entity) {
+  if (!tag || !entity) return null;
+  try {
+    const el = document.createElement(tag);
+    el.className = "loc-native";
+    const config = locMapConfig(entity);
+    if (typeof el.setConfig === "function") el.setConfig(config);
+    if ("entities" in el) el.entities = [{ entity }];
+    if ("hoursToShow" in el) el.hoursToShow = 0;
+    if ("defaultZoom" in el) el.defaultZoom = LOCATION_ZOOM;
+    el.hass = hass;
+    return el;
+  } catch (error) {
+    /* No coordinates are in this message, and there is nothing to repair: the caller shows the fallback note. */
+    console.warn("Deepal Companion: the Home Assistant map could not start.", error && error.message);
+    return null;
+  }
+}
+
+/* Create the map for one tracker. Order: the engine on its own (the surface we want), then the card from the
+ * loader, then an already registered card element, then an already registered engine. Null means "no native map
+ * on this page", so the caller shows its own note.
+ * Creating a card element is what imports the map card module, and that import is also what registers `ha-map`:
+ * a page where no map card or Map dashboard was ever opened still gets a map. Never throws. */
+async function locMapAttempt(hass, entity, step) {
+  if (!entity) return null;
+  const report = typeof step === "function" ? step : () => {};
+  const direct = locMapNative(hass, entity);
+  report("engine ha-map " + (customElements.get(LOCATION_MAP_ENGINE) ? "registered" : "missing") + ", direct map " + (direct ? "made" : "none"));
+  if (direct) return direct;
+  const helpers = await locCardHelpers();
+  const loader = typeof window !== "undefined" && typeof window.loadCardHelpers === "function";
+  report("card loader " + (loader ? "present" : "missing") + ", helpers " + (helpers ? "ready" : "none"));
+  if (helpers) {
+    let card = null;
+    try {
+      card = helpers.createCardElement(locMapConfig(entity));
+      if (card && typeof card.then === "function") card = await card;
+    } catch (error) {
+      console.warn("Deepal Companion: the Home Assistant map card could not be created.", error && error.message);
+      card = null;
+    }
+    report("map card " + (card && card.localName ? card.localName : "none") + " created");
+    /* An unknown card type comes back as an error card: it is not a map, so it is not used. */
+    if (card && LOCATION_MAP_TAGS.includes(card.localName) && typeof card.setConfig === "function") {
+      /* The import above registers the engine: keep the surface and throw the card frame away. */
+      const engine = locMapNative(hass, entity);
+      if (engine) { try { card.remove(); } catch (_) { /* the unused frame is dropped with its page */ } return engine; }
+      card.className = "loc-native";
+      card.hass = hass;
+      return card;
+    }
+  }
+  const tag = locMapEngine();
+  report("registered map card " + (tag || "none"));
+  return tag ? locMapBuild(tag, hass, entity) : locMapNative(hass, entity);
+}
+
+/* Nothing on this page can draw a map yet: the engine is not registered and the frontend's card loader is not there
+ * either. That is the one case a moment of waiting can repair; everything else is a real failure. */
+function locMapWaiting() {
+  return !customElements.get(LOCATION_MAP_ENGINE) && !customElements.get(LOCATION_MAP_TAGS[0]) && !customElements.get(LOCATION_MAP_TAGS[1])
+    && !(typeof window !== "undefined" && typeof window.loadCardHelpers === "function");
+}
+
+/* The map is asked for a few times with a short, growing wait (1.6 s in all) while the frontend has nothing to draw
+ * with yet. A card can be built before the map card module is imported, and one early look is not "no map". No
+ * polling: the waits end, and the caller then shows its own note. Never throws. */
+const LOCATION_MAP_WAITS = [0, 200, 500, 900];
+/* A loader that never answers is a failure too: one attempt may not hold the surface in "starting" for ever.
+ * The cap is generous on purpose. The map card module is a separate download, and a phone that answers after the
+ * old 2 s limit lost a map that was already on its way: the attempt was thrown away and the page said
+ * "Map unavailable". A page with nothing to draw with still answers at once, so it still fails at once. */
+const LOCATION_MAP_ATTEMPT_MS = 8000;
+/* A failed map is asked again after a pause. The first paint of a card can be earlier than the page it sits on: a
+ * dashboard sets its own card loader when its panel starts, so on a slow phone the first look finds nothing and the
+ * map is there a moment later. Two more looks, two seconds apart, and then the card stops and keeps its note. */
+const LOCATION_MAP_RETRIES = 2;
+const LOCATION_MAP_RETRY_MS = 2000;
+function locMapTimed(hass, entity, step) {
+  let timer = 0;
+  const cap = new Promise((done) => { timer = setTimeout(() => done(null), LOCATION_MAP_ATTEMPT_MS); });
+  /* The cap is cleared as soon as the attempt answers, so a fast map (or a fast failure) leaves no timer behind. */
+  return Promise.race([locMapAttempt(hass, entity, step), cap]).finally(() => clearTimeout(timer));
+}
+async function locMapCreate(hass, entity, step) {
+  if (!entity) return null;
+  const report = typeof step === "function" ? step : () => {};
+  for (let i = 0; i < LOCATION_MAP_WAITS.length; i++) {
+    const wait = LOCATION_MAP_WAITS[i];
+    if (wait) await new Promise((done) => setTimeout(done, wait));
+    report("try " + (i + 1) + "/" + LOCATION_MAP_WAITS.length + " after " + wait + " ms");
+    const el = await locMapTimed(hass, entity, report);
+    report("try " + (i + 1) + " result " + (el ? el.localName : "none") + ", page " + (locMapWaiting() ? "still empty" : "has a map source"));
+    if (el || !locMapWaiting()) return el;
+  }
+  return null;
+}
+
+/* The shared window's own rules. It is one window in three hosts (the card, the Control Center and anything
+ * else that mounts it), so its styles travel with the markup instead of depending on the host's stylesheet. */
+/* Map first: one continuous surface with a floating header and a floating line of information. The map keeps its own
+ * controls and attribution; the gradients and the text sit outside it, in the curve's own surface colours, so they
+ * follow the light and the dark theme and never block a map gesture. */
+const LOCATION_WINDOW_CSS = `
+.locw{position:relative;flex:1 1 auto;width:100%;height:min(70vh,540px);min-height:280px;overflow:hidden;border-radius:var(--ds-tr,18px);background:var(--ds-soft,rgba(127,127,127,.08));isolation:isolate}
+/* With its own header the map starts below the header band, so the native zoom control never sits under our title; a
+   host that brings its own header (the Control Center sheet) gets the whole box. */
+.locw-map{position:absolute;inset:0}
+.locw.with-hd .locw-map{top:56px}
+.locw-map > *{display:block;width:100%;height:100%}
+.locw-map .loc-map{position:absolute;inset:0;height:auto;border-radius:0;background:transparent}
+/* One map surface: the engine fills the box, and the fallback card is stripped of its frame with Home Assistant's
+   own card variables (no shadow DOM is touched). */
+.locw-map .loc-map > ha-map{display:block;width:100%;height:100%;border:0;background:transparent}
+.locw-map .loc-map > hui-map-card,.locw-map .loc-map > ha-map-card{--ha-card-border-width:0;--ha-card-border-radius:0;--ha-card-border-color:transparent;--ha-card-box-shadow:none;--ha-card-background:transparent}
+.locw-empty{display:grid;place-items:center;height:100%;padding:16px;color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
+.locw-hd{position:absolute;top:0;left:0;right:0;height:56px;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:var(--card-background-color);pointer-events:none}
+.locw-hd > *{pointer-events:auto}
+.locw-ttl{display:flex;flex-direction:column;gap:1px;min-width:0;color:var(--primary-text-color)}
+.locw-ttl small{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ds-fg2,var(--secondary-text-color));overflow-wrap:anywhere}
+.locw-ttl span{font-size:16px;font-weight:700;line-height:1.2}
+.locw-x{display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border:1px solid var(--ds-line,var(--divider-color));border-radius:50%;background:color-mix(in srgb,var(--card-background-color) 82%,transparent);color:inherit;cursor:pointer}
+.locw-x ha-icon{--mdc-icon-size:18px;width:18px;height:18px}
+.locw-x:focus-visible,.locw .loc-center:focus-visible{outline:2px solid rgb(var(--ds-info,121,173,255));outline-offset:2px}
+.locw-ft{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;gap:2px;padding:34px 16px 12px;background:linear-gradient(to top,color-mix(in srgb,var(--card-background-color) 94%,transparent) 0%,color-mix(in srgb,var(--card-background-color) 78%,transparent) 56%,transparent 100%);color:var(--primary-text-color)}
+.locw-k{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:rgb(var(--ds-info,121,173,255))}
+.locw-k:empty,.locw-s:empty,.locw-m:empty{display:none}
+.locw-ft b{font-size:clamp(20px,6vw,27px);font-weight:750;line-height:1.1;overflow-wrap:anywhere}
+.locw-s{font-size:13px;color:var(--ds-fg2,var(--secondary-text-color))}
+.locw-m{font-size:12px;color:var(--ds-fg2,var(--secondary-text-color))}
+.loc-center{display:flex;align-items:center;justify-content:center;gap:6px;justify-self:start;min-height:36px;margin-top:8px;padding:0 12px;border:1px solid var(--ds-line,var(--divider-color));border-radius:999px;background:color-mix(in srgb,var(--card-background-color) 72%,transparent);color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+.loc-center ha-icon{--mdc-icon-size:17px;width:17px;height:17px}
+.loc-nomap{display:grid;place-items:center;margin:0;min-height:120px;padding:12px;border-radius:14px;background:var(--ds-soft,rgba(127,127,127,.08));color:var(--ds-fg2,var(--secondary-text-color));font-size:13px;text-align:center}
+.loc-map-demo{display:grid;place-items:center;background:repeating-linear-gradient(45deg,var(--ds-soft,rgba(127,127,127,.08)),var(--ds-soft,rgba(127,127,127,.08)) 10px,transparent 10px,transparent 20px)}
+.loc-map-tag{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:999px;background:var(--card-background-color);color:var(--ds-fg2,var(--secondary-text-color));font-size:11.5px;font-weight:600}
+@media (min-width:640px){.locw{height:min(66vh,620px)}}
+@media (prefers-reduced-motion: reduce){.locw *{transition:none !important;animation:none !important}}
+`;
+
+/* The shared part of every surface. State: the section node, the expanded choice, the open maps and the
+ * generation of each host (a map that arrives after its host closed is thrown away). */
+class CompanionLocationPart {
+  constructor(deps) {
+    this.d = deps; this.node = null; this.expanded = false; this.shape = ""; this.sheetShape = ""; this.last = null; this.maps = new Map();
+    this.tokens = new WeakMap(); this.onClick = (event) => this.tap(event);
+  }
+  /* Cost nothing while the feature is off: no node, no map, no listener. */
+  update() {
+    const c = this.d.config(), hass = this.d.hass(), el = this.d.el();
+    if (!c || !hass || !el || !el.card || !this.d.connected()) { this.destroy(); return; }
+    this.bind(el);
+    const m = locRead(hass, c);
+    if (m.status === "ok" && m.coord) this.last = { entity: m.entity, coord: m.coord, at: Date.now() };
+    const mode = locMode(c), hidden = (c.hidden || []).includes("location");
+    if (mode === "hero") { this.hero(el, m, c, hidden); this.prune(el); return; }
+    this.heroOff(el);
+    const show = !!m.configured && mode !== "popup" && !hidden && (m.status === "ok" || !m.hide);
+    if (!show) { if (this.node) { this.node.remove(); this.node = null; this.shape = ""; } this.prune(el); return; }
+    const node = this.ensure(el);
+    if (!node) return;
+    const v = locView(m);
+    const shape = `${mode}|${m.status === "ok" ? "live" : "note"}|${m.mapped ? "map" : m.home ? "home" : "plain"}|${this.expanded ? "open" : "closed"}|${this.d.preview() ? "demo" : "real"}`;
+    node.hidden = false; node.dataset.mode = mode;
+    node.style.order = String(Math.max(0, (c.order || []).indexOf("location")));
+    if (shape !== this.shape) { this.shape = shape; node.innerHTML = this.markup(m, v, mode); }
+    this.paint(node, m, v);
+    const host = node.querySelector("[data-loc-map]");
+    if (host && (mode === "embed" || this.expanded)) this.mountHost(host, m); else if (host) this.drop(host);
+    this.prune(el);
+  }
+  /* ── Hero Map: the vehicle image area switches to the map, and back ──
+   * The button lives in the hero toolbar that card.js builds; it is read-only and never sends a command. The chosen
+   * view is temporary UI state on the card, so an unrelated entity update keeps the map where the user left it. */
+  hero(el, m, c, hidden) {
+    const btn = this.d.locBtn(), hm = this.d.heroMap();
+    const ok = !!m.configured && !hidden && (m.status === "ok" || !m.hide);
+    if (!ok && this.d.heroView()) this.d.heroOff();
+    const on = ok && !!this.d.heroView();
+    if (btn) {
+      if (btn.hidden === ok) btn.hidden = !ok;
+      if (ok) {
+        const ic = on ? "car" : "pin";
+        if (btn._ic !== ic) { btn._ic = ic; btn.innerHTML = ico(ic); }
+        const label = T(on ? "Show vehicle" : "Show vehicle location");
+        if (btn.getAttribute("aria-label") !== label) { btn.setAttribute("aria-label", label); btn.title = label; }
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-pressed", String(on));
+      } else { btn.classList.remove("on"); btn.removeAttribute("aria-pressed"); btn._ic = ""; }
+    }
+    if (this.node) { this.node.remove(); this.node = null; this.shape = ""; }
+    if (!hm) return;
+    if (hm.hidden === on) hm.hidden = !on;
+    if (el && el.hero) { if (on) el.hero.dataset.hmap = "1"; else delete el.hero.dataset.hmap; }
+    const host = hm.querySelector("[data-loc-map]");
+    if (!on) { if (host) this.drop(host); return; }
+    const v = locView(m), live = m.status === "ok" && m.mapped;
+    /* The reading has no vehicle position: a compact, neutral heading, never a warning-size one. */
+    hm.classList.toggle("muted", m.status !== "ok");
+    /* The vehicle identity is part of the map header: the hero title leaves this corner to the native zoom control,
+     * so the name and the configured identifier carry the identity here, in both views. */
+    const id = this.d.identity ? this.d.identity() : null;
+    const kicker = id && id.name ? id.name + (id.plate ? " · " + id.plate : "") : T("Vehicle location");
+    this.text(hm, "[data-loc-kicker]", kicker);
+    this.text(hm, "[data-loc-name]", v.text);
+    this.mountHost(host, m);
+    /* The map's own state decides which words are allowed: a map that cannot be drawn says so once, in its own
+     * box, and the header then claims nothing about tiles. */
+    const failed = !!host && host.dataset.map === "failed";
+    this.text(hm, "[data-loc-sub]", failed ? "" : m.status === "ok" ? (live ? T("GPS available") : T("Map shows your home zone")) : v.sub);
+    /* Only a real vehicle position gives a time or an accuracy; the home stand-in never shows either. */
+    let meta = "";
+    const when = live ? (m.observed || m.updated) : null, age = when ? Date.now() - Date.parse(when) : NaN;
+    if (Number.isFinite(age) && age >= 0) meta = (m.observed && live ? T("Last GPS fix") : T("Last tracker update")) + " · " + locAgo(age);
+    if (live && m.accuracy !== null) meta = (meta ? meta + " · " : "") + "±" + Math.round(m.accuracy) + " " + m.accuracyUnit;
+    if (!live && m.home) meta = T("Map shows your home zone");
+    this.text(hm, "[data-loc-meta]", failed ? "" : meta);
+  }
+  /* Leave Hero Map: hide the button, drop the map and give the hero back to the vehicle. */
+  heroOff(el) {
+    if (this.d.heroView()) this.d.heroOff();
+    const btn = this.d.locBtn();
+    if (btn && !btn.hidden) { btn.hidden = true; btn.classList.remove("on"); btn.removeAttribute("aria-pressed"); btn._ic = ""; }
+    if (el && el.hero && el.hero.dataset.hmap !== undefined) delete el.hero.dataset.hmap;
+    const hm = this.d.heroMap();
+    if (!hm || hm.hidden) return;
+    hm.hidden = true;
+    const host = hm.querySelector("[data-loc-map]");
+    if (host) this.drop(host);
+  }
+  /* One map host, one rule: the synthetic preview shows a labelled placeholder, a real card gets the native map. */
+  mountHost(host, m) {
+    if (!host) return;
+    if (this.d.preview()) {
+      this.drop(host);
+      if (!host.querySelector(".loc-map-tag")) { host.classList.add("loc-map-demo"); host.innerHTML = `<span class="loc-map-tag">${esc(T("Map preview"))}</span>`; }
+      return;
+    }
+    host.classList.remove("loc-map-demo");
+    if (host.querySelector(".loc-map-tag")) host.innerHTML = "";
+    if (this.want(m)) this.mount(host, m); else this.drop(host);
+  }
+  /* The shared window: same model, same map, same wording as the section, in any host. A host that brings its own
+   * header and close button (the Control Center sheet) asks for `head: false`. */
+  sheet(box) {
+    const c = this.d.config(), hass = this.d.hass();
+    if (!box || !c || !hass) return;
+    const el = this.d.el();
+    if (el) this.bind(el);
+    const m = locRead(hass, c), v = locView(m), head = this.d.head() !== false;
+    const shape = `${m.status}|${m.mapped ? "map" : m.home ? "home" : "note"}|${m.lastKnown ? "last" : "now"}|${head ? "head" : "bare"}|${this.d.preview() ? "demo" : "real"}`;
+    if (shape !== this.sheetShape) { this.sheetShape = shape; box.innerHTML = this.sheetMarkup(m, v, head); }
+    this.paintSheet(box, m, v);
+    const host = box.querySelector("[data-loc-map]");
+    if (host && this.want(m)) this.mount(host, m); else if (host) this.drop(host);
+    if (el) this.prune(el);
+  }
+  /* ── markup ── */
+  /* The map host, or the note that stands in for it. The Appearance Studio shows a labelled placeholder: a
+   * preview must not request map tiles for a position that is not the car's. */
+  mapMarkup(preview, home) {
+    if (preview) return `<div class="loc-map loc-map-demo" role="img" aria-label="${esc(T("Map preview"))}"><span class="loc-map-tag">${esc(T("Map preview"))}</span></div>`;
+    return `<div class="loc-map" data-loc-map${home ? " data-loc-home" : ""}></div>`;
+  }
+  /* The map of a reading without a vehicle position, drawn at the home zone Home Assistant already knows. The
+   * caption says what the map shows, so the home zone is never read as the car's position. */
+  homeMarkup(demo) {
+    return this.mapMarkup(demo, true) + (demo ? "" : `<p class="loc-cap" data-loc-cap>${esc(T("Map shows your home zone"))}</p>`);
+  }
+  /* Embedded: the map is the surface, with a short line of text over its own lower gradient. Expandable: one
+   * compact strip that opens the same map underneath. Neither draws a card inside the card. */
+  markup(m, v, mode) {
+    const demo = this.d.preview(), canMap = m.mapped || !!m.home;
+    const head = `<span class="loc-ic" data-loc-ic></span><span class="loc-tx"><b data-loc-name>${esc(v.text)}</b><small data-loc-sub></small></span>`;
+    if (mode === "embed") {
+      const map = canMap ? this.mapMarkup(demo, !m.mapped) : "";
+      return `<div class="locamb">${map}<div class="locamb-g" aria-hidden="true"></div>
+        <button class="locamb-b" data-loc-open type="button" aria-label="${esc(T("Open map"))}"><span class="locamb-k">${esc(T("Vehicle location"))}</span>${head}<small class="locamb-c" data-loc-cap hidden></small></button></div>`;
+    }
+    const body = canMap ? this.mapMarkup(demo, !m.mapped) : `<p class="loc-note">${esc(T("Map unavailable"))}</p>`;
+    return `<div class="loc-strip-w"><button class="loc-strip" data-loc-toggle type="button" aria-expanded="${this.expanded}" aria-label="${esc(T("Show the map"))}">${head}<i class="loc-chev" aria-hidden="true"></i></button>${this.expanded ? `<div class="loc-body">${body}<small class="loc-cap" data-loc-cap hidden></small><button class="loc-go wide" data-loc-open type="button" aria-label="${esc(T("Open map"))}">${ico("pin")}<span>${esc(T("Open map"))}</span></button></div>` : ""}</div>`;
+  }
+  /* The shared window: the map is the whole surface, one compact header floats on top and one line of information
+   * floats at the bottom. No second header, no zone row, no nested frame, no empty space below the map. */
+  sheetMarkup(m, v, head) {
+    const vehicle = this.d.vehicle(), demo = this.d.preview(), ok = m.status === "ok";
+    const map = m.mapped || m.home ? this.mapMarkup(demo, !m.mapped) : `<div class="locw-empty">${esc(T("Map unavailable"))}</div>`;
+    return `<style>${LOCATION_WINDOW_CSS}</style><div class="locw${ok ? " live" : ""}${head ? " with-hd" : ""}">
+      <div class="locw-map">${map}</div>
+      ${head ? `<div class="locw-hd"><div class="locw-ttl">${vehicle ? `<small>${esc(vehicle)}</small>` : ""}<span>${esc(T("Vehicle location"))}</span></div><button class="locw-x" type="button" data-close aria-label="${esc(T("Close"))}">${ico("close")}</button></div>` : ""}
+      <div class="locw-ft">
+        <small class="locw-k" data-loc-kicker>${ok ? esc(T("GPS available")) : ""}</small>
+        <b data-loc-name>${esc(v.text)}</b>
+        <small class="locw-s" data-loc-sub>${ok ? "" : esc(v.sub)}</small>
+        <small class="locw-m" data-loc-meta></small>
+        ${ok && m.mapped && !demo ? `<button class="loc-center" type="button" data-loc-center>${ico("pin")}<span>${esc(T("Center vehicle"))}</span></button>` : ""}
+      </div></div>`;
+  }
+  /* ── painting: text only, so the native map keeps its zoom and pan ── */
+  paint(node, m, v) {
+    const icon = node.querySelector("[data-loc-ic]");
+    if (icon && icon._ic !== v.icon) { icon._ic = v.icon; icon.innerHTML = ico(v.icon); }
+    this.text(node, "[data-loc-name]", v.text);
+    /* A section whose map could not be drawn claims nothing about the tiles: its own box says so once. */
+    const host = node.querySelector("[data-loc-map]"), failed = !!host && host.dataset.map === "failed";
+    this.text(node, "[data-loc-sub]", failed ? "" : m.status === "ok" ? (m.mapped ? T("GPS available") : T("Map shows your home zone")) : v.sub);
+    /* The home stand-in is named once, in small letters, and never as the car's position. */
+    const cap = node.querySelector("[data-loc-cap]");
+    if (cap) {
+      const on = !failed && m.status !== "ok" && !!m.home;
+      if (cap.hidden === on) cap.hidden = !on;
+      if (on) this.text(node, "[data-loc-cap]", T("Map shows your home zone"));
+    }
+    const row = node.querySelector("[data-loc-toggle]");
+    if (row) row.setAttribute("aria-expanded", String(this.expanded));
+    node.classList.toggle("live", m.status === "ok");
+    node.classList.toggle("muted", m.status !== "ok");
+  }
+  paintSheet(box, m, v) {
+    const ok = m.status === "ok";
+    const host = box.querySelector("[data-loc-map]"), failed = !!host && host.dataset.map === "failed";
+    this.text(box, "[data-loc-kicker]", ok ? T("GPS available") : "");
+    this.text(box, "[data-loc-name]", v.text);
+    this.text(box, "[data-loc-sub]", ok || failed ? "" : v.sub);
+    /* One line, and it says what its time measures: a GPS fix time or the tracker's own update. A reading without a
+     * vehicle position shows neither, only what the map itself shows. */
+    let meta = "";
+    if (ok) {
+      const when = m.observed || m.updated, age = when ? Date.now() - Date.parse(when) : NaN;
+      if (Number.isFinite(age) && age >= 0) meta = (m.observed ? T("Last GPS fix") : T("Last tracker update")) + " · " + locAgo(age);
+      if (m.accuracy !== null) meta = (meta ? meta + " · " : "") + `±${Math.round(m.accuracy)} ${m.accuracyUnit}`;
+    } else if (m.home && !failed) meta = T("Map shows your home zone");
+    this.text(box, "[data-loc-meta]", meta);
+  }
+  text(root, selector, value) {
+    const node = root.querySelector(selector);
+    if (node && node.textContent !== String(value || "")) node.textContent = String(value || "");
+  }
+  /* ── nodes and maps ── */
+  bind(el) {
+    if (el.card && !el.card._locBound) { el.card._locBound = true; el.card.addEventListener("click", this.onClick, true); }
+    if (el.box && !el.box._locBound) { el.box._locBound = true; el.box.addEventListener("click", (event) => {
+      if (event.target.closest("[data-loc-center]")) this.remount(event.target.closest(".locw")?.querySelector("[data-loc-map]"));
+    }); }
+  }
+  tap(event) {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    /* The card section, the hero map and the shared window's own host all open the same window. */
+    const hero = this.d.heroMap ? this.d.heroMap() : null;
+    if (!((this.node && this.node.contains(target)) || (hero && hero.contains(target)))) return;
+    if (target.closest("[data-loc-open]")) { event.stopPropagation(); this.d.open(); return; }
+    if (target.closest("[data-loc-toggle]")) { event.stopPropagation(); this.expanded = !this.expanded; this.update(); }
+  }
+  ensure(el) {
+    if (!this.node) { this.node = document.createElement("section"); this.node.className = "locsec"; this.node.setAttribute("data-loc", ""); }
+    if (this.node.parentNode !== el.card) { const foot = el.card.querySelector(":scope>.foot"); if (foot) foot.before(this.node); else el.card.append(this.node); }
+    return this.node;
+  }
+  /* The entity the map is drawn for: the car's tracker, or the home zone when the car has no position. */
+  want(m) { return m.mapped ? m.entity : m.home ? "zone.home" : ""; }
+  /* One map per host, created once and kept while its tracker stays the same. A creation that finishes after the
+   * host was closed, emptied or asked for another map is thrown away (the host generation says so). */
+  mount(host, m) {
+    const key = this.want(m);
+    if (!key) return this.drop(host);
+    const have = this.maps.get(host);
+    if (have && have.key === key) {
+      /* Same tracker, same map: only the connection and the theme are passed on, so the zoom, pan and marker stay. */
+      if (have.el) {
+        const hass = this.d.hass();
+        if (hass && have.el.hass !== hass) have.el.hass = hass;
+        if ("darkMode" in have.el) have.el.darkMode = this.d.dark() !== false;
+        return;
+      }
+      if (have.pending) return;
+      /* A map that failed earlier is asked for again, but only while its budget is left and never from a burst of
+       * renders: the retry timer set below is the normal path, this is for a surface that repaints much later. */
+      if (have.fails >= LOCATION_MAP_RETRIES || Date.now() - have.at < LOCATION_MAP_RETRY_MS) return;
+      this.start(host, have);
+      return;
+    }
+    /* Any other record (another tracker, or a map still being created for the previous one) is thrown away here:
+     * drop() bumps the generation, so a creation that finishes later is discarded instead of landing in the box. */
+    this.drop(host);
+    const record = { el: null, key, pending: true, timer: 0, retry: 0, fails: 0, at: 0 };
+    this.maps.set(host, record);
+    this.start(host, record);
+  }
+  /* One creation for one record. The host says what it is doing, so every surface can word itself from the same
+   * place: init, ready, failed. Never throws. */
+  start(host, record) {
+    const key = record.key, token = (this.tokens.get(host) || 0) + 1;
+    this.tokens.set(host, token);
+    record.pending = true;
+    host.dataset.map = "init";
+    host.querySelector(".loc-nomap")?.remove();
+    if (record.timer) clearTimeout(record.timer);
+    if (record.retry) clearTimeout(record.retry);
+    record.retry = 0;
+    /* A wait that is longer than a moment is shown as loading. It is never shown as a failure. */
+    record.timer = setTimeout(() => {
+      if (this.maps.get(host) !== record || record.el) return;
+      this.note(host, T("Loading…"));
+    }, 900);
+    locMapLog("map requested for " + key, host);
+    locMapCreate(this.d.hass(), key, (text) => locMapLog(text, host)).then((el) => {
+      clearTimeout(record.timer);
+      if (this.maps.get(host) !== record) return;
+      record.pending = false;
+      if (!el) {
+        record.el = null;
+        record.fails += 1;
+        record.at = Date.now();
+        host.dataset.map = "failed";
+        this.note(host, T("Map unavailable"));
+        locMapLog("no map on this page", host);
+        /* Something on this page can still change after the first paint: a dashboard sets its card loader when its
+         * own panel starts, and a phone can be slower than the card. One more look after a pause, a small number of
+         * times, and then the card stops with its note. The budget is finite: this is not polling. */
+        if (record.fails <= LOCATION_MAP_RETRIES) {
+          record.retry = setTimeout(() => {
+            if (this.maps.get(host) !== record || record.el || record.pending || !host.isConnected) return;
+            this.start(host, record);
+          }, LOCATION_MAP_RETRY_MS);
+        }
+        this.refresh();
+        return;
+      }
+      if (this.tokens.get(host) !== token || !host.isConnected) {
+        try { el.hass = undefined; el.remove(); } catch (_) { /* a discarded map must never block the card */ }
+        this.drop(host);
+        return;
+      }
+      record.el = el;
+      host.dataset.map = "ready";
+      locMapLog("map ready: " + el.localName, host);
+      host.removeAttribute("data-nomap");
+      host.querySelector(".loc-nomap")?.remove();
+      host.append(el);
+      const hass = this.d.hass();
+      if (hass && el.hass !== hass) el.hass = hass;
+      this.refresh();
+    });
+  }
+  /* One compact note in a map box (loading or unavailable), never two. */
+  note(host, text) {
+    const seen = host.querySelector(".loc-nomap");
+    if (seen) { if (seen.textContent !== text) seen.textContent = text; return; }
+    const note = document.createElement("p");
+    note.className = "loc-nomap";
+    note.textContent = text;
+    host.append(note);
+  }
+  /* The words of the surface depend on the map's state, so a map that resolves after its first paint asks for one
+   * more paint. The card's own force is idempotent: the same map is kept, no new one is made. */
+  refresh() { try { if (this.d.force) this.d.force(); } catch (_) { /* a repaint must never block the card */ } }
+  remount(host) {
+    if (!host) return;
+    this.drop(host);
+    const c = this.d.config(), m = locRead(this.d.hass(), c);
+    if (this.want(m)) this.mount(host, m);
+  }
+  drop(host) {
+    if (!host) return;
+    const have = this.maps.get(host);
+    this.maps.delete(host);
+    /* A newer generation makes any map still being created for this host stale, and the box forgets both its note
+     * and its state, so the next visit starts clean, with a full retry budget. */
+    this.tokens.set(host, (this.tokens.get(host) || 0) + 1);
+    if (have && have.timer) clearTimeout(have.timer);
+    if (have && have.retry) clearTimeout(have.retry);
+    delete host.dataset.map;
+    host.querySelector(".loc-nomap")?.remove();
+    host.removeAttribute("data-nomap");
+    if (!have) return;
+    /* Empty the entity list first: the engine releases its marker, accuracy circle and tile listeners with it. */
+    try { if (have.el) { if ("entities" in have.el) have.el.entities = []; if ("nodes" in have.el) have.el.nodes = []; if ("hass" in have.el) have.el.hass = undefined; have.el.remove(); } } catch (_) { /* a removed map must never block the card */ }
+    host.querySelector(".loc-native")?.remove();
+    host.removeAttribute("data-nomap");
+  }
+  /* A map whose host left the page (window closed, section collapsed, card rebuilt) is dropped here. */
+  prune(el) {
+    const box = el && el.box, open = !!this.d.sheetOpen();
+    for (const host of [...this.maps.keys()]) {
+      /* A map inside the open window stays while the window is open; every other host must still sit on a surface. */
+      if (box && box.contains(host)) { if (!open) this.drop(host); continue; }
+      if (!host.isConnected || !host.closest(".locsec, .loc-mapwrap, .hmap")) this.drop(host);
+    }
+  }
+  destroy() {
+    for (const host of [...this.maps.keys()]) this.drop(host);
+    this.maps.clear();
+    if (this.node) { this.node.remove(); this.node = null; }
+    this.shape = ""; this.sheetShape = ""; this.expanded = false;
+  }
+}
+
+/* The card's adapter: one part per card, created on first use. */
+DeepalS05Card.prototype._locationPart = function () {
+  return this._location || (this._location = new CompanionLocationPart({
+    el: () => this._el, config: () => this._c, hass: () => this._hass, connected: () => this.isConnected,
+    preview: () => !!this._isCompanionPreview, head: () => true,
+    /* Hero Map: the toolbar button, the hero map box and the temporary view live on the card. */
+    locBtn: () => this._el && this._el.locbtn, heroMap: () => this._el && this._el.hmap,
+    heroView: () => !!this._heroMap, heroOff: () => { this._heroMap = false; },
+    dark: () => this._hass?.themes?.darkMode !== false, vehicle: () => this._devName() || this._c?.name || "", force: () => this._force(),
+    /* The identity the hero already shows: the configured name and the plate, read from the hero itself. */
+    identity: () => { const el = this._el; return el && el.nm ? { name: (el.nm.textContent || "").trim(), plate: el.plate ? (el.plate.textContent || "").trim() : "" } : null; },
+    open: () => { if (!locRead(this._hass, this._c).configured) return; this._locSheet = true; this._force(); },
+    sheetOpen: () => !!this._locSheet,
+  }));
+};
+registerCardComponent({ id: "location", update: (card) => card._locationPart().update(), destroy: (card) => { card._location?.destroy(); card._location = null; } });
 
 customElements.define(SETTINGS_TAG, DeepalS05Settings);
 customElements.define(EDITOR_TAG, DeepalS05CardEditor);

@@ -41,7 +41,8 @@ def make_runtime(states=None, db=None, read_db=None):
         return None if value is None else types.SimpleNamespace(state=value, attributes={})
     async def default_db(method, *args):
         return None
-    hass = types.SimpleNamespace(states=types.SimpleNamespace(get=get), async_create_task=lambda coro: asyncio.ensure_future(coro))
+    hass = types.SimpleNamespace(states=types.SimpleNamespace(get=get), async_create_task=lambda coro: asyncio.ensure_future(coro),
+                                 registry=types.SimpleNamespace(async_get=lambda entity: None))
     fake_db = db or default_db
     hub = types.SimpleNamespace(hass=hass, db=fake_db, read_db=read_db or snapshot_from_db(fake_db))
     runtime = Runtime(hub, types.SimpleNamespace(unique_id="car"))
