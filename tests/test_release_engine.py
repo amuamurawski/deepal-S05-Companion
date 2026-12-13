@@ -210,6 +210,14 @@ class ReleaseEngineTests(unittest.TestCase):
         _, out = self.plan(expect=1)
         self.assertIn("expected '## 1.0.0-b2 — Beta'", out)
 
+    def test_unreleased_changelog_heading_stops(self):
+        self.write_version("1.0.0", "Fixes", heading="1.0.0 — Unreleased")
+        _, out = self.plan("1.0.0", expect=1)
+        self.assertIn("still says Unreleased", out)
+        self.assertIn("'## 1.0.0 — Stable'", out)
+        self.write_version("1.0.0", "Fixes", heading="1.0.0 — Stable")
+        self.plan("1.0.0")
+
     def test_unexpected_staged_file_stops(self):
         self.write("other.txt", "x")
         git(self.repo, "add", "other.txt")
