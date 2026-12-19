@@ -22,8 +22,6 @@ htmlcov/
 *.log
 
 # Local tooling, editors and OS files
-.claude/
-.codex/
 .vscode/
 .idea/
 .env
@@ -40,11 +38,3 @@ Thumbs.db
 venv/
 offline-wheels/
 *.whl
-
-# Local handover notes (not for GitHub)
-docs/CLAUDE_HANDOVER.md
-
-# Local knowledge graph (graphify)
-graphify-out/
-docs/optimization-findings.html
-docs/phone-app-redesign.html
