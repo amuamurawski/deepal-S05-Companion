@@ -10,20 +10,19 @@
           if(my!==reqId||stop)return;
         }
         const custom=costs.range,month=custom?custom.start:(view?.month&&view.month<=real?view.month:monthOf(real)),next=custom?Math.min(real,custom.end):monthOf(month+32*86400000),prev=custom?null:monthOf(month-86400000);
-        const [available,fuel]=await Promise.all([EN.loadChargingSessions(card),FU?.loadMonth?FU.loadMonth(card,month,next):null]);
+        /* every total of the tab, the distance and the cost per km are the backend's (expenses_get); the rows only fill the list and the chart */
+        const until=Math.min(next-1,real),readExpenses=()=>hass.companionRequest("expenses_get",{start_time:new Date(month).toISOString(),end_time:new Date(until).toISOString(),distance:true}).catch(()=>null);
+        const [available,fuel,expenses]=await Promise.all([EN.loadChargingSessions(card),FU?.loadMonth?FU.loadMonth(card,month,next):null,readExpenses()]);
         if(my!==reqId||stop||!d.isConnected)return; /* a detached sheet sends no odometer request */
         const charges=available.rows;
-        /* the window's distance from the odometer (same history source as the Energy tab); a failed or missing read just hides the cost per km */
-        let monthKm=null;
-        if(st[id.odo]){try{const od=numSeries(rowsOf((await hass.callWS({type:"history/history_during_period",start_time:new Date(month).toISOString(),end_time:new Date(Math.min(next,real)).toISOString(),entity_ids:[id.odo],include_start_time_state:true,significant_changes_only:false,minimal_response:true,no_attributes:true}))?.[id.odo]));
-          if(od.length>1){const d0=at(od,Math.min(next,real))-at(od,month);if(Number.isFinite(d0)&&d0>=0)monthKm=d0;}}catch(_){monthKm=null;}
-          if(my!==reqId||stop)return;}
         const m={chg:charges,days:[],t0:charges.length?charges[0].s:real,now:real};
         const ctx={cap,lang:hass.locale?.language||hass.language||"en",fmt:F,now:real,currency:hass.config?.currency};
-        const tl={start:month,end:Math.min(next,real),month,next,prev,now:real,mode:custom?"custom":"month",range:custom,editor:!!costs.drOpen,fuel,km:monthKm,fm:fuel&&!fuel.error?FU.fmt(hass,fuel.currency):null,money:v=>costs.money(v),canEdit:hass.user?.is_admin!==false,css:FU?.css||"",
+        const tl={start:month,end:Math.min(next,real),month,next,prev,now:real,mode:custom?"custom":"month",range:custom,editor:!!costs.drOpen,fuel,expenses,fm:fuel&&!fuel.error?FU.fmt(hass,fuel.currency):null,money:v=>costs.money(v),canEdit:hass.user?.is_admin!==false,css:FU?.css||"",
           name:g=>{const r=costs.record(g)||g.assignment;return r?.profile?profileName(r.profile):"";}};
         costs.tl=tl;costs.ctx=ctx;
-        m.costTimeline={paint:()=>{const top=body()?.querySelector('.cct-top');if(top)top.innerHTML=costTimelineTop(m.chg,tl,ctx);}};
+        /* after a price change: the new totals are read from the backend before they are shown */
+        let current=true; /* the first paint follows the read above */
+        m.costTimeline={paint:async()=>{if(!current){const fresh=await readExpenses();if(costs.tl!==tl)return;tl.expenses=fresh; /* a failed read: the old total no longer matches the prices, so it is unknown */}current=false;const top=body()?.querySelector('.cct-top');if(top)top.innerHTML=costTimelineTop(m.chg,tl,ctx);}};
         costs.archiveOnly=true;
         body().innerHTML=renderCostTimeline(charges,tl,ctx);
         if(available.warning){const note=document.createElement("p");note.className="cc-info";note.textContent=available.warning;body().prepend(note);}

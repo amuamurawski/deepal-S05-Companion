@@ -45,7 +45,7 @@ module.exports=async page=>{
   await page.waitForTimeout(300);assert.equal(await tile(),null,'no info tile when the owner has not picked it in Card Settings');
   await page.evaluate(()=>{const c=document.getElementById('mobile');c._c={...c._c,info:['odometer','humidity','charger_limit']};c._force();});
   await setPhase('waiting','live');await waitTile('waiting');
-  let t=await tile();assert.match(t.text,/Charger limit/,'the tile is labelled');assert.match(t.text,/80% · ≈\d\d:\d\d/,'waiting shows the target and the time it is reached');
+  let t=await tile();assert.match(t.text,/Charger limit/,'the tile is labelled');assert.match(t.text,/80% · ≈\d{1,2}:\d\d(?:\s?[AP]M)?/,'waiting shows the target and the time it is reached in the Home Assistant time format');
   await tapTile();assert.equal(await asked(),null,'a tap while waiting asks nothing');
   await setPhase('stopped','live');await waitTile('stopped');
   t=await tile();assert.match(t.text,/Stopped Charger limit|Charger limit Stopped/,'stopped shows Stopped');assert.equal(t.cursor,'pointer','a stopped tile can be tapped');

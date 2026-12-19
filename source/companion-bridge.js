@@ -16,6 +16,45 @@ const companionRequest = (hass, owner, op, data = {}) => hass.callWS({
   type: "deepal_companion/request", op,
   vehicle_id: owner.vehicle_id, view_id: owner.view_id, data
 }).catch(error => { throw readableError(error); });
+/* One entity's history from the Home Assistant recorder and the Companion archive, without duplicates (F-03).
+   The archive stamps a reading when Companion receives the state change, 0.1-0.4 ms after the recorder's own time
+   (measured: 38 readings, 0-393 µs), and a charge's curve import also stores the recorder's copy, so one reading can
+   arrive three times. An archive row is the same reading when the recorder has the same entity with the same state
+   within COMPANION_HISTORY_MATCH_S; the recorder row is kept (it is complete and authoritative) and the archive row
+   dropped. Two equal archive rows that close together are one reading saved twice. Everything else is kept: archive-only
+   and recorder-only readings, zeros, "unavailable" and damaged-hour markers, gaps (nothing is interpolated). 50 ms is
+   over 100 times the largest measured offset and far below the spacing of two real readings of one entity with the same
+   value (Home Assistant only records a change; the archive heartbeat is minutes apart). Recorder rows are never removed. */
+const COMPANION_HISTORY_MATCH_S = 0.05;
+function companionMergeHistory(nativeRows, archiveRows, stamp, tolerance = COMPANION_HISTORY_MATCH_S) {
+  const valid = rows => (Array.isArray(rows) ? rows : []).filter(row => row && Number.isFinite(stamp(row))).sort((a, b) => stamp(a) - stamp(b));
+  const recorder = valid(nativeRows), archive = valid(archiveRows);
+  /* The same number can be written differently: the archive's compressed hours return "6" where the recorder has "6.0".
+     Numbers are compared as numbers; any other state (unavailable, on, off) as text. Two different values never match. */
+  const value = row => {
+    const raw = row.s !== undefined ? row.s : row.state;
+    const text = String(raw), number = typeof raw === "number" ? raw : text.trim() === "" ? NaN : Number(text);
+    return Number.isFinite(number) ? "#" + number : text;
+  };
+  const times = new Map();
+  for (const row of recorder) { const key = value(row); if (!times.has(key)) times.set(key, []); times.get(key).push(stamp(row)); }
+  const recorded = (list, t) => {
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < t - tolerance) lo = mid + 1; else hi = mid; }
+    return lo < list.length && list[lo] <= t + tolerance;
+  };
+  const kept = [];
+  let last = null;
+  for (const row of archive) {
+    const t = stamp(row), key = value(row);
+    if (recorded(times.get(key) || [], t)) continue;
+    if (last && value(last) === key && t - stamp(last) <= tolerance) continue;
+    kept.push(row);
+    last = row;
+  }
+  return [...recorder, ...kept].sort((a, b) => stamp(a) - stamp(b));
+}
+window.__DEEPAL_COMPANION_HISTORY = Object.freeze({ merge: companionMergeHistory, MATCH_S: COMPANION_HISTORY_MATCH_S });
 function companionFacade(hass, card) {
   return new Proxy(hass, {
     get(target, key) {
@@ -53,12 +92,8 @@ function companionFacade(hass, card) {
           const combined = {};
           const stamp = r => typeof (r.lu ?? r.lc) === "number" ? (r.lu ?? r.lc) : Date.parse(r.last_updated || r.last_changed) / 1000;
           for (const id of message.entity_ids || []) {
-            const rows = [
-              ...(native.status === "fulfilled" ? native.value?.[id] || [] : []),
-              ...(archive.status === "fulfilled" ? archive.value?.[id] || [] : [])
-            ];
-            const unique = new Map(rows.map(r => [stamp(r), r]));
-            combined[id] = [...unique.values()].filter(r => Number.isFinite(stamp(r))).sort((a,b)=>stamp(a)-stamp(b));
+            combined[id] = companionMergeHistory(native.status === "fulfilled" ? native.value?.[id] : [],
+              archive.status === "fulfilled" ? archive.value?.[id] : [], stamp);
           }
           if (archive.status === "fulfilled" && archive.value?._damaged) combined._companion_damaged = true; /* saved hours that could not be read */
           return combined;

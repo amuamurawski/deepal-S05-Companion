@@ -64,8 +64,27 @@ class PlanPolicy(unittest.IsolatedAsyncioTestCase):
     async def test_until_full_plan_uses_the_transport_end_only(self):
         # The service needs an end; the car keeps its Until full switch. Start + 8 h is never a user value.
         calls = await save({"start_time": "07:00", "enabled": False, "until_full": True})
-        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "15:00", "enabled": False})
-        self.assertEqual(calls[1][0], "switch", "the Until full switch follows its own value")
+        self.assertEqual(calls, [("deepal", "set_charge_schedule", {"start_time": "07:00", "end_time": "15:00", "enabled": False})],
+                         "turning the switch on would enable the plan the user just switched off")
+
+    async def test_until_full_with_an_empty_end_and_other_start_times(self):
+        for start in ("14:00", "00:00", "23:30"):
+            with self.subTest(start=start):
+                calls = await save({"start_time": start, "end_time": "", "enabled": True, "until_full": True})
+                self.assertEqual(calls, [("time", "set_value", {"entity_id": "time.plan_start", "time": start + ":00"})],
+                                 "no schedule service and no end time: nothing may write a fixed window")
+
+    async def test_leaving_until_full_never_turns_the_switch_off(self):
+        # Deepal Alternative's switch off writes an 08:00 end over the chosen one; the service with an end is enough.
+        calls = await save({"start_time": "14:00", "end_time": "18:00", "enabled": True, "until_full": False})
+        self.assertEqual(calls, [("deepal", "set_charge_schedule", {"start_time": "14:00", "end_time": "18:00", "enabled": True})])
+
+    async def test_missing_start_or_fixed_end_sends_nothing(self):
+        for data, text in (({"start_time": "", "enabled": True, "until_full": True}, "Choose a start time."),
+                           ({"start_time": "14:00", "end_time": "", "enabled": True}, "Choose a start and end time")):
+            with self.assertRaises(ValueError) as raised:
+                await save(data)
+            self.assertEqual(str(raised.exception), text)
 
     async def test_start_only_disable_uses_the_transport_end_only(self):
         info = {**INFO, "entities": {key: value for key, value in INFO["entities"].items() if key != "full"}}
@@ -106,8 +125,7 @@ class PlanPolicy(unittest.IsolatedAsyncioTestCase):
 
     async def test_until_full_needs_no_end_and_no_duration_check(self):
         calls = await save({"start_time": "07:00", "end_time": "07:01", "enabled": True, "until_full": True})
-        self.assertEqual(calls[0][2], {"start_time": "07:00", "end_time": "07:01", "enabled": True})
-        self.assertEqual(calls[1], ("switch", "turn_on", {"entity_id": "switch.plan_full"}))
+        self.assertEqual(calls, [("time", "set_value", {"entity_id": "time.plan_start", "time": "07:00:00"})])
 
     async def test_disabling_an_endless_plan_sends_the_transport_end(self):
         info = {**INFO, "entities": {k: v for k, v in INFO["entities"].items() if k != "full"}}

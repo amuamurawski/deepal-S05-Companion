@@ -444,7 +444,7 @@ class SlowStopTests(Base):
         self.assertIsNone(self.cl.state["failed"])
         self.assertEqual(self.world.control, "locked")
         self.assertEqual([c[1] for c in self.world.calls], ["lock"] * cl.MAX_ATTEMPTS, "no command is sent while watching")
-        self.assertEqual(self.engine.records[-1][2]["title"], "Charge limit reached · 80%")
+        self.assertEqual(self.engine.records[-1][2]["title"], "Charge target reached · 80%")
         self.assertEqual(self.cl.state["last_attempt"]["result"], "stopped_after_wait")
 
     async def test_a_power_drop_after_the_extra_watch_fails_with_the_power_reason(self):
@@ -531,7 +531,7 @@ class AlertFlagTests(Base):
     """What the alerts read from the limit: stopped on purpose, about to stop, and whether it will tell the phones itself."""
 
     def test_the_title_reads_as_the_reached_target_message(self):
-        self.assertEqual(cl.ACTIVITY["stopped"][0], "Charge limit reached · {0}%")
+        self.assertEqual(cl.ACTIVITY["stopped"][0], "Charge target reached · {0}%")
 
     async def test_nothing_is_held_before_the_target(self):
         await self.tick(0)

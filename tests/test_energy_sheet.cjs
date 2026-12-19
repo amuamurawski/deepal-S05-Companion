@@ -231,13 +231,14 @@ const server=http.createServer((req,res)=>{
    c._layerOn(im,lay);const shown=im.style.clipPath;on=false;c._layerOn(im,lay);const fading=im.style.clipPath;on=true;c._layerOn(im,lay);return {shown,fading,back:im.style.clipPath};});
   assert.ok(fade.shown&&fade.fading===fade.shown&&fade.back===fade.shown,"a layer that switches off keeps its clip "+JSON.stringify(fade));
   /* ── Costs tab: the shared custom range, its own saved workspace, the return from Charging profiles and the free-only card ── */
-  await page.evaluate(()=>{
+  await page.evaluate(ev=>{
     const c=document.getElementById("mobile");window.pageMocks=window.pageMocks||{};
     window.pageMocks.refuel_list=()=>({available:false,rows:[],summary:null}); /* an electric car: electricity alone */
+    window.pageMocks.expenses_get=()=>ev; /* the backend's answer for one charge of 2.50 (tests/fixtures/cost_timeline_contract.json) */
     const start=window.sessionStart??=Date.now()-4*36e5;
     window.costs.sessions[String(Math.round(start/1000))]={start,capacity:18.4,profile:{id:"home",name:"Home",price:.22,free:false,source:"battery",efficiency:90},energy:10,total:2.5};
     c._closeSheet?.();c._enSheet=true;c._compOpenCosts=true;c._force();
-  });
+  },require("./fixtures/cost_timeline_contract.json").ev.expenses);
   const cp=()=>"document.querySelector('#mobile').shadowRoot.querySelector('.enpanel')";
   await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !!p&&!!p.querySelector(".cct-nav")&&!!p.querySelector(".cct-top")&&!p.querySelector(".is-period-loading");},null,{timeout:20000});
   const costMonth=await page.evaluate(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return {mode:p.querySelector('[data-cct-mode="month"]')?.getAttribute("aria-pressed"),custom:p.querySelector('[data-cct-mode="custom"]')?.getAttribute("aria-pressed"),label:p.querySelector(".cct-dates b")?.textContent||"",arrows:p.querySelectorAll("[data-cct-month]").length,total:p.querySelector(".cct-sum b")?.textContent};});
@@ -273,13 +274,13 @@ const server=http.createServer((req,res)=>{
   assert.equal(costCancel.custom,"true","Cancel keeps the applied range");assert.equal(costCancel.saved.mode,"custom","and saves nothing");
   /* Charging profiles opens on the Energy tab and its close returns to the same period and place */
   const costBack=await page.evaluate(async()=>{
-    const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");p.scrollTop=240;await new Promise(r=>setTimeout(r,80));const scroll=p.scrollTop;
+    const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel"),box=()=>p.querySelector(".en-body");box().scrollTop=240;await new Promise(r=>setTimeout(r,80));const scroll=box().scrollTop;
     p.querySelector('.cct-acts [data-cc="profiles"][data-cc-tab="energy"]').click();
     const wait=async(test,ms=20000)=>{const t=Date.now();while(Date.now()-t<ms&&!test())await new Promise(r=>setTimeout(r,100));return test();};
     const open=await wait(()=>!!p.querySelector(".cc-editor form")),tab=[...p.querySelectorAll(".en-cost-tabs button")].map(n=>n.getAttribute("aria-pressed"));
     p.querySelector('.cc-editor [data-cc="close"]')?.click();
     const back=await wait(()=>!!p.querySelector(".cct-nav")&&!p.querySelector(".cc-editor form"));
-    return {scroll,open,tab,back,custom:p.querySelector('[data-cct-mode="custom"]')?.getAttribute("aria-pressed"),row:!!p.querySelector(".dr-row"),scrollAfter:p.scrollTop};
+    return {scroll,open,tab,back,custom:p.querySelector('[data-cct-mode="custom"]')?.getAttribute("aria-pressed"),row:!!p.querySelector(".dr-row"),scrollAfter:box().scrollTop};
   });
   assert.ok(costBack.open&&costBack.tab[0]==="true"&&costBack.tab[1]==="false","the profiles editor opens on the Energy tab "+JSON.stringify(costBack));
   assert.ok(costBack.back&&costBack.custom==="true"&&costBack.row,"closing it returns to the Costs tab with the same range");
@@ -299,17 +300,13 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>document.querySelector("#mobile").shadowRoot.querySelector(".enpanel .dr-editor [data-cancel]").click());
   await page.waitForFunction(()=>{const p=document.querySelector("#mobile").shadowRoot.querySelector(".enpanel");return !p.querySelector(".dr-editor")&&!!p.querySelector("[data-cct-month]");},null,{timeout:10000});
   /* free-only: one compact summary instead of an empty chart; a paid, unpaid or fuel amount keeps the chart */
-  const costStates=await page.evaluate(()=>{
+  const COSTS=require("./fixtures/cost_timeline_contract.json"); /* real backend answers: tests/test_ui_contracts.py */
+  const costStates=await page.evaluate(cases=>{
     const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:"en"},config:{time_zone:"UTC"}});
     const money=v=>new Intl.NumberFormat("en",{style:"currency",currency:"EUR"}).format(v),ctx={fmt:F,lang:"en",currency:"EUR"};
-    const tl={month:Date.UTC(2026,0,1),next:Date.UTC(2026,1,1),fuel:null,fm:{money},money};
-    const free=[{s:Date.UTC(2026,0,3,10),pricing:{energy:12.4,cost:0,free:true}},{s:Date.UTC(2026,0,9,10),pricing:{energy:7.6,cost:0,free:true}}];
-    const read=rows=>{const h=document.createElement("div");h.innerHTML=EN.costTimelineTop(rows,tl,ctx);return {chart:!!h.querySelector("svg"),free:!!h.querySelector(".cct-free"),cells:[...h.querySelectorAll(".cct-free-list dd")].map(n=>n.textContent),heads:[...h.querySelectorAll(".cct-free-list dt")].map(n=>n.textContent),note:!!h.querySelector(".cct-free-note")};};
-    const fuel={currency:"EUR",rows:[{t:Date.UTC(2026,0,5,9),total:50,currency:"EUR",litres:30}],summary:{count:1,cost:50,unpriced_count:0}};
-    const withFuel=document.createElement("div");withFuel.innerHTML=EN.costTimelineTop(free,{...tl,fuel,fm:{money}},ctx);
-    const foreign=document.createElement("div");foreign.innerHTML=EN.costTimelineTop(free,{...tl,fuel:{...fuel,currency:"GBP",rows:[{...fuel.rows[0],currency:"GBP"}]},fm:{money}},ctx);
-    return {free:read(free),paid:read([{s:Date.UTC(2026,0,3,10),pricing:{energy:5,cost:2.5}}]),unpriced:read([{s:Date.UTC(2026,0,3,10),pricing:{cost:0,free:true}},{s:Date.UTC(2026,0,4,10),pricing:{cost:null}}]),fuelChart:!!withFuel.querySelector("svg"),foreignFree:!!foreign.querySelector(".cct-free"),foreignTotal:foreign.querySelector(".cct-sum b")?.textContent};
-  });
+    const read=name=>{const c=cases[name],h=document.createElement("div");h.innerHTML=EN.costTimelineTop(c.charges,{month:c.start,next:c.end,fuel:c.fuel,expenses:c.expenses,fm:{money},money},ctx);return {chart:!!h.querySelector("svg"),free:!!h.querySelector(".cct-free"),total:h.querySelector(".cct-sum b")?.textContent,cells:[...h.querySelectorAll(".cct-free-list dd")].map(n=>n.textContent),heads:[...h.querySelectorAll(".cct-free-list dt")].map(n=>n.textContent),note:!!h.querySelector(".cct-free-note")};};
+    return {free:read("free"),paid:read("ev"),unpriced:read("free_and_unpriced"),fuelChart:read("free_and_fuel").chart,foreignFree:read("free_and_foreign_fuel").free,foreignTotal:read("free_and_foreign_fuel").total};
+  },COSTS);
   assert.ok(costStates.free.free&&!costStates.free.chart&&costStates.free.note,"all free: no empty chart, one compact summary");
   assert.deepEqual(costStates.free.heads,["Charging sessions","Energy","Total cost"],"the summary names its three numbers");
   assert.deepEqual(costStates.free.cells,["2","20.0 kWh","€0.00"],"session count, energy and the confirmed cost "+costStates.free.cells);
@@ -318,22 +315,212 @@ const server=http.createServer((req,res)=>{
   assert.ok(costStates.fuelChart,"a paid refuelling keeps the chart: free charging alone is not the whole story");
   assert.ok(!costStates.foreignFree&&costStates.foreignTotal==="—","a refuelling in another currency is unknown money, never free "+JSON.stringify([costStates.foreignFree,costStates.foreignTotal]));
   /* adaptive aggregation: the column length follows the window, and the totals never change with it */
-  const costAgg=await page.evaluate(()=>{
+  const costAgg=await page.evaluate(cases=>{
     const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:"en"},config:{time_zone:"UTC"}});
-    const money=v=>new Intl.NumberFormat("en",{style:"currency",currency:"EUR"}).format(v),ctx={fmt:F,lang:"en",currency:"EUR"},now=Date.UTC(2026,11,1);
-    const at=n=>now-n*864e5,months=(a,b)=>{let c=0;const d=new Date(a);d.setUTCDate(1);const e=new Date(b);e.setUTCDate(1);while(d<e){c++;d.setUTCMonth(d.getUTCMonth()+1);}return c;};
+    const money=v=>new Intl.NumberFormat("en",{style:"currency",currency:"EUR"}).format(v),ctx={fmt:F,lang:"en",currency:"EUR"};
+    const months=(a,b)=>{let c=0;const d=new Date(a);d.setUTCDate(1);const e=new Date(b);e.setUTCDate(1);while(d<e){c++;d.setUTCMonth(d.getUTCMonth()+1);}return c;};
     return [30,90,180,366].map(n=>{
-      const start=at(n),count=Math.floor(n/7),rows=Array.from({length:count},(_,i)=>({s:at(i*7+3),pricing:{cost:1,energy:4}}));
-      const tl={start,end:now,fuel:null,fm:{money},money,mode:"custom",range:{from:"2026-01-01",to:"2026-12-01",days:n}},h=document.createElement("div");h.innerHTML=EN.costTimelineTop(rows,tl,ctx);
-      const unit=EN.costUnit(start,now);
-      return {n,unit,expectedBars:unit==="month"?months(start,now):Math.ceil(n/7),bars:h.querySelectorAll("[data-cct-week]").length,label:h.querySelector("svg")?.getAttribute("aria-label"),total:h.querySelector(".cct-sum b").textContent,expectedTotal:money(count*1)};
+      const c=cases["days_"+n],tl={start:c.start,end:c.end,fuel:null,expenses:c.expenses,fm:{money},money,mode:"custom",range:{from:"2026-01-01",to:"2026-12-01",days:n}},h=document.createElement("div");h.innerHTML=EN.costTimelineTop(c.charges,tl,ctx);
+      const unit=EN.costUnit(c.start,c.end);
+      return {n,unit,expectedBars:unit==="month"?months(c.start,c.end):Math.ceil(n/7),bars:h.querySelectorAll("[data-cct-week]").length,label:h.querySelector("svg")?.getAttribute("aria-label"),total:h.querySelector(".cct-sum b").textContent,expectedTotal:money(Math.floor(n/7))};
     });
-  });
+  },COSTS);
   assert.deepEqual(costAgg.map(x=>x.unit),["week","week","month","month"],"30 and 90 days in weeks, 180 and 366 in months "+JSON.stringify(costAgg.map(x=>x.unit)));
   for(const x of costAgg){assert.equal(x.bars,x.expectedBars,x.n+" days: "+x.expectedBars+" columns, got "+x.bars);assert.equal(x.total,x.expectedTotal,x.n+" days: every confirmed amount, once");assert.ok(x.bars<=62,"bounded point count "+x.bars);}
   assert.deepEqual(costAgg.map(x=>x.label),["Cost per week","Cost per week","Cost per month","Cost per month"],"the chart names its column length");
+  /* Round 4 F1/F3/F5: card Energy popup cleanup, no horizontal overflow, tooltip containment. */
+  await page.evaluate(()=>{
+    const add=Document.prototype.addEventListener,remove=Document.prototype.removeEventListener;
+    window.__r4vis=new Set();
+    Document.prototype.addEventListener=function(type,fn,opts){if(type==='visibilitychange')window.__r4vis.add(fn);return add.call(this,type,fn,opts);};
+    Document.prototype.removeEventListener=function(type,fn,opts){if(type==='visibilitychange')window.__r4vis.delete(fn);return remove.call(this,type,fn,opts);};
+    window.__r4ros=[];
+    const RO=window.ResizeObserver;
+    window.ResizeObserver=new Proxy(RO,{construct(target,args){const o=new target(...args),dis=o.disconnect.bind(o),obs=o.observe.bind(o);o.__disconnected=false;o.__targets=new Set();o.disconnect=function(){o.__disconnected=true;return dis();};o.observe=function(t,...rest){o.__targets.add(t);return obs(t,...rest);};window.__r4ros.push(o);return o;}});
+    window.__r4baseCallWS=window.testHass.callWS;
+    window.testHass.callWS=async m=>{if(window.__r4slowHistory&&m.type==='history/history_during_period')await new Promise(r=>setTimeout(r,450));return window.__r4baseCallWS(m);};
+    window.recorderOnly=true;
+  });
+  const openEnergy=async()=>{
+    await page.evaluate(()=>{const c=document.getElementById('tablet');c._closeSheet?.();c._enSheet=true;c._force();});
+    await page.waitForFunction(()=>{const c=document.getElementById('tablet'),p=c?._enEl;return !!p&&!!p.querySelector('svg.en-ch')&&!p.querySelector('.is-period-loading');},null,{timeout:20000});
+    await page.waitForTimeout(120);
+  };
+  /* F1: repeated open/close cycles release the timer, visibility listener and ResizeObserver; cleanup is idempotent. */
+  const cycles=[];
+  for(let cycle=0;cycle<3;cycle++){
+    const before=await page.evaluate(()=>{const c=document.getElementById('tablet');c._closeSheet?.();window.__r4before=new Set(window.activeIntervals);return {vis:window.__r4vis.size,intervals:[...window.activeIntervals]};});
+    await openEnergy();
+    const opened=await page.evaluate(()=>{
+      const c=document.getElementById('tablet'),p=c._enEl,orig=p.energyCleanup;
+      const panelRos=window.__r4ros.filter(o=>o.__targets.has(p));
+      window.__r4cleanup={calls:0,p};
+      p.energyCleanup=function(){window.__r4cleanup.calls++;return orig();};
+      return {same:!!p&&!!p.querySelector('svg.en-ch'),panelConnected:p.isConnected,vis:window.__r4vis.size,panelRos:panelRos.map(o=>({dis:o.__disconnected})),activePanelRos:window.__r4ros.filter(o=>!o.__disconnected&&[...o.__targets].some(t=>t.classList?.contains('enpanel'))).length,newIntervals:[...window.activeIntervals].filter(id=>!window.__r4before.has(id))};
+    });
+    assert.ok(opened.same&&opened.panelConnected,'F1: the Energy popup opens with its chart');
+    assert.equal(opened.vis,before.vis+1,'F1: opening adds exactly one visibility listener');
+    assert.equal(opened.activePanelRos,1,'F1: only the open Energy panel has an active ResizeObserver');
+    assert.deepEqual(opened.panelRos,[{dis:false}],'F1: the ResizeObserver observes this panel');
+    assert.equal(opened.newIntervals.length,1,'F1: opening adds the one periodic refresh timer');
+    const closed=await page.evaluate(()=>{
+      const c=document.getElementById('tablet'),p=window.__r4cleanup.p;
+      c._closeSheet();
+      const calls=window.__r4cleanup.calls,enElNull=c._enEl===null;
+      const activePanelRos=()=>window.__r4ros.filter(o=>!o.__disconnected&&[...o.__targets].some(t=>t.classList?.contains('enpanel'))).length;
+      const first={vis:window.__r4vis.size,intervals:[...window.activeIntervals],activePanelRos:activePanelRos()};
+      let threw=false;try{p.energyCleanup();p.energyCleanup();}catch(_){threw=true;}
+      return {calls,enElNull,first,after:{vis:window.__r4vis.size,intervals:[...window.activeIntervals],activePanelRos:activePanelRos()},panelDisconnected:window.__r4ros.filter(o=>o.__targets.has(p)).every(o=>o.__disconnected),threw};
+    });
+    assert.equal(closed.calls,1,'F1: close invokes the panel cleanup once');
+    assert.equal(closed.enElNull,true,'F1: the card forgets the closed panel');
+    assert.equal(closed.first.vis,before.vis,'F1: close removes the visibility listener');
+    assert.ok(opened.newIntervals.every(id=>!closed.first.intervals.includes(id)),'F1: close clears the periodic refresh timer');
+    assert.equal(closed.first.activePanelRos,0,'F1: close leaves no active ResizeObserver for the Energy panel');
+    assert.equal(closed.panelDisconnected,true,'F1: the panel ResizeObserver is disconnected');
+    assert.equal(closed.threw,false,'F1: repeated cleanup is safe');
+    assert.deepEqual(closed.after,closed.first,'F1: cleanup is idempotent');
+    cycles.push({opened,closed});
+  }
+  /* F1: an async refresh that completes after dismissal does not update the closed panel. */
+  await openEnergy();
+  await page.evaluate(()=>{const p=document.getElementById('tablet')._enEl;p.querySelector('[data-period="30"]').click();window.__r4slowHistory=true;});
+  await page.waitForFunction(()=>!!document.getElementById('tablet')._enEl?.querySelector('.is-period-loading'),null,{timeout:5000});
+  await page.evaluate(()=>{const c=document.getElementById('tablet'),p=c._enEl;c._closeSheet();window.__r4oldPanel=p;window.__r4closedHtml=p.innerHTML;});
+  await page.waitForTimeout(700);
+  const asyncClosed=await page.evaluate(()=>{const p=window.__r4oldPanel;return {same:p.innerHTML===window.__r4closedHtml,chart:!!p.querySelector('svg.en-ch'),connected:p.isConnected};});
+  assert.deepEqual(asyncClosed,{same:true,chart:true,connected:true},'F1: a late history answer leaves the dismissed panel untouched');
+  await page.evaluate(()=>{window.__r4slowHistory=false;});
+  /* F1: closing a nested charging-curve editor does not clean up the Energy panel under it. */
+  await openEnergy();
+  await page.evaluate(()=>{
+    const p=document.getElementById('tablet')._enEl,orig=p.energyCleanup;
+    window.__r4nested={calls:0};p.energyCleanup=function(){window.__r4nested.calls++;return orig();};
+    const det=p.querySelector('details[data-en-sec="sessions"]');if(det&&!det.open)det.querySelector('summary')?.click();
+  });
+  await page.waitForFunction(()=>!!document.getElementById('tablet')._enEl?.querySelector('[data-cc="curve"]'),null,{timeout:10000});
+  await page.evaluate(()=>document.getElementById('tablet')._enEl.querySelector('[data-cc="curve"]').click());
+  await page.waitForFunction(()=>!!document.getElementById('tablet').shadowRoot.querySelector('.archived-curve-dialog'),null,{timeout:15000});
+  await page.evaluate(()=>{const d=document.getElementById('tablet').shadowRoot.querySelector('.archived-curve-dialog');d.querySelector('header button')?.click();});
+  await page.waitForFunction(()=>!document.getElementById('tablet').shadowRoot.querySelector('.archived-curve-dialog'),null,{timeout:10000});
+  assert.equal(await page.evaluate(()=>window.__r4nested.calls),0,'F1: dismissing the nested curve dialog leaves the Energy panel alive');
+  assert.equal(await page.evaluate(()=>!!document.getElementById('tablet')._enEl),true,'F1: the underlying Energy panel is still present');
+  await page.evaluate(()=>document.getElementById('tablet')._closeSheet());
+  await page.waitForTimeout(80);
+  assert.equal(await page.evaluate(()=>window.__r4nested.calls),1,'F1: closing the card popup then cleans up the panel');
+  /* F3: the card Energy/Costs body stays inside the panel at 320, 390 and desktop widths. */
+  const f3=[];
+  for(const width of [320,390,1280]){
+    await page.setViewportSize({width,height:844});
+    await openEnergy();
+    const measure=()=>page.evaluate(()=>{
+      const c=document.getElementById('tablet'),p=c._enEl,body=p.querySelector('.en-body'),tabs=p.querySelector('.en-cost-tabs');if(!body||!tabs)return null;
+      const pr=p.getBoundingClientRect(),br=body.getBoundingClientRect(),tr=tabs.getBoundingClientRect(),bc=getComputedStyle(body),box=c.shadowRoot.querySelector('.box');
+      return {w:innerWidth,bodyOverflow:body.scrollWidth-body.clientWidth,panelOverflow:p.scrollWidth-p.clientWidth,boxOverflow:box?box.scrollWidth-box.clientWidth:0,docOverflow:document.documentElement.scrollWidth-innerWidth,inside:br.left>=pr.left-0.5&&br.right<=pr.right+0.5,leftInset:Math.round(br.left-pr.left),rightInset:Math.round(pr.right-br.right),tabsAligned:Math.abs(tr.left-br.left)<=1&&Math.abs(tr.right-br.right)<=1,marginLeft:bc.marginLeft,marginRight:bc.marginRight,paddingLeft:bc.paddingLeft,paddingRight:bc.paddingRight};
+    });
+    const energy=await measure();
+    assert.ok(energy&&energy.bodyOverflow<=0&&energy.panelOverflow<=0&&energy.boxOverflow<=0&&energy.docOverflow<=1,'F3 energy no horizontal overflow at '+width+'px: '+JSON.stringify(energy));
+    assert.ok(energy.inside&&energy.leftInset>=0&&energy.rightInset>=0&&energy.leftInset<=2&&energy.rightInset<=2,'F3 energy body stays inside the panel at '+width+'px: '+JSON.stringify(energy));
+    assert.ok(energy.tabsAligned,'F3 energy body aligns with the tabs at '+width+'px: '+JSON.stringify(energy));
+    assert.deepEqual([energy.marginLeft,energy.marginRight,energy.paddingLeft,energy.paddingRight],['0px','0px','0px','0px'],'F3 body has no negative margin at '+width+'px');
+    await page.evaluate(()=>document.getElementById('tablet')._enEl.querySelector('[data-en-mode="costs"]').click());
+    await page.waitForFunction(()=>{const p=document.getElementById('tablet')._enEl;return !!p?.querySelector('.cct-nav')&&!p.querySelector('.is-period-loading');},null,{timeout:20000});
+    await page.waitForTimeout(100);
+    const costs=await measure();
+    assert.ok(costs&&costs.bodyOverflow<=0&&costs.panelOverflow<=0&&costs.boxOverflow<=0&&costs.docOverflow<=1,'F3 costs no horizontal overflow at '+width+'px: '+JSON.stringify(costs));
+    assert.ok(costs.inside&&costs.leftInset>=0&&costs.rightInset>=0&&costs.leftInset<=2&&costs.rightInset<=2,'F3 costs body stays inside the panel at '+width+'px: '+JSON.stringify(costs));
+    assert.ok(costs.tabsAligned,'F3 costs body aligns with the tabs at '+width+'px: '+JSON.stringify(costs));
+    f3.push({width,energy,costs});
+  }
+  /* F5: the history tooltip wraps long localized text inside the chart and viewport at 320 and 390. */
+  const f5=[];
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:844});
+    if(!await page.evaluate(()=>!!document.getElementById('tablet')._enEl?.querySelector('svg.en-ch'))){
+      await page.evaluate(()=>{const p=document.getElementById('tablet')._enEl;p.querySelector('[data-en-mode="energy"]').click();});
+      await page.waitForFunction(()=>{const p=document.getElementById('tablet')._enEl;return !!p?.querySelector('svg.en-ch')&&!p.querySelector('.is-period-loading');},null,{timeout:20000});
+    }
+    await page.evaluate(()=>{const p=document.getElementById('tablet')._enEl,svg=p.querySelector('svg.en-ch');svg.focus();svg.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));});
+    await page.waitForTimeout(60);
+    const tip=await page.evaluate(()=>{
+      const p=document.getElementById('tablet')._enEl,cw=p.querySelector('.en-cw'),t=p.querySelector('.en-tip'),cs=getComputedStyle(t),cr=cw.getBoundingClientRect(),tr=t.getBoundingClientRect();
+      const actual={hidden:t.hidden,text:t.textContent.trim(),left:tr.left,right:tr.right,inside:tr.left>=cr.left-1&&tr.right<=cr.right+1,viewport:tr.left>=-1&&tr.right<=innerWidth+1,overflow:t.scrollWidth-t.clientWidth,whiteSpace:cs.whiteSpace,overflowWrap:cs.overflowWrap,maxWidth:cs.maxWidth,lineHeight:parseFloat(cs.lineHeight)};
+      const html=t.innerHTML;
+      t.innerHTML='<b>Mittwoch, 16. Dezember 2026 · Sehr lange lokalisierte Beschriftung</b><i></i>Batterieladestand 100 %<br>Kraftstoffstand 100 % · Zusätzlicher langer Statuswert für die Prüfung';
+      const lr=t.getBoundingClientRect(),lc=getComputedStyle(t);
+      const long={left:lr.left,right:lr.right,inside:lr.left>=cr.left-1&&lr.right<=cr.right+1,viewport:lr.left>=-1&&lr.right<=innerWidth+1,overflow:t.scrollWidth-t.clientWidth,height:lr.height,lineHeight:parseFloat(lc.lineHeight),wrapped:lr.height>parseFloat(lc.lineHeight)*1.5};
+      t.innerHTML=html;
+      return {actual,long};
+    });
+    assert.ok(!tip.actual.hidden&&/Battery/.test(tip.actual.text)&&/%/.test(tip.actual.text),'F5 tooltip shows values and units at '+width+'px: '+JSON.stringify(tip.actual));
+    assert.ok(tip.actual.inside&&tip.actual.viewport&&tip.actual.overflow<=0,'F5 tooltip stays inside the chart and viewport at '+width+'px: '+JSON.stringify(tip.actual));
+    assert.equal(tip.actual.whiteSpace,'normal','F5 tooltip allows wrapping at '+width+'px');
+    assert.equal(tip.actual.overflowWrap,'anywhere','F5 long tokens wrap inside the tooltip at '+width+'px');
+    assert.notEqual(tip.actual.maxWidth,'none','F5 tooltip has a maximum width at '+width+'px');
+    assert.ok(tip.long.inside&&tip.long.viewport&&tip.long.overflow<=0&&tip.long.wrapped,'F5 long localized tooltip wraps without clipping at '+width+'px: '+JSON.stringify(tip.long));
+    f5.push({width,tip});
+  }
+  /* F-03: recorder and archive copies of one reading are merged once (the bridge's companionMergeHistory, real bundle) */
+  const merge=await page.evaluate(()=>{
+    const H=window.__DEEPAL_COMPANION_HISTORY,EN=window.__DEEPAL_COMPANION_ENERGY,stamp=r=>r.lu;
+    const R=(t,s)=>({lu:t,s,src:"recorder"}),A=(t,s)=>({lu:t,s,src:"archive"});
+    const run=(rec,arc)=>H.merge(rec,arc,stamp).map(r=>[r.lu,r.s,r.src]);
+    const t=1797573000;
+    const out={tol:H.MATCH_S};
+    out.us92=run([R(t,"87")],[A(t+92e-6,"87")]);
+    out.us400=run([R(t,"87")],[A(t+400e-6,"87")]);
+    out.triple=run([R(t,"8.7")],[A(t,"8.7"),A(t+160e-6,"8.7")]);                     /* curve import copy + live copy */
+    out.sameSource=run([R(t,"0.0"),R(t+600,"0.0")],[A(t+1e-4,"0.0"),A(t+300,"0.0")]);  /* recorder rows kept; archive heartbeat kept */
+    out.fastChanges=run([R(t,"0.0"),R(t+.053,"6.2"),R(t+.298,"0.0")],[A(t+1e-4,"0.0"),A(t+.0531,"6.2"),A(t+.2981,"0.0")]);
+    out.sameTimeOtherValue=run([R(t,"87")],[A(t,"88")]);
+    out.archiveOnly=run([],[A(t+10,"5"),A(t,"4")]);
+    out.recorderOnly=run([R(t+10,"5"),R(t,"4")],[]);
+    out.partial=run([R(t+100,"7"),R(t+200,"8")],[A(t,"6"),A(t+100.0003,"7"),A(t+300,"9")]);
+    out.gap=run([R(t,"50")],[A(t+7200,"60")]);
+    out.zero=run([R(t,"0")],[A(t+.0002,"0"),A(t+900,"0")]);
+    out.markers=run([R(t,"50")],[A(t+3600,"unavailable")]);
+    out.archiveTwice=run([],[A(t,"41"),A(t+1.2e-4,"41")]);
+    /* the archive's compressed hours write "6" where the recorder writes "6.0" (real 9 Nov charge: 12 duplicates before) */
+    out.numberFormats=run([R(t,"6.0"),R(t+10,"0.0"),R(t+20,"6.1")],[A(t+1e-4,"6"),A(t+10.0002,"0"),A(t+20.0001,6.1)]).map(r=>r[2]);
+    out.differentNumbers=run([R(t,"6.0")],[A(t+1e-4,"6.1")]).map(r=>r[1]);
+    out.textStates=run([R(t,"on")],[A(t+1e-4,"on"),A(t+.02,"unavailable")]).map(r=>r[1]);
+    /* the synthetic drive (80 -> 78 -> glitch 60 -> 77 -> 74 %, 18.4 kWh, 30 km): merged history must equal one source */
+    const T0=Date.UTC(2026,10,20,6,0)/1000,H1=3600,pow=[[T0*1e3,"on"],[(T0+H1)*1e3,"off"]],odo=[[T0*1e3,"1000"],[(T0+H1)*1e3,"1030"]];
+    const batt=[[T0,"80"],[T0+1200,"78"],[T0+1800,"60"],[T0+1860,"77"],[T0+3000,"74"]];
+    const rec=batt.map(([s,v])=>R(s,v)),arc=batt.flatMap(([s,v])=>[A(s,v),A(s+3e-4,v)]);
+    const rows=list=>list.map(r=>[r.lu*1e3,r.s]);
+    const used=b=>{const m=EN.model({batt:b,ac:[],dc:[],odo,pow,fuel:[],volume:[]},(T0+2*H1)*1e3,18.4,Date.UTC(2026,10,19,22,0),1,true,"Europe/Athens");return +(m.days[0].batteryUsed||0).toFixed(3);};
+    out.drive={single:used(rows(rec)),merged:used(rows(H.merge(rec,arc,stamp))),exactOnly:used(rows([...rec,...arc].sort((a,b)=>a.lu-b.lu)))};
+    /* recorder history expired: only the archive's two copies of each reading remain (curve import + live, 0-1.7 ms apart) */
+    const archiveOnly=batt.flatMap(([s,v])=>[A(s,v),A(s+1.7e-3,v)]);
+    out.archiveOnlyDrive={merged:used(rows(H.merge([],archiveOnly,stamp))),raw:used(rows(archiveOnly))};
+    /* a different reading inside the 50 ms window is a real change, never merged away */
+    out.differentWithin=run([],[A(t,"0.0"),A(t+.02,"6.2"),A(t+.04,"0.0")]).map(r=>r[1]);
+    return out;
+  });
+  assert.equal(merge.tol,0.05,"tolerance 50 ms");
+  for(const k of ["us92","us400","triple"])assert.deepEqual(merge[k].map(r=>r[2]),["recorder"],k+": one reading, the recorder's "+JSON.stringify(merge[k]));
+  assert.deepEqual(merge.sameSource.map(r=>[r[1],r[2]]),[["0.0","recorder"],["0.0","archive"],["0.0","recorder"]],"recorder rows are never removed; an archive-only heartbeat stays "+JSON.stringify(merge.sameSource));
+  assert.deepEqual(merge.fastChanges.map(r=>r[1]),["0.0","6.2","0.0"],"three real changes within a second stay three "+JSON.stringify(merge.fastChanges));
+  assert.deepEqual(merge.sameTimeOtherValue.map(r=>r[1]),["87","88"],"same time, different value: both kept, in source order");
+  assert.deepEqual(merge.archiveOnly.map(r=>r[1]),["4","5"],"archive-only readings kept and ordered");
+  assert.deepEqual(merge.recorderOnly.map(r=>r[1]),["4","5"],"recorder-only readings kept and ordered");
+  assert.deepEqual(merge.partial.map(r=>[r[1],r[2]]),[["6","archive"],["7","recorder"],["8","recorder"],["9","archive"]],"partial overlap "+JSON.stringify(merge.partial));
+  assert.equal(merge.gap.length,2,"a gap is not filled");
+  assert.deepEqual(merge.zero.map(r=>[r[1],r[2]]),[["0","recorder"],["0","archive"]],"a valid zero is kept; only its copy is dropped");
+  assert.deepEqual(merge.markers.map(r=>r[1]),["50","unavailable"],"an archive damaged-hour marker stays");
+  assert.equal(merge.archiveTwice.length,1,"one reading saved twice in the archive counts once");
+  assert.deepEqual(merge.numberFormats,["recorder","recorder","recorder"],"6 = 6.0, 0 = 0.0 and a numeric 6.1 = \"6.1\": one reading each "+JSON.stringify(merge.numberFormats));
+  assert.deepEqual(merge.differentNumbers,["6.0","6.1"],"different numbers are never merged");
+  assert.deepEqual(merge.textStates,["on","unavailable"],"text states compare as text; an unavailable marker stays");
+  assert.deepEqual(merge.archiveOnlyDrive,{merged:1.104,raw:4.232},"archive only (recorder expired): its duplicate copies are merged, the drive stays 1.104 kWh "+JSON.stringify(merge.archiveOnlyDrive));
+  assert.deepEqual(merge.differentWithin,["0.0","6.2","0.0"],"different readings within 50 ms are all kept");
+  assert.deepEqual(merge.drive,{single:1.104,merged:1.104,exactOnly:4.232},"the merged drive equals the clean history (1.104 kWh); the old exact-time merge gave 4.232 "+JSON.stringify(merge.drive));
+  await page.setViewportSize({width:420,height:900});
   assert.equal(errors.length,0,errors.join("\n"));
+  console.log("PASS: F-03 history merge: recorder/archive copies of one reading counted once (92 µs, 400 µs, curve import), real readings, zeros, markers and gaps kept; drive 1.104 kWh merged = clean.");
   console.log("PASS: Energy sheet calculation notes fold and open (mocked history)");
+  console.log("PASS: F1 card Energy popup cleanup (3 cycles, late refresh, nested editor), F3 no horizontal overflow (320/390/1280, Energy and Costs), F5 tooltip containment (320/390).");
   console.log("PASS: Costs tab custom range, its own saved workspace, the profiles return and the free-only summary.");
   console.log("PASS: Costs chart columns follow the window length (30, 90, 180, 366 days) with unchanged totals.");
  } finally {await browser.close();server.close();}

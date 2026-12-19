@@ -21,9 +21,11 @@ module.exports=async page=>{
       return orig(m);};
   });
   const measure=kind=>page.evaluate(k=>{
-    const sheet=window.__dq('.cc-sheet[data-kind="'+k+'"]'),body=sheet.querySelector('.sh-body'),sb=sheet.getBoundingClientRect();
+    const sheet=window.__dq('.cc-sheet[data-kind="'+k+'"]'),body=sheet.querySelector('.sh-body'),sb=sheet.getBoundingClientRect(),br=body.getBoundingClientRect(),bc=getComputedStyle(body);
     const cl=window.__dq('.cl'),b=cl?cl.getBoundingClientRect():null;
-    return {sheetL:sb.left,sheetR:sb.right,viewport:window.innerWidth,docOverflow:document.documentElement.scrollWidth-window.innerWidth,bodyOverflow:body.scrollWidth-body.clientWidth,
+    /* the sheet's own content inset: None 6 px, Half 9 px, Normal 18 px on a phone, 15 px on desktop */
+    const insetL=Math.round(br.left+parseFloat(bc.paddingLeft)-sb.left),insetR=Math.round(sb.right-(br.right-parseFloat(bc.paddingRight)));
+    return {sheetL:sb.left,sheetR:sb.right,viewport:window.innerWidth,docOverflow:document.documentElement.scrollWidth-window.innerWidth,bodyOverflow:body.scrollWidth-body.clientWidth,insetL,insetR,
       clL:b&&b.left,clR:b&&b.right,clOverflow:cl?cl.scrollWidth-cl.clientWidth:0,heading:(window.__dq('.charging-section-title')?.textContent||'').trim()};
   },kind);
   const check=async(width,label)=>{
@@ -33,7 +35,7 @@ module.exports=async page=>{
     await page.waitForFunction(()=>!!window.__dq('.cl .cl-title'));
     await page.waitForTimeout(300);
     let m=await measure('charger-setup');
-    assert(m.clL-m.sheetL>=12&&m.sheetR-m.clR>=12,label+': the Charger limit keeps the sheet padding '+JSON.stringify(m));
+    assert(m.insetL>=6&&m.insetR>=6&&Math.abs((m.clL-m.sheetL)-m.insetL)<=1&&Math.abs((m.sheetR-m.clR)-m.insetR)<=1,label+': the Charger limit keeps the sheet padding '+JSON.stringify(m));
     assert(m.docOverflow<=0&&m.bodyOverflow<=1&&m.clOverflow<=1,label+': Charger Setup has no horizontal overflow '+JSON.stringify(m));
     await nav.close(page);
     await nav.open(page,'tariffs');

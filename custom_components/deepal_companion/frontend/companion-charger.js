@@ -4,6 +4,8 @@
    Everything saves as soon as it changes (the app's settings contract). The status chip says what the limit is doing now. */
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const REFRESH_MS=15000;
+/* the canonical Charge Target policy of the backend (config.constraints.charge_target); the helpers fall back for an older backend */
+const UI=()=>window.__DEEPAL_COMPANION_UI;
 const styles=`
 .cl{container-type:inline-size;--cl-gap:14px;--cl-ring:200px;display:grid;gap:var(--cl-gap);min-width:0;color:var(--ds-fg,var(--primary-text-color));font-size:13px}
 .cl .cl-box{display:grid;grid-template-columns:minmax(0,35fr) minmax(0,65fr);gap:var(--cl-gap);align-items:stretch;box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg);min-width:0}
@@ -49,6 +51,8 @@ const styles=`
 .cl .cl-slide input[type=range]{height:36px}
 .cl input[type=range]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:44px;margin:0;padding:0;background:transparent;--p:0%}
 .cl input[type=range]:disabled{opacity:.55}
+.cl input[type=range][data-off=true]::-webkit-slider-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary-text-color) 40%,transparent)}
+.cl input[type=range][data-off=true]::-moz-range-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary-text-color) 40%,transparent)}
 .cl input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px;background:linear-gradient(to right,var(--cp-accent) var(--p),var(--cp-track,rgba(127,127,127,.22)) var(--p))}
 .cl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:22px;height:22px;margin-top:-8px;border:0;border-radius:50%;background:var(--cp-accent);cursor:pointer;box-shadow:0 0 0 5px color-mix(in srgb,var(--cp-accent) 22%,transparent),0 0 14px color-mix(in srgb,var(--cp-accent) 70%,transparent)}
 .cl input[type=range]::-moz-range-track{height:6px;border-radius:6px;background:var(--cp-track,rgba(127,127,127,.22))}
@@ -76,7 +80,7 @@ export async function mountCharger(panel,stage,options={}){
     +'<div class="cl-tile"><div class="cl-top"><h4 class="cl-title"></h4><span class="cl-chip" role="status"></span></div>'
     +'<div class="cl-ring-wrap"><div class="cl-ring-box"><svg class="cl-ring" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle class="cl-track" cx="50" cy="50" r="'+RING_R+'"/><circle class="cl-arc" cx="50" cy="50" r="'+RING_R+'" pathLength="'+RING_LEN+'" transform="rotate(-90 50 50)" stroke-dasharray="0 '+RING_LEN+'"/></svg>'
     +'<div class="cl-centre"><span class="cl-ring-label"></span><b class="cl-tv"></b></div></div></div>'
-    +'<div class="cl-slide" data-r="target"><input type="range" id="cl-target" min="50" max="100" step="5" data-f="target"><div class="seg cl-pre" role="group" data-f="target"></div></div></div>'
+    +'<div class="cl-slide" data-r="target"><input type="range" id="cl-target" min="45" max="100" step="1" data-f="target"><div class="seg cl-pre" role="group" data-f="target"></div></div></div>'
     +'<div class="cl-right"><div class="cl-grid">'
     +'<div class="cl-row" data-r="device"><div class="cl-lh"><label for="cl-device"></label><span class="cl-val" data-val="device"></span></div><select id="cl-device" data-f="device_id"></select></div>'
     +'<div class="cl-row" data-r="profile"><div class="cl-lh"><label for="cl-profile"></label></div><select id="cl-profile" data-f="profile"></select></div>'
@@ -126,11 +130,14 @@ export async function mountCharger(panel,stage,options={}){
     const list=empty==null?[...options]:[['',empty],...options];if(value&&!options.some(([v])=>v===value))list.push([value,value]);
     select.replaceChildren(...list.map(([v,label])=>{const o=document.createElement('option');o.value=v;o.textContent=label;return o;}));select.value=value||'';
   }
+  function policy(){return UI().chargeTargetPolicy(panel.config?.constraints?.charge_target);}
   /* the ring and the slider track both follow one number: the target in percent (0 = Off, no arc) */
-  function paintRing(value){
+  function paintRing(value,pos){
     const goal=Math.max(0,Math.min(100,Number(value)||0)),arc=q('.cl-arc'),rng=q('#cl-target');
     arc.hidden=goal<=0;arc.setAttribute('stroke-dasharray',goal+' '+RING_LEN);
-    const lo=Number(rng.min)||50,hi=Number(rng.max)||99,pos=Math.max(lo,Math.min(hi,Number(rng.value)||lo));rng.style.setProperty('--p',((pos-lo)/(hi-lo)*100)+'%');
+    /* the fill follows the thumb (pos), which is the Off stop for Off, so Off never looks like a 50 % target */
+    const lo=Number(rng.min),hi=Number(rng.max),at=Math.max(lo,Math.min(hi,pos??Number(rng.value)));rng.style.setProperty('--p',((at-lo)/(hi-lo)*100)+'%');
+    rng.dataset.off=String(goal<=0);rng.setAttribute('aria-valuetext',goal>0?goal+'%':T('Off'));
   }
   /* the live value beside a label: the chosen entity's state from the panel's Home Assistant object (the device row has none) */
   const LIVE_SELECT={control:'#cl-control',power:'#cl-power',energy:'#cl-energy'};
@@ -166,8 +173,8 @@ export async function mountCharger(panel,stage,options={}){
     q('label[for=cl-device]').textContent=T('Charger');q('label[for=cl-control]').textContent=T('Stop control');
     q('label[for=cl-power]').textContent=T('Power sensor (optional)');q('label[for=cl-energy]').textContent=T('Energy sensor (optional)');
     const locked=!admin||saving;
-    q('.cl-ring-label').textContent=T('Charge limit');q('.cl-tv').textContent=goal>0?goal+'%':T('Off');
-    const rng=q('#cl-target');rng.value=goal>0?goal:50;rng.disabled=locked;rng.setAttribute('aria-label',T('Charge limit'));
+    q('.cl-ring-label').textContent=T('Charge target');q('.cl-tv').textContent=goal>0?goal+'%':T('Off');
+    const rng=q('#cl-target'),pol=policy();rng.min=String(UI().chargeTargetOffPos(pol));rng.max=String(pol.max);rng.value=String(UI().chargeTargetSliderValue(goal,pol));rng.disabled=locked;rng.setAttribute('aria-label',T('Charge target'));
     paintRing(goal);
     seg(q('.cl-pre'),[[0,T('Off')],[70,'70%'],[80,'80%'],[90,'90%']],goal,locked);
     const devSel=q('#cl-device');fill(devSel,(data.devices||[]).map(d=>[d.id,d.name]),cfg.device_id,T('Choose your charger'));devSel.disabled=locked;
@@ -221,8 +228,8 @@ export async function mountCharger(panel,stage,options={}){
     testTimer=setTimeout(()=>{testTimer=null;load();},TEST_POLL_MS);
   }
   async function runTest(){
-    const ask=window.__DEEPAL_COMPANION_UI?.confirm,title=T('Test stop'),text=T('This stops charging now to test the settings, then starts it again.');
-    const ok=ask?await ask(title,text,title):window.confirm(text);
+    const UI=window.__DEEPAL_COMPANION_UI,title=T('Test stop'),text=T('This stops charging now to test the settings, then starts it again.');
+    const ok=await (UI.confirm?UI.confirm(title,text,title):UI.confirmDialog(host,title,text,title));
     if(!ok||dead)return;
     saving=true;draw();
     try{const result=await panel.request('charger_limit_test',{},owner);data={...data,...result};}
@@ -241,9 +248,21 @@ export async function mountCharger(panel,stage,options={}){
     catch(error){panel.status?.(error.message||String(error),'error');}
     finally{saving=false;if(!dead){draw();load();}}
   }
-  host.addEventListener('input',event=>{if(event.target.id==='cl-target'){const v=event.target.value;q('.cl-tv').textContent=v+'%';paintRing(v);}});
+  /* the slider moves by 1 %, but a new save uses the canonical steps of the backend policy; its own value is not
+     rewritten while the finger or mouse is down (that makes touch dragging jump), the thumb is placed when the gesture ends */
+  const targetSnap=raw=>UI().chargeTargetSnap(raw,policy());
+  host.addEventListener('input',event=>{if(event.target.id==='cl-target'){const v=targetSnap(event.target.value);q('.cl-tv').textContent=v>0?v+'%':T('Off');paintRing(v,Number(event.target.value));}});
+  /* the arrow keys use the same rule as the steppers, so the coarse part cannot trap the keyboard on one value */
+  host.addEventListener('keydown',event=>{
+    if(event.target.id!=='cl-target')return;
+    const dir=event.key==='ArrowRight'||event.key==='ArrowUp'?1:event.key==='ArrowLeft'||event.key==='ArrowDown'?-1:0;
+    if(!dir)return;
+    event.preventDefault();
+    const rng=event.target,pol=policy(),v=UI().chargeTargetStep(targetSnap(rng.value),dir,pol);
+    rng.value=String(UI().chargeTargetSliderValue(v,pol));q('.cl-tv').textContent=v>0?v+'%':T('Off');paintRing(v);setTarget(v);
+  });
   host.addEventListener('change',event=>{
-    if(event.target.id==='cl-target'){setTarget(Number(event.target.value));return;}
+    if(event.target.id==='cl-target'){const v=targetSnap(event.target.value);event.target.value=String(UI().chargeTargetSliderValue(v,policy()));setTarget(v);return;}
     const f=event.target.dataset?.f,v=event.target.value||null;
     if(v===ALL){showAll.add(f==='stop_option'||f==='start_option'?'cmd':f);draw();return;}
     if(f==='device_id'){pickAll=false;showAll.clear();save({device_id:v});}

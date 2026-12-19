@@ -5,7 +5,7 @@
  * Every place reads and writes the same backend settings (precondition_get / precondition_set), so a toggle changed
  * in one place is what the others show. Commands go only to the backend controller: no retries or timers here
  * decide anything about the vehicle. */
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.2&rev=20261213-02";
+import { climateControls, comfortControls, liveClimate, intelligentMark, CLIMATE_CSS, SPARK_CSS } from "./precondition-controls.js?v=2.1.3&rev=20261219-02";
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 /* The card popup's own seat and steering wheel icons (source/card.js, ICONS), so both places look the same. */
@@ -251,12 +251,13 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   const watchConn=()=>{const c=getHass()?.connection;if(!c||c===conn)return;conn?.removeEventListener?.('disconnected',onDown);conn?.removeEventListener?.('ready',onUp);conn=c;c.addEventListener?.('disconnected',onDown);c.addEventListener?.('ready',onUp);if(c.connected===false)onDown();};
   const connPoll=setInterval(watchConn,5000);
   const ui={temperature:null,duration:null,comfort:null};
-  host.innerHTML='<style>'+loaderCss+STYLE+CLIMATE_CSS+'</style><div class="pc">'+loaderHtml('snow')+'</div>';
+  host.innerHTML='<style>'+loaderCss+STYLE+CLIMATE_CSS+SPARK_CSS+'</style><div class="pc">'+loaderHtml('snow')+'</div>';
   const root=host.querySelector('.pc');if(mode==='quick')root.classList.add('q');
   const PAGE=!['quick','card','notifications','diagnostics'].includes(mode);if(PAGE)root.classList.add('pg');  /* the Companion dashboard page has its own layout */
   let scrolled=false,infoOpen=false,batOpen=false,schedOpen=false,summaryOpen=false,reloading=false,pending=null,clock=null,saveTimer=null,queued={},spotBusy=false;
   /* Times follow the Home Assistant profile (12/24 h, language, time zone), not the browser language. */
-  const fmt=()=>{const h=getHass(),l=h?.locale||{},tf=l.time_format||'language',tz=h?.config?.time_zone,loc=tf==='system'?undefined:(l.language||h?.language||undefined);const o={hour:tf==='12'?'numeric':'2-digit',minute:'2-digit'};if(tf==='12')o.hour12=true;else if(tf==='24')o.hourCycle='h23';if(tz)o.timeZone=tz;const show=(ts,opts)=>{try{return new Date(ts*1000).toLocaleString(loc,opts);}catch(_){return '—';}};return{hm:ts=>ts?show(ts,o):'—',wd:ts=>ts?show(ts,{weekday:'short',...o}):'—',dt:ts=>ts?show(ts,{weekday:'short',day:'numeric',month:'short',...o}):'—'};};
+  const fmt=()=>{const h=getHass(),F=window.__DEEPAL_COMPANION_UI.format(h),ms=ts=>{const n=Number(ts);return Number.isFinite(n)&&n>0?n*1000:NaN;};return{num:(v,digits=0,min=0)=>{const out=F.num?.(v,digits,min);if(out)return out;if(v===null||v===undefined||v==='')return '';const n=Number(v);return Number.isFinite(n)?String(n):'';},hm:ts=>ts?F.hm(ms(ts))||'—':'—',wd:ts=>ts?F.wd(ms(ts))||'—':'—',dt:ts=>ts?F.dt(ms(ts))||'—':'—',dateLabel:(iso,opts)=>F.dateLabel(iso,opts),clock:v=>F.clock(v)||'—',dayIso:(t,offset)=>F.dayIso(t,offset)};};
+  const rawDigits=v=>{const m=/\.(\d+)$/.exec(String(v??''));return m?m[1].length:0;};
   const ago=ts=>{if(!ts)return '—';const s=Math.max(0,Date.now()/1000-ts);return s<60?T('now'):s<3600?T('{0} min ago',Math.floor(s/60)):fmt().dt(ts);};
   /* short age of a report for the battery pill: minutes up to 2 h ("83 min", at least 1), then hours up to 2 days, then days */
   const age=ts=>{const s=Math.max(0,Date.now()/1000-ts);return s<7200?T('{0} min',Math.max(1,Math.floor(s/60))):s<172800?T('{0} h',Math.floor(s/3600)):T('{0} d',Math.floor(s/86400));};
@@ -276,13 +277,13 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   const row=(label,name,on,note,dis,compact)=>'<label class="ptile'+(compact?' cp':'')+(on?' on':'')+(dis?' dis':'')+'"'+(compact&&note?' title="'+esc(T(note))+'"':'')+'><input type="checkbox" role="switch" data-k="'+name+'"'+(on?' checked':'')+(dis?' disabled':'')+' aria-label="'+esc(T(label))+'"><span class="ptx"><b>'+esc(T(label))+'</b>'+(note?'<small>'+esc(T(note))+'</small>':'')+'</span><i class="ptk" aria-hidden="true"></i></label>';
   const field=(label,control,note,value)=>'<label class="f"><span class="lab">'+esc(T(label))+(value!=null?'<b data-out>'+esc(value)+'</b>':'')+'</span>'+control+(note?'<span class="note">'+esc(T(note))+'</span>':'')+'</label>';
   const frac=(v,min,max)=>Math.min(1,Math.max(0,(v-min)/(max-min))).toFixed(4);
-  const slider=(attr,min,max,step,val,unit,dis)=>'<div class="sl"><input type="range" '+attr+' min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" data-unit="'+esc(T(unit))+'" style="--f:'+frac(val,min,max)+'"'+(dis?' disabled':'')+' aria-valuetext="'+esc(val+' '+T(unit))+'"></div>';
+  const slider=(attr,min,max,step,val,unit,dis)=>'<div class="sl"><input type="range" '+attr+' min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'" data-unit="'+esc(T(unit))+'" style="--f:'+frac(val,min,max)+'"'+(dis?' disabled':'')+' aria-valuetext="'+esc(fmt().num(val,unit==='°C'?1:0,unit==='°C'?1:0)+' '+T(unit))+'"></div>';
   const tempBar=(attr,val,dis)=>slider(attr,18,32,.5,val,'°C',dis),durBar=(attr,val,dis)=>slider(attr,1,15,1,val,'min',dis);
-  const stepper=(attr,min,max,step,val,unit,dis)=>'<div class="stp"><button type="button" data-stp="-1" aria-label="'+esc(T('Less'))+'"'+(dis?' disabled':'')+'>−</button><output>'+val+' '+esc(T(unit))+'</output><button type="button" data-stp="1" aria-label="'+esc(T('More'))+'"'+(dis?' disabled':'')+'>+</button><input type="hidden" '+attr+' value="'+val+'" min="'+min+'" max="'+max+'" step="'+step+'" data-unit="'+esc(T(unit))+'"></div>';
+  const stepper=(attr,min,max,step,val,unit,dis)=>'<div class="stp"><button type="button" data-stp="-1" aria-label="'+esc(T('Less'))+'"'+(dis?' disabled':'')+'>−</button><output>'+esc(fmt().num(val,0,0))+' '+esc(T(unit))+'</output><button type="button" data-stp="1" aria-label="'+esc(T('More'))+'"'+(dis?' disabled':'')+'>+</button><input type="hidden" '+attr+' value="'+val+'" min="'+min+'" max="'+max+'" step="'+step+'" data-unit="'+esc(T(unit))+'"></div>';
   const box=(cls,icon,text)=>'<div class="info-box '+cls+'"><ha-icon icon="'+icon+'"></ha-icon><span>'+esc(T(text))+'</span></div>';
-  const tempOpts=sel=>{let o='';for(let v=18;v<=32;v+=.5)o+='<option value="'+v+'"'+(Math.abs(v-sel)<.01?' selected':'')+'>'+v.toFixed(1)+' °C</option>';return o;};
+  const tempOpts=sel=>{let o='';for(let v=18;v<=32;v+=.5)o+='<option value="'+v+'"'+(Math.abs(v-sel)<.01?' selected':'')+'>'+esc(fmt().num(v,1,1))+' °C</option>';return o;};
   const durOpts=sel=>Array.from({length:15},(_,i)=>i+1).map(v=>'<option value="'+v+'"'+(v===sel?' selected':'')+'>'+v+' '+T('min')+'</option>').join('');
-  const describe=s=>{const when=s.repeat==='once'?s.date:s.repeat==='daily'?T('Every day'):s.repeat==='weekdays'?T('Mon–Fri'):s.days.map(d=>T(DAYS[d])).join(' ');return when+' · '+(s.mode==='ready_by'?T('Ready by')+' ':T('Start')+' ')+s.time+' · '+s.duration+' '+T('min')+' · '+s.temperature+' °C'+(s.comfort&&Object.keys(s.comfort).length?' · '+T('Seats & steering wheel'):'');};
+  const describe=s=>{const f=fmt(),when=s.repeat==='once'?(f.dateLabel(s.date,{month:'short'})||'—'):s.repeat==='daily'?T('Every day'):s.repeat==='weekdays'?T('Mon–Fri'):s.days.map(d=>T(DAYS[d])).join(' ');return when+' · '+(s.mode==='ready_by'?T('Ready by')+' ':T('Start')+' ')+(f.clock(s.time)||'—')+' · '+s.duration+' '+T('min')+' · '+f.num(s.temperature,rawDigits(s.temperature),0)+' °C'+(s.comfort&&Object.keys(s.comfort).length?' · '+T('Seats & steering wheel'):'');};
 
   async function load(){
     try{data=await request('precondition_get');error='';}
@@ -316,12 +317,13 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const c=data.config,n=c.notify,b=c.battery,names=(data.recipients||[]).filter(r=>n.devices.includes(r.svc)).map(r=>r.name);
     const H=(tpl,...vals)=>{let out=esc(T(tpl));vals.forEach((v,i)=>{out=out.split('{'+i+'}').join('<b class="v">'+esc(v)+'</b>');});return out.charAt(0).toUpperCase()+out.slice(1);};
     const mins=m=>m+' '+T(Number(m)===1?'minute':'minutes');
-    const when=s=>s.repeat==='once'?T('on')+' '+new Date(s.date+'T12:00').toLocaleDateString(getHass()?.locale?.language||undefined,{weekday:'long',day:'numeric',month:'long',...(getHass()?.config?.time_zone?{timeZone:getHass().config.time_zone}:{})}):s.repeat==='daily'?T('every day'):s.repeat==='weekdays'?T('every weekday (Mon–Fri)'):T('every')+' '+s.days.map(d=>T(DAYS[d])).join(', ');
+    const f=fmt();
+    const when=s=>s.repeat==='once'?T('on')+' '+(f.dateLabel(s.date,{month:'long',year:true,weekday:'long'})||'—'):s.repeat==='daily'?T('every day'):s.repeat==='weekdays'?T('every weekday (Mon–Fri)'):T('every')+' '+s.days.map(d=>T(DAYS[d])).join(', ');
     const items=[],active=c.schedules.filter(s=>s.enabled);
     if(!c.scheduling_enabled||!active.length)items.push(esc(T('No automatic starts: the climate turns on only when you press Start.')));
-    else for(const s of active){const [h,m]=s.time.split(':').map(Number),st=new Date(2000,0,1,h,m-(s.mode==='ready_by'?s.duration:0)),hm=st.toTimeString().slice(0,5);
-      items.push(s.mode==='ready_by'?H('{0} the car will be ready at {1}: the climate turns on at {2}, set to {3} for {4}.',when(s),s.time,hm,s.temperature+' °C',mins(s.duration)):H('{0} at {1} the climate turns on, set to {2} for {3}.',when(s),s.time,s.temperature+' °C',mins(s.duration)));}
-    items.push(H('Start uses {0} for {1}. The car turns remote climate off by itself within {2}.',c.default_temperature+' °C',mins(c.default_duration),mins(15)));
+    else for(const s of active){const UI=window.__DEEPAL_COMPANION_UI,raw=UI.fromMinutes((UI.toMinutes(s.time)??NaN)-(s.mode==='ready_by'?s.duration:0)),at=f.clock(s.time)||'—',on=f.clock(raw)||'—';
+      items.push(s.mode==='ready_by'?H('{0} the car will be ready at {1}: the climate turns on at {2}, set to {3} for {4}.',when(s),at,on,f.num(s.temperature,rawDigits(s.temperature),0)+' °C',mins(s.duration)):H('{0} at {1} the climate turns on, set to {2} for {3}.',when(s),at,f.num(s.temperature,rawDigits(s.temperature),0)+' °C',mins(s.duration)));}
+    items.push(H('Start uses {0} for {1}. The car turns remote climate off by itself within {2}.',f.num(c.default_temperature,rawDigits(c.default_temperature),0)+' °C',mins(c.default_duration),mins(15)));
     items.push(esc(T('Car data is refreshed before and after every start and stop. If the climate is already on, nothing changes.')));
     items.push(esc(T('If someone drives during a session, Companion hands the climate to the driver and stops sending commands.')));
     items.push(H('If the car doesn’t confirm, Companion tries up to {0}, {1} apart, waiting {2} each time.',c.max_attempts+' '+T(c.max_attempts===1?'time':'times'),c.retry_delay+' '+T('s'),c.verify_timeout+' '+T('s')));
@@ -337,8 +339,8 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     return '<section aria-live="polite"><div class="row"><h4><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor;stroke:none" transform="translate(1 3.273) scale(0.03051)" fill-rule="evenodd" d="M46 548 L46 557 L48 562 L51 566 L61 571 L618 571 L627 567 L631 562 L633 557 L633 548 L630 542 L625 537 L617 534 L292 534 L291 535 L280 535 L279 534 L62 534 L54 537 L48 543 Z M506 0 L498 4 L492 12 L491 17 L491 65 L490 66 L470 55 L453 43 L442 39 L430 42 L425 47 L422 54 L423 65 L429 73 L478 104 L483 106 L491 112 L491 140 L492 141 L492 151 L491 152 L491 214 L489 215 L479 210 L474 206 L457 197 L389 156 L380 155 L371 159 L365 167 L364 177 L366 183 L372 190 L402 207 L410 213 L419 217 L447 235 L469 247 L470 249 L373 303 L367 309 L365 313 L364 323 L366 329 L373 336 L377 338 L388 338 L413 325 L452 302 L478 289 L489 282 L491 283 L491 366 L485 371 L470 379 L428 405 L424 410 L422 416 L422 424 L425 431 L429 435 L435 438 L446 438 L457 432 L465 426 L489 413 L490 414 L490 469 L491 473 L497 481 L503 484 L511 485 L520 481 L524 477 L527 471 L527 457 L528 456 L527 453 L527 434 L528 433 L528 415 L529 414 L544 422 L567 438 L574 441 L583 441 L589 438 L594 433 L597 423 L596 416 L594 412 L589 407 L540 376 L528 367 L528 283 L529 282 L538 286 L548 293 L559 298 L612 329 L616 383 L620 392 L623 395 L632 399 L641 398 L646 395 L652 387 L653 384 L652 362 L651 361 L651 351 L652 350 L697 375 L709 374 L713 372 L718 366 L720 362 L720 351 L718 347 L709 339 L686 327 L670 317 L672 315 L706 299 L711 294 L714 287 L714 280 L712 274 L708 269 L700 265 L691 265 L656 282 L654 282 L632 294 L628 294 L612 284 L601 279 L594 274 L566 259 L559 254 L552 251 L550 248 L629 205 L688 237 L699 238 L705 236 L709 233 L714 224 L714 216 L712 210 L705 203 L672 186 L670 183 L711 161 L716 156 L718 152 L719 142 L717 137 L712 131 L704 128 L698 128 L680 136 L655 150 L654 149 L654 143 L655 142 L658 117 L659 116 L658 105 L656 101 L649 95 L641 93 L635 94 L627 99 L622 109 L622 115 L620 122 L620 128 L619 129 L619 135 L618 136 L618 142 L617 143 L613 171 L610 174 L529 217 L528 216 L528 113 L538 105 L543 103 L592 72 L597 64 L598 55 L595 47 L590 42 L586 40 L578 39 L567 43 L529 67 L528 66 L528 14 L527 11 L520 3 L513 0 Z M243 0 L236 2 L228 10 L208 47 L199 61 L194 72 L181 93 L177 101 L176 111 L179 118 L183 122 L189 125 L222 125 L224 127 L225 146 L230 168 L236 183 L258 224 L264 241 L266 251 L266 265 L262 284 L254 301 L230 337 L218 359 L213 371 L208 394 L208 421 L212 440 L218 456 L229 476 L238 487 L247 491 L256 491 L265 487 L271 480 L273 475 L273 463 L271 458 L262 445 L254 426 L252 417 L253 395 L256 384 L263 368 L289 327 L299 307 L306 287 L307 277 L308 276 L308 268 L309 267 L308 242 L303 220 L297 205 L288 187 L283 180 L273 159 L268 144 L267 127 L269 125 L302 125 L305 124 L313 117 L315 111 L315 104 L310 93 L294 67 L290 58 L285 51 L262 9 L256 3 L252 1 Z M67 0 L56 5 L51 12 L46 23 L42 28 L20 69 L7 90 L1 102 L1 107 L0 108 L2 116 L10 124 L13 125 L46 125 L49 127 L50 144 L55 165 L64 186 L84 221 L90 237 L92 247 L92 266 L87 285 L74 309 L57 332 L47 348 L39 364 L32 391 L32 417 L33 418 L34 428 L37 439 L47 461 L56 475 L65 486 L75 491 L85 491 L93 487 L98 482 L101 475 L101 462 L98 456 L84 437 L78 423 L76 415 L76 393 L80 381 L88 365 L113 329 L126 305 L134 280 L135 264 L136 263 L135 241 L130 219 L114 185 L99 159 L93 141 L92 127 L96 125 L127 125 L131 123 L138 115 L139 103 L86 8 L81 3 L77 1 Z"/></svg>'+esc(T('Preconditioning'))+'</h4><span class="chip '+tone+'">'+esc(T(label))+'</span></div>'+
       '<div class="grid">'+
       '<div class="kv"><small>'+esc(T('Climate'))+'</small><b>'+esc(c.on===null?T('Unknown'):on?T('On'):T('Off'))+'</b></div>'+
-      '<div class="kv"><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(Number(c.current).toFixed(1))+' °C')+'</b></div>'+
-      '<div class="kv"><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(c.target)+' °C')+'</b></div>'+
+      '<div class="kv"><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(f.num(c.current,1,1))+' °C')+'</b></div>'+
+      '<div class="kv"><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(f.num(c.target,rawDigits(c.target),0))+' °C')+'</b></div>'+
       '<div class="kv"><small>'+esc(T('Last vehicle report'))+'</small><b>'+esc(ago(c.report))+'</b></div>'+
       (owned?'<div class="kv"><small>'+esc(T('Session start (estimated)'))+'</small><b>'+esc(f.hm(s.session_start))+'</b></div>'+
       '<div class="kv"><small>'+esc(T('Remaining (estimated)'))+'</small><b>'+(remaining==null?'—':Math.ceil(remaining/60)+' '+T('min'))+'</b></div>'+
@@ -355,10 +357,10 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     return '<div class="row"><span class="chip '+tone+'"><ha-icon icon="mdi:battery-heart-variant"></ha-icon>'+(b.soc==null?'—':b.soc+' %')+'</span><span class="note">'+esc(text)+'</span></div>';
   }
   function controlSection(){
-    const s=data.state,cfg=data.config,running=BUSY.has(s.status),active=s.status==='ACTIVE'||data.climate.on===true;
+    const s=data.state,cfg=data.config,running=BUSY.has(s.status),active=s.status==='ACTIVE'||data.climate.on===true,f=fmt();
     const tval=ui.temperature??cfg.default_temperature,dval=ui.duration??cfg.default_duration,blocked=data.battery.blocked==='battery_low'&&data.battery.fresh;
     return '<section><h4><ha-icon icon="mdi:gesture-tap"></ha-icon>'+esc(T('Manual control'))+'</h4><div class="two">'+
-      field('Temperature',tempBar('data-ui="temperature"',tval),'Cabin temperature sent with Start. Remembered for next time and new schedules.',tval.toFixed(1)+' °C')+
+      field('Temperature',tempBar('data-ui="temperature"',tval),'Cabin temperature sent with Start. Remembered for next time and new schedules.',f.num(tval,1,1)+' °C')+
       field('Duration',durBar('data-ui="duration"',dval),'Companion stops it after this time; the car stops by itself within 15 minutes. Remembered for next time.',dval+' '+T('min'))+'</div>'+comfortHtml(shownComfort(),'cm','data-comfort-start')+batteryIndicator(true)+
       '<div class="actions"><button class="go" data-cmd="precondition_start"'+(busy||running||blocked||!admin?' disabled':'')+'><ha-icon icon="mdi:play"></ha-icon>'+esc(T('Start preconditioning'))+'</button>'+
       '<button class="stop" data-cmd="precondition_stop"'+(busy||(!active&&!running)||s.status.startsWith('STOP')||!admin?' disabled':'')+'><ha-icon icon="mdi:stop"></ha-icon>'+esc(T('Stop preconditioning'))+'</button></div></section>';
@@ -389,15 +391,15 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     const hero='<section class="q-hero"><div class="q-top"><span class="chip '+chip[1]+'">'+esc(T(chip[0]))+'</span><span class="q-rep">'+esc(T('Report'))+': '+esc(f.hm(c.report))+
       '<button type="button" class="q-icon" data-act="info" aria-label="'+esc(T('Auto shutoff information'))+'" aria-expanded="'+infoOpen+'">'+ico('information-outline')+'</button>'+
       (infoOpen?'<span class="q-tip" role="note">'+esc(T('The car turns remote A/C off by itself within 15 minutes. Times shown are estimates.'))+'</span>':'')+'</span></div>'+
-      '<div class="q-tele"><div><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(Number(c.current).toFixed(1))+' °C')+'</b><em>'+esc(T('Interior'))+'</em></div>'+
-      '<div><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(c.target)+' °C')+'</b><em>'+esc(T(active?'Active target':'Last sent'))+'</em></div>'+
+      '<div class="q-tele"><div><small>'+esc(T('Cabin'))+'</small><b>'+(c.current==null?'—':esc(f.num(c.current,1,1))+' °C')+'</b><em>'+esc(T('Interior'))+'</em></div>'+
+      '<div><small>'+esc(T('Target'))+'</small><b>'+(c.target==null?'—':esc(f.num(c.target,rawDigits(c.target),0))+' °C')+'</b><em>'+esc(T(active?'Active target':'Last sent'))+'</em></div>'+
       '<div><small>'+esc(T('Battery'))+'<button type="button" class="q-icon'+(reloading?' spin':'')+'" data-act="reload" aria-label="'+esc(T('Refresh vehicle data'))+'" title="'+esc(T('Refresh vehicle data'))+'"'+(reloading?' aria-busy="true"':'')+'>'+ico('refresh')+'</button></small><b>'+(b.soc==null?'—':esc(b.soc)+'%')+'</b>'+
         '<button type="button" class="q-bpill '+bs.tone+'" data-act="bat-info" aria-expanded="'+batOpen+'" aria-label="'+esc(T('Battery status')+': '+bs.text)+'">'+ico(bs.icon)+esc(bs.text)+'</button>'+
         (batOpen?'<span class="q-tip q-btip" role="note">'+esc(bs.why)+'</span>':'')+'</div></div></section>';
     /* the same controls as the Control Center schedule and Comfort defaults editors (precondition-controls.js); this panel
        keeps its own state (ui), its presets and its quiet remember-the-choice save, and sends only on Start */
     const cmf=comfortControls({options:data.comfort_options,comfort:shownComfort(),t:T,attr:k=>'data-cm="'+k+'"',glyph:cico});
-    const manual='<section class="q-man" data-comfort-start>'+climateControls({t:T,n:(v,d)=>Number(v).toFixed(d),icon:name=>'<ha-icon icon="'+name+'"></ha-icon>',
+    const manual='<section class="q-man" data-comfort-start>'+climateControls({t:T,n:(v,d)=>fmt().num(v,d,d),icon:name=>'<ha-icon icon="'+name+'"></ha-icon>',
       temperature:tval,duration:dval,maxDuration:15,durationTitle:'Duration',tag:' <small class="q-tag">'+esc(T('Car turns it off after 15 min'))+'</small>',
       tempAttr:'data-ui="temperature"',durAttr:'data-ui="duration"',stepAttr:(f,d)=>'data-qstep="'+f+':'+d+'"',
       presets:{temperature:[[18,T('Cool')+' 18°'],[21,T('Comfort')+' 21°'],[24,T('Warm')+' 24°']],duration:[5,10,15].map(v=>[v,v+' '+T('min')])},presetAttr:(f,v)=>'data-qset="'+f+':'+v+'"',
@@ -416,12 +418,12 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
         /* the main switch heads the list; while it is off every plan is greyed and marked Paused, its own switch still works */
         '<div class="q-shead"><b>'+esc(T('Scheduled preconditioning'))+'</b>'+(admin?sw('scheduling_enabled',cfg.scheduling_enabled,busy,T('Scheduled preconditioning')):'<span class="chip '+(cfg.scheduling_enabled?'ok':'warn')+'">'+esc(T(cfg.scheduling_enabled?'On':'Off'))+'</span>')+'</div>'+
         (!cfg.scheduling_enabled?pausedNote():'')+
-        (cfg.schedules.length?cfg.schedules.map(x=>'<div class="row'+(cfg.scheduling_enabled?'':' paused')+'"><span><b>'+esc(x.name||T('Schedule'))+(cfg.scheduling_enabled?'':pausedTag())+'</b><br><small class="note">'+esc(describe(x))+'</small></span>'+(admin?sw('sched:'+x.id,x.enabled,busy,T('Enabled')+' · '+(x.name||describe(x))):'')+'</div>').join(''):'<p class="note">'+esc(T('No schedules yet.'))+'</p>')+
+        (cfg.schedules.length?cfg.schedules.map(x=>'<div class="row'+(cfg.scheduling_enabled?'':' paused')+'"><span><b>'+esc(x.name||T('Schedule'))+intelligentMark(x,{master:cfg.scheduling_enabled,t:T})+(cfg.scheduling_enabled?'':pausedTag())+'</b><br><small class="note">'+esc(describe(x))+'</small></span>'+(admin?sw('sched:'+x.id,x.enabled,busy,T('Enabled')+' · '+(x.name||describe(x))):'')+'</div>').join(''):'<p class="note">'+esc(T('No schedules yet.'))+'</p>')+
         (onMore&&admin?'<button type="button" data-act="more">'+ico('plus')+esc(T('Create schedule'))+'</button>':'')+'</div>':'')+'</section>';
     const notif='<section class="q-row2">'+(onMore&&admin?'<button type="button" class="q-rowl q-linkrow" data-act="more" data-to="notifications" aria-label="'+esc(T('Open notification settings'))+'">':'<span class="q-rowl">')+'<span class="q-ico">'+ico('bell-outline')+'</span><span><b>'+esc(T('Preconditioning notifications'))+'</b><small>'+esc(T('Alerts when preconditioning starts or stops'))+'</small></span>'+(onMore&&admin?'</button>':'</span>')+sw('notify.enabled',n.enabled,busy||!admin,T('Preconditioning notifications'))+'</section>';
     return hero+manual+sched+notif;
   }
-  function syncQuick(kind){const r=root.querySelector('[data-ui="'+kind+'"]');if(r)liveClimate(r,{t:T,n:(v,d)=>Number(v).toFixed(d)});}
+  function syncQuick(kind){const r=root.querySelector('[data-ui="'+kind+'"]');if(r)liveClimate(r,{t:T,n:(v,d)=>fmt().num(v,d,d)});}
   function setQuick(kind,v){
     const sl=root.querySelector('[data-ui="'+kind+'"]');if(!sl)return;
     v=Math.min(Number(sl.max),Math.max(Number(sl.min),Math.round(v*2)/2));if(kind==='duration')v=Math.round(v);
@@ -472,7 +474,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       (e.repeat==='once'?field('Date','<input type="date" data-e="date" value="'+esc(e.date)+'">','The day of the one-time run.'):'')+
       field(e.mode==='ready_by'?'Ready time':'Start time','<input type="time" data-e="time" value="'+esc(e.time)+'">',e.mode==='ready_by'?'When you want to leave.':'When the climate starts. Home Assistant time zone.')+
       field(e.mode==='ready_by'?'Preparation time':'Duration',durBar('data-e="duration"',e.duration),'The car limits remote climate to 15 minutes.',e.duration+' '+T('min'))+
-      field('Temperature',tempBar('data-e="temperature"',e.temperature),'Cabin temperature for this schedule.',Number(e.temperature).toFixed(1)+' °C')+'</div>'+comfortHtml(e.comfort,'cb','data-comfort')+
+      field('Temperature',tempBar('data-e="temperature"',e.temperature),'Cabin temperature for this schedule.',fmt().num(e.temperature,1,1)+' °C')+'</div>'+comfortHtml(e.comfort,'cb','data-comfort')+
       (e.mode==='ready_by'?'<p class="note">'+esc(T('Starts the preparation time before the ready time. The cabin may not reach the target by then.'))+'</p>':'')+
       '<div class="actions"><button data-act="cancel">'+esc(T('Cancel'))+'</button><button class="go" data-act="save-sched"'+(busy?' disabled':'')+'>'+esc(T('Save schedule'))+'</button>'+(e.id&&admin?'<button class="stop" data-act="del" data-id="'+esc(e.id)+'">'+esc(T('Delete schedule'))+'</button>':'')+'</div></div>';
   }
@@ -499,7 +501,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
   function schedulesSection(full,parts){
     const cfg=data.config,f=fmt(),up=Object.fromEntries(data.upcoming.map(u=>[u.id,u]));
     const next=data.upcoming.filter(u=>u.next_start).sort((a,b)=>a.next_start-b.next_start)[0];
-    const list=cfg.schedules.map(s=>{const u=up[s.id]||{},last=u.last;return '<div class="sched'+(cfg.scheduling_enabled?'':' paused')+'"><div><b>'+esc(s.name||T('Schedule'))+(cfg.scheduling_enabled?'':pausedTag())+'</b><small>'+esc(describe(s))+'</small><br><small>'+
+    const list=cfg.schedules.map(s=>{const u=up[s.id]||{},last=u.last;return '<div class="sched'+(cfg.scheduling_enabled?'':' paused')+'"><div><b>'+esc(s.name||T('Schedule'))+intelligentMark(s,{master:cfg.scheduling_enabled,t:T})+(cfg.scheduling_enabled?'':pausedTag())+'</b><small>'+esc(describe(s))+'</small><br><small>'+
       (u.next_start?esc(T('Next start'))+' '+esc(f.dt(u.next_start))+' → '+esc(f.hm(u.next_stop)):esc(T('No upcoming run')))+(last?' · '+esc(T('Last'))+': '+esc(T(last.kind.replace(/_/g,' ')))+(last.reason?' ('+esc(T(REASONS[last.reason]||last.reason))+')':''):'')+comfortResult(u.comfort)+'</small></div>'+
       (admin?sw('sched:'+s.id,s.enabled,busy,T('Enabled')+' · '+(s.name||describe(s)))+'<button data-edit="'+esc(s.id)+'" aria-label="'+esc(T('Edit'))+'"><ha-icon icon="mdi:pencil"></ha-icon></button>':'')+'</div>'+
       '';}).join('');
@@ -592,18 +594,9 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
       +'<details class="fl-tech"><summary>'+esc(T('Technical details'))+'<ha-icon icon="mdi:chevron-down" aria-hidden="true"></ha-icon></summary><div class="fl-two">'+fact('Operation ID',s.op_id||'—')+fact('Session ID',s.session_id||'—')+fact('Tries last time',String(s.last_retries??0))+'</div></details></section>';
   }
   function askConfirm(title,text,label){
-    /* One confirm dialog for the whole panel (same look and wording everywhere); the card popup has no panel and keeps this local copy. */
-    const shared=PAGE||mode==='notifications'?window.__DEEPAL_COMPANION_UI?.confirm:null;if(shared)return shared(title,text,label);
-    return new Promise(resolve=>{
-      const d=document.createElement('dialog');d.className='pc-confirm';
-      d.innerHTML='<style>.pc-confirm{box-sizing:border-box;width:min(420px,calc(100vw - 24px));margin:auto;padding:18px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));font-family:inherit}.pc-confirm::backdrop{background:rgba(0,0,0,.55)}.pc-confirm h2{margin:0 0 8px;font-size:16px;font-weight:600}.pc-confirm p{margin:0 0 16px;font-size:13px;line-height:1.5;color:var(--ds-fg2,var(--secondary-text-color,#aaa))}.pc-confirm .acts{display:flex;gap:10px;justify-content:flex-end}.pc-confirm button{min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--ds-line,var(--divider-color,#444));background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.pc-confirm [data-yes]{background:rgba(var(--ds-bad,248,113,113),.18);border-color:rgba(var(--ds-bad,248,113,113),.55)}</style><h2></h2><p></p><div class="acts"><button type="button" data-no></button><button type="button" data-yes></button></div>';
-      d.querySelector('h2').textContent=title;d.querySelector('p').textContent=text;
-      d.querySelector('[data-no]').textContent=T('Cancel');d.querySelector('[data-yes]').textContent=label;
-      const done=v=>{d.remove();resolve(v);};
-      d.querySelector('[data-no]').onclick=()=>done(false);d.querySelector('[data-yes]').onclick=()=>done(true);
-      d.addEventListener('cancel',e=>{e.preventDefault();done(false);});
-      host.append(d);const oc=(d,f)=>{let down=false;const out=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};d.addEventListener('pointerdown',e=>{down=out(e);});d.addEventListener('click',e=>{if(down&&out(e))f();down=false;});};oc(d,()=>done(false));d.showModal();d.querySelector('[data-no]').focus();
-    });
+    /* The one question dialog (UI.confirmDialog). On the panel its own entry point adds the panel's colours. */
+    const UI=window.__DEEPAL_COMPANION_UI,shared=PAGE||mode==='notifications'?UI?.confirm:null;
+    return shared?shared(title,text,label):UI.confirmDialog(host,title,text,label);
   }
   let diagOpen=mode==='diagnostics';
   let masterOn=mode==='notifications'&&typeof window.__DEEPAL_MASTER_ON==='boolean'?window.__DEEPAL_MASTER_ON:null;const onMaster=e=>{masterOn=!!e.detail.on;if(!dead)draw();};if(mode==='notifications')window.addEventListener('deepal-companion-master',onMaster);
@@ -651,8 +644,8 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
     if(root.querySelector('[data-day]'))edit.days=[...root.querySelectorAll('[data-day]:checked')].map(i=>Number(i.dataset.day));
   }
   function bind(){
-    root.querySelectorAll('input[type=range]').forEach(r=>r.addEventListener('input',()=>{const v=Number(r.value),u=r.dataset.unit;r.style.setProperty('--f',frac(v,Number(r.min),Number(r.max)));const out=r.closest('.f')?.querySelector('[data-out]');if(out)out.textContent=(u==='°C'?v.toFixed(1):v)+' '+u;r.setAttribute('aria-valuetext',v+' '+u);}));
-    root.querySelectorAll('.stp').forEach(w=>{const h=w.querySelector('input[type=hidden]'),o=w.querySelector('output');let t;w.querySelectorAll('[data-stp]').forEach(b=>b.onclick=()=>{const v=Math.min(Number(h.max),Math.max(Number(h.min),Number(h.value)+Number(b.dataset.stp)*Number(h.step)));h.value=v;o.textContent=v+' '+h.dataset.unit;clearTimeout(t);t=setTimeout(()=>h.dispatchEvent(new Event('change')),700);});});
+    root.querySelectorAll('input[type=range]').forEach(r=>r.addEventListener('input',()=>{const v=Number(r.value),u=r.dataset.unit,q=fmt(),vt=q.num(v,u==='°C'?1:0,u==='°C'?1:0);r.style.setProperty('--f',frac(v,Number(r.min),Number(r.max)));const out=r.closest('.f')?.querySelector('[data-out]');if(out)out.textContent=vt+' '+u;r.setAttribute('aria-valuetext',vt+' '+u);}));
+    root.querySelectorAll('.stp').forEach(w=>{const h=w.querySelector('input[type=hidden]'),o=w.querySelector('output');let t;w.querySelectorAll('[data-stp]').forEach(b=>b.onclick=()=>{const v=Math.min(Number(h.max),Math.max(Number(h.min),Number(h.value)+Number(b.dataset.stp)*Number(h.step)));h.value=v;o.textContent=fmt().num(v,0,0)+' '+h.dataset.unit;clearTimeout(t);t=setTimeout(()=>h.dispatchEvent(new Event('change')),700);});});
     root.querySelectorAll('[data-qset]').forEach(b=>b.onclick=()=>{const [k,v]=b.dataset.qset.split(':');setQuick(k,Number(v));});
     root.querySelectorAll('[data-qstep]').forEach(b=>b.onclick=()=>{const [k,d]=b.dataset.qstep.split(':'),r=root.querySelector('[data-ui="'+k+'"]');if(r)setQuick(k,Number(r.value)+Number(d));});
     root.querySelectorAll('[data-ui]').forEach(r=>r.addEventListener('input',()=>syncQuick(r.dataset.ui,Number(r.value))));
@@ -711,7 +704,7 @@ export function mountPrecondition(host,{onMore=null,request,t=s=>s,loaderHtml=()
           else if(r&&r.fresh===false)notify(T('The car did not send a new report yet.'));
         }).catch(e=>notify(window.__DEEPAL_COMPANION_UI.tError(e?.message)||T('Could not refresh.'),true)).finally(()=>{reloading=false;if(!dead)draw();});
       }
-      if(a==='new'){const d=new Date();d.setDate(d.getDate()+1);edit={name:'',repeat:'weekdays',mode:'ready_by',date:d.toISOString().slice(0,10),time:'07:30',duration:data.config.default_duration,temperature:data.config.default_temperature,days:[0,1,2,3,4],enabled:true,comfort:{}};return draw();}
+      if(a==='new'){const f=fmt(),d=new Date();d.setDate(d.getDate()+1);edit={name:'',repeat:'weekdays',mode:'ready_by',date:f.dayIso(Date.now(),1)||`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,time:'07:30',duration:data.config.default_duration,temperature:data.config.default_temperature,days:[0,1,2,3,4],enabled:true,comfort:{}};return draw();}
       if(a==='cancel'){edit=null;return draw();}
       if(a==='save-sched'){readEditor();const item={...edit};if(!data.comfort_options)delete item.comfort;const list=item.id?data.config.schedules.map(s=>s.id===item.id?item:s):[...data.config.schedules,item];return save({schedules:list},'Schedule saved.').then(ok=>{if(ok){edit=null;draw();}});}
       if(a==='del'){const id=b.dataset.id;return askConfirm(T('Delete this schedule?'),T('The schedule is removed. Sessions that already ran stay in the history.'),T('Delete')).then(ok=>{if(!ok)return;edit=null;return save({schedules:data.config.schedules.filter(s=>s.id!==id)},'Schedule deleted.');});}

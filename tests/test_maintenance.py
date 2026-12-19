@@ -388,6 +388,76 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(card["items"])
 
 
+class ServiceGroupTests(unittest.TestCase):
+    """service_groups: the pages show these groups as they are, so the rules are tested here."""
+
+    def groups(self, initial=None, items=None, records=(), **car):
+        mgr, runtime = manager(**car)
+        if car.get("odo", 10000) is None:
+            runtime.states.pop("sensor.odo")
+        mgr.config = m.clean_config({"initial": initial or {"mode": "new", "date": "2026-07-13", "km": 0}, "items": items or {}})
+        mgr.records = list(records)
+        return mgr, m.service_groups(mgr.rows())
+
+    def test_items_share_a_group_only_with_the_same_date_mileage_and_kind(self):
+        mgr, groups = self.groups(fuel=True, odo=3226, items={"tyres": {"months": 18}})
+        rows = {r["id"]: r for r in mgr.rows()}
+        for group in groups:
+            for ident in group["items"]:
+                row = rows[ident]
+                self.assertEqual((row["due_date"], row["due_km"], row["interval_km"] is None, row["status"], row["remaining_days"], row["remaining_km"]),
+                                 (group["due_date"], group["due_km"], group["time_only"], group["status"], group["remaining_days"], group["remaining_km"]))
+        self.assertEqual(sorted(i for g in groups for i in g["items"]), sorted(rows))  # every enabled item once
+        of = {i: g["key"] for g in groups for i in g["items"]}
+        self.assertEqual(of["engine_oil"], of["general_service"])
+        self.assertEqual(of["spark_plugs"], of["engine_air_filter"])
+        self.assertNotEqual(of["tyres"], of["general_service"])  # 20,000 km as well, but another date
+        self.assertNotEqual(of["cabin_filter"], of["general_service"])  # the same date, but time only
+        self.assertEqual(len({g["key"] for g in groups}), len(groups))
+
+    def test_the_nearest_group_comes_first_and_overdue_before_everything(self):
+        _, groups = self.groups(fuel=True, odo=3226)
+        days = [g["remaining_days"] for g in groups]
+        self.assertEqual(days, sorted(days))
+        _, groups = self.groups(fuel=True, odo=3226, items={"spark_plugs": {"km": 3000}})
+        self.assertEqual((groups[0]["items"], groups[0]["status"]), (["spark_plugs"], "overdue"))
+
+    def test_a_completed_item_leaves_its_old_group(self):
+        record = {"id": "s1", "date": "2027-01-10", "km": 9000, "items": [{"id": "engine_oil", "action": "replaced"}]}
+        _, groups = self.groups(fuel=True, records=[record])
+        oil = next(g for g in groups if "engine_oil" in g["items"])
+        self.assertEqual((oil["items"], oil["due_km"], oil["due_date"]), (["engine_oil"], 29000, "2028-01-10"))
+
+    def test_disabled_items_are_left_out_and_items_without_a_baseline_come_last(self):
+        _, groups = self.groups(items={"tyres": {"enabled": False}})
+        self.assertNotIn("tyres", [i for g in groups for i in g["items"]])
+        _, groups = self.groups(initial={"mode": "serviced", "date": "2026-07-13", "km": 0, "completed": ["tyres"]})
+        self.assertEqual((groups[0]["items"], groups[-1]["key"], groups[-1]["due_date"], groups[-1]["due_km"]), (["tyres"], "setup", None, None))
+
+    def test_an_unknown_odometer_keeps_the_groups_without_a_remaining_distance(self):
+        _, groups = self.groups(odo=None)
+        lead = next(g for g in groups if "general_service" in g["items"])
+        self.assertEqual((lead["due_km"], lead["remaining_km"], lead["mileage_unavailable"], lead["status"]), (20000, None, True, "ok"))
+
+    def test_powertrain_drive_and_severe_conditions_decide_the_items(self):
+        names = lambda groups: {i for g in groups for i in g["items"]}
+        self.assertIn("front_reducer_oil_awd", names(self.groups(drive="awd")[1]))
+        self.assertNotIn("front_reducer_oil_awd", names(self.groups()[1]))
+        self.assertNotIn("engine_oil", names(self.groups()[1]))
+        mgr, _ = self.groups(fuel=True, odo=100)
+        mgr.config["driving"] = "severe"
+        self.assertIn(2500, {g["due_km"] for g in m.service_groups(mgr.rows())})
+
+    def test_the_cards_hear_about_another_item_that_becomes_due_soon(self):
+        """The leading service already is due soon, so only the counts change."""
+        mgr, _ = self.groups(odo=19500, items={"tyres": {"km": 21000}})
+        before = mgr.summary_signature()
+        row = item_row(mgr, "tyres")
+        self.assertEqual((item_row(mgr, "general_service")["status"], row["status"]), ("due_soon", "ok"))
+        mgr.config["items"]["tyres"]["km"] = 20400
+        self.assertNotEqual(mgr.summary_signature(), before)
+
+
 class NotificationTests(unittest.IsolatedAsyncioTestCase):
     async def setup_due_soon(self, odo=19100):
         mgr, runtime = manager(odo=odo)

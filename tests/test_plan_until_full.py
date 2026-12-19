@@ -193,11 +193,10 @@ class Permissions(unittest.TestCase):
             else:
                 sys.modules[name] = old
 
-    def test_administrator_sends_the_same_two_commands_as_before(self):
+    def test_administrator_saves_until_full_without_the_schedule_service(self):
         result, calls = run_set(FakeUser(True, True), {**DATA, "until_full": True})
         self.assertEqual(result, {"ok": True})
-        self.assertEqual(calls, [("deepal", "set_charge_schedule", {"start_time": "23:00", "end_time": "07:00", "enabled": True}),
-                                 ("switch", "turn_on", {"entity_id": "switch.full"})])
+        self.assertEqual(calls, [("switch", "turn_on", {"entity_id": "switch.full"})])
 
     def test_authorized_non_admin_is_allowed_exactly_like_an_administrator(self):
         result, calls = run_set(FakeUser(False, True))
@@ -336,6 +335,173 @@ class Permissions(unittest.TestCase):
             self.assertIsNone(plan_health.plan_access(object(), FakeUser(True, True))["can_control"])
         with patch.object(plan_health, "plan_info", return_value={"entities": {"switch": "switch.plan"}}):
             self.assertEqual(plan_health.plan_access(object(), FakeUser(True, True))["reason"], "entities")
+
+
+class FakeAlternative:
+    """Deepal Alternative 1.9.2-b8 on an S05 PHEV, as far as these saves use it (switch.py, time.py, charge_schedule.py).
+    "car" lists the plan commands that would reach the car: ("add", start, end) and ("delete",)."""
+
+    def __init__(self, on, start, end, stale_disabled=False, fail=None):
+        self.on, self.start, self.end, self.stale, self.fail = on, start, end, stale_disabled, fail
+        self.calls, self.car = [], []
+
+    def get(self, entity):
+        value = {"switch.plan": "on" if self.on else "off", "switch.full": "on" if self.end is None else "off",
+                 "time.start": self.start + ":00", "time.end": self.end + ":00" if self.end else "unknown"}.get(entity)
+        return None if value is None else SimpleNamespace(state=value, attributes={})
+
+    def _add(self, start, end):
+        self.car.append(("add", start, end))
+        self.on, self.start, self.end = True, start, end
+
+    async def async_call(self, domain, service, data, blocking=False, context=None):
+        self.calls.append((domain, service, data))
+        if self.fail == (domain, service):
+            raise RuntimeError("the car refused the plan")
+        if (domain, service) == ("time", "set_value"):
+            start = data["time"][:5]
+            if self.on:
+                self._add(start, self.end)
+            elif self.stale:  # a disabled generated plan: it is deleted and the chosen start is not kept
+                self.car.append(("delete",))
+                self.stale = False
+            else:  # nothing is sent; the start is only remembered
+                self.start = start
+        elif (domain, service) == ("switch", "turn_on"):  # the Until full switch
+            self._add(self.start, None)
+        else:
+            self.on = data["enabled"]
+            if data["enabled"]:
+                self._add(data["start_time"], data["end_time"])
+            else:
+                self.car.append(("delete",))
+
+
+class SaveUntilFull(unittest.TestCase):
+    """The exact Home Assistant calls of an Until full save: no schedule service, no end time, no fixed window."""
+    TURN_ON = ("switch", "turn_on", {"entity_id": "switch.full"})
+    SET_14 = ("time", "set_value", {"entity_id": "time.start", "time": "14:00:00"})
+    PAYLOAD = {"start_time": "14:00", "end_time": "", "enabled": True, "until_full": True}  # what the card sends
+
+    def save(self, fake, payload=None, expect_error=False):
+        logged = []
+        runtime = SimpleNamespace(plan_log=SimpleNamespace(add=lambda event, **f: logged.append(f)))
+        hass = SimpleNamespace(services=fake, states=SimpleNamespace(get=fake.get))
+        saved = {n: sys.modules.get(n) for n in ("homeassistant.auth.permissions.const",)}
+        const = ModuleType("homeassistant.auth.permissions.const")
+        const.POLICY_CONTROL = "control"
+        sys.modules["homeassistant.auth.permissions.const"] = const
+        try:
+            with patch.object(plan_health, "plan_info", return_value={"entities": ENTITIES}):
+                try:
+                    result = asyncio.run(plan_health.set_plan(hass, runtime, FakeUser(True, True), dict(payload or self.PAYLOAD)))
+                except RuntimeError as error:
+                    self.assertTrue(expect_error)
+                    result = error
+        finally:
+            for name, old in saved.items():
+                if old is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = old
+        return result, fake, logged
+
+    def check(self, fake, calls, car):
+        result, fake, logged = self.save(fake)
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(fake.calls, calls)
+        self.assertEqual(fake.car, car)
+        self.assertEqual((fake.on, fake.start, fake.end), (True, "14:00", None))
+        self.assertEqual(logged[-1]["service"], "deepal_companion.plan_set")
+        self.assertEqual(logged[-1]["data"], {**self.PAYLOAD, "result": "accepted"})
+
+    def test_plan_on_and_already_until_full_with_a_new_start(self):
+        self.check(FakeAlternative(True, "23:00", None), [self.SET_14], [("add", "14:00", None)])
+
+    def test_plan_on_and_already_until_full_saved_again(self):
+        self.check(FakeAlternative(True, "14:00", None), [self.TURN_ON], [("add", "14:00", None)])
+
+    def test_plan_off_is_one_command_to_the_car(self):
+        for end in (None, "07:00"):  # already Until full, and switching a fixed plan to Until full
+            self.check(FakeAlternative(False, "23:00", end), [self.SET_14, self.TURN_ON], [("add", "14:00", None)])
+        self.check(FakeAlternative(False, "14:00", None), [self.TURN_ON], [("add", "14:00", None)])
+
+    def test_fixed_plan_on_becomes_until_full(self):
+        self.check(FakeAlternative(True, "14:00", "22:00"), [self.TURN_ON], [("add", "14:00", None)])
+        self.check(FakeAlternative(True, "23:00", "07:00"), [self.TURN_ON, self.SET_14],
+                   [("add", "23:00", None), ("add", "14:00", None)])
+
+    def test_a_start_that_did_not_stick_is_sent_again_and_no_end_is_ever_written(self):
+        self.check(FakeAlternative(False, "23:00", None, stale_disabled=True), [self.SET_14, self.TURN_ON, self.SET_14],
+                   [("delete",), ("add", "23:00", None), ("add", "14:00", None)])
+
+    def test_a_failed_save_is_raised_and_logged_as_failed(self):
+        result, fake, logged = self.save(FakeAlternative(False, "14:00", None, fail=("switch", "turn_on")), expect_error=True)
+        self.assertIsInstance(result, RuntimeError)
+        self.assertEqual((fake.on, fake.car), (False, []))
+        self.assertEqual([row["data"]["result"] for row in logged], ["failed"])
+
+    def test_fixed_and_disabling_saves_still_use_the_schedule_service(self):
+        for payload, sent in (({"start_time": "23:00", "end_time": "07:00", "enabled": True, "until_full": False}, ("23:00", "07:00", True)),
+                              ({"start_time": "14:00", "end_time": "", "enabled": False, "until_full": True}, ("14:00", "22:00", False))):
+            result, fake, _ = self.save(FakeAlternative(True, "14:00", None), payload)
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual(fake.calls, [("deepal", "set_charge_schedule", dict(zip(("start_time", "end_time", "enabled"), sent)))])
+
+
+class EntityMapping(unittest.TestCase):
+    """The time entity and its sensor share a unique id suffix; the time entity is the one to use and watch."""
+
+    def found(self, entity_ids):
+        entries = [SimpleNamespace(device_id="d", platform="deepal", entity_id=e, unique_id="deepal_c" + u) for e, u in entity_ids]
+        with patch.object(plan_health, "er", SimpleNamespace(async_get=lambda hass: SimpleNamespace(entities=SimpleNamespace(values=lambda: entries)))):
+            return plan_health.plan_entities(object(), "d")
+
+    def test_time_wins_over_sensor_in_either_order_and_the_sensor_is_only_a_fallback(self):
+        pair = [("sensor.a_start", "_charge_schedule_start"), ("time.a_start", "_charge_schedule_start")]
+        self.assertEqual(self.found(pair), {"start": "time.a_start"})
+        self.assertEqual(self.found(pair[::-1]), {"start": "time.a_start"})
+        self.assertEqual(self.found(pair[:1]), {"start": "sensor.a_start"})
+
+    def test_a_time_change_is_logged_once_with_its_value(self):
+        log = plan_health.PlanLog(SimpleNamespace(hass=None, vehicle="car"))
+        log.tracked = ("time.a_start",)
+        log._service(SimpleNamespace(data={"domain": "time", "service": "set_value",
+                                           "service_data": {"entity_id": "time.a_start", "time": "13:00:00"}}))
+        self.assertEqual([(r["service"], r["data"]["time"]) for r in log.rows], [("time.set_value", "13:00:00")])
+
+
+class SupersededRequests(unittest.TestCase):
+    ENT = {"switch": "switch.plan", "full": "switch.full", "start": "time.start", "end": "time.end"}
+
+    def asked(self, *later, save=True):
+        rows = [{"time": 100, "event": "service", "service": "deepal_companion.plan_set",
+                 "data": {"enabled": True, "start_time": "13:00", "end_time": "", "until_full": True}}] if save else []
+        for i, (service, entity, data) in enumerate(later):
+            rows.append({"time": 101 + i, "event": "service", "service": service, "entities": [entity], "data": data})
+        return plan_health.requested_plan(rows[::-1], self.ENT)
+
+    def differs(self, asked, *view):
+        return plan_health.compare_requested(asked, describe(*view), 10_000)
+
+    def test_a_later_switch_off_replaces_the_old_request(self):
+        asked = self.asked(("switch.turn_off", "switch.plan", {}))
+        self.assertEqual((asked["enabled"], asked["start"], asked["until_full"], asked["time"]), (False, None, None, 101))
+        self.assertEqual(self.differs(asked, "off", "14:00", None, "on", None, True), [])
+
+    def test_a_later_start_change_replaces_the_old_start(self):
+        asked = self.asked(("time.set_value", "time.start", {"time": "14:00:00"}))
+        self.assertEqual(asked["start"], "14:00")
+        self.assertEqual(self.differs(asked, "on", "14:00", None, "on", None, True), [])
+
+    def test_a_real_difference_is_still_reported(self):
+        self.assertEqual(self.differs(self.asked(), "off", "14:00", None, "on", None, True), ["enabled", "start"])
+        asked = self.asked(("switch.turn_off", "switch.plan", {}), ("switch.turn_on", "switch.plan", {}), save=False)
+        self.assertEqual(self.differs(asked, "off", "14:00", None, "on", None, True), ["enabled"])
+
+    def test_calls_for_other_entities_change_nothing(self):
+        self.assertEqual(self.asked(("switch.turn_off", "switch.other", {}))["time"], 100)
+        self.assertIsNone(self.asked(("switch.turn_off", "switch.other", {}), save=False))
 
 
 if __name__ == "__main__":

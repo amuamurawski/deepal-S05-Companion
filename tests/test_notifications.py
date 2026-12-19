@@ -1012,3 +1012,199 @@ class RenamedEntity(Notifications):
         config = {"enabled": True, "rules": [rule(condition="{{ true }}", builder={"entity": old})]}
         self.assertTrue(mod.migrate_renamed(config, {"prefix": "s05"}, lambda e: e != old, lambda logical: new))
         self.assertEqual(config["rules"][0]["builder"]["entity"], new)
+
+
+AC, DC, BAT, PLUG, CLOUD, WARN = ("sensor.s05_charge_ac_current", "sensor.s05_charge_dc_current", "sensor.s05_battery_level",
+                                  "binary_sensor.s05_charge_plugged", "binary_sensor.s05_cloud_connection", "binary_sensor.s05_warning_airbag")
+# The stored "Charging complete" condition reads these four sensors; the replay evaluates the same logic in Python, with
+# Home Assistant's semantics: last_changed moves on every state change, including unknown/unavailable -> value.
+CHARGE_DONE = ("{{ CHARGE_DONE states('" + AC + "') states('" + DC + "') states('" + BAT + "') states('" + PLUG + "') }}")
+OFFLINE = "{{ OFFLINE states('" + CLOUD + "') }}"
+CRITICAL = "{{ CRITICAL states('" + WARN + "') }}"
+
+
+def athens(text):
+    from zoneinfo import ZoneInfo
+    return datetime.fromisoformat(text).replace(tzinfo=ZoneInfo("Europe/Athens")).timestamp()
+
+
+class AvailabilityRecovery(unittest.IsolatedAsyncioTestCase):
+    """F-01: a sensor update, an integration reload or a value restored after unknown/unavailable is not a new event."""
+
+    async def asyncSetUp(self):
+        await Notifications.asyncSetUp(self)
+        self.sensors, self.sent_at = {}, []
+        self.runtime.hass.states = types.SimpleNamespace(get=self.sensors.get)
+        self.engine.render = self.render
+        self.cleared = []
+        async def clear_rule(rule):
+            self.cleared.append(rule["id"])
+        self.engine.clear_rule = clear_rule
+
+    def now(self):
+        return self.time.return_value
+
+    def set(self, entity, value, at=None, unit=""):
+        """One state change as Home Assistant writes it: last_changed moves only when the state text changes."""
+        at = self.now() if at is None else at
+        old = self.sensors.get(entity)
+        if old is not None and old.state == value:
+            return
+        new = types.SimpleNamespace(state=value, last_changed=at, attributes={"unit_of_measurement": unit} if unit else {})
+        if value is None:
+            self.sensors.pop(entity, None)
+            new = None
+        else:
+            self.sensors[entity] = new
+        self.engine.note_state(entity, old, new, at)
+
+    def number(self, entity, default):
+        state = self.sensors.get(entity)
+        try:
+            return float(state.state)
+        except (AttributeError, TypeError, ValueError):
+            return default
+
+    def age(self, entity):
+        state = self.sensors.get(entity)
+        return float("inf") if state is None else self.now() - state.last_changed
+
+    async def render(self, text, variables):
+        if "CHARGE_DONE" in text:  # the stored charge_done condition (thresholds 100 %, or 80 % with the cable out)
+            plug = self.sensors.get(PLUG)
+            plug_state = plug.state if plug else "unknown"
+            plug_off = plug_state == "off" or (plug_state in ("unknown", "unavailable") and plug is not None and self.age(PLUG) < 1800)
+            battery = self.number(BAT, 0)
+            done = (self.number(AC, 99) < 0.5 and self.number(DC, 99) < 0.5
+                    and (battery >= 100 or (battery >= 80 and plug_off))
+                    and (self.age(AC) < 1800 or (plug_off and self.age(PLUG) < 1800)))
+            return "true" if done else "false"
+        if "OFFLINE" in text:
+            cloud = self.sensors.get(CLOUD)
+            return "true" if cloud is None or cloud.state in ("off", "unavailable") else "false"
+        if "CRITICAL" in text:
+            warn = self.sensors.get(WARN)
+            return "true" if warn is not None and warn.state in ("on", "problem", "alarm") else "false"
+        return text
+
+    async def charge_done(self):
+        # the preset as saved: 2 minutes delay, one send, no repeat, 30 minutes cooldown
+        await self.engine.save({"enabled": True, "rules": [rule(id="charge_done", condition=CHARGE_DONE, delay=120, repeat=0, max_sends=1, cooldown=1800, variables={})]})
+        self.engine.watch_entities()
+
+    async def play(self, start, end, events=()):
+        """Tick every 15 s from start to end (like the engine), applying each (time, entity, value) when it is due."""
+        pending, t = sorted(events, key=lambda e: e[0]), start
+        while t <= end:
+            while pending and pending[0][0] <= t:
+                at, entity, value = pending.pop(0)
+                self.time.return_value = at
+                self.set(entity, value, at)
+            self.time.return_value = t
+            before = len(self.sends())
+            await self.engine.tick()
+            self.sent_at.extend([t] * (len(self.sends()) - before))
+            t += 15
+
+    def sends(self):
+        return [call for call in self.calls if call[1].startswith("mobile_app")]
+
+    def outage(self, start, back, values):
+        """Every car sensor unavailable from start, back at `back` with the given values (an Alternative reload)."""
+        return [(start, entity, "unavailable") for entity in values] + [(back, entity, value) for entity, value in values.items()]
+
+    async def test_replay_15_to_17_december_sends_one_per_completed_charge(self):
+        """The recorded 15-17 Dec sequence: three completed charges, two reloads (16 Dec 15:52, 17 Dec 18:17)."""
+        await self.charge_done()
+        async def segment(start, end, events):
+            await self.play(athens(start), athens(end), events)
+        # 15 Dec: charging at 9.7 A, ends 15:04:53, 100 % and cable out 15:05:11 (recorder)
+        await segment("2026-12-15T15:00:00", "2026-12-15T15:20:00", [
+            (athens("2026-12-15T15:00:00"), AC, "9.7"), (athens("2026-12-15T15:00:00"), DC, "0.0"),
+            (athens("2026-12-15T15:00:00"), BAT, "99"), (athens("2026-12-15T15:00:00"), PLUG, "on"),
+            (athens("2026-12-15T15:04:53"), AC, "0.0"), (athens("2026-12-15T15:05:11"), BAT, "100"), (athens("2026-12-15T15:05:11"), PLUG, "off")])
+        self.assertEqual(len(self.sends()), 1, "15 Dec: one completion")
+        # 16 Dec: ends 13:56:02 (0.0 A), 100 % and cable out 13:56:18; reload 15:52:15-15:52:17, values unchanged
+        await segment("2026-12-16T13:50:00", "2026-12-16T14:40:00", [
+            (athens("2026-12-16T13:50:00"), AC, "6.0"), (athens("2026-12-16T13:50:00"), BAT, "99"), (athens("2026-12-16T13:50:00"), PLUG, "on"),
+            (athens("2026-12-16T13:56:02"), AC, "0.0"), (athens("2026-12-16T13:56:18"), BAT, "100"), (athens("2026-12-16T13:56:18"), PLUG, "off")])
+        self.assertEqual(len(self.sends()), 2, "16 Dec: one completion")
+        await segment("2026-12-16T15:45:00", "2026-12-16T16:30:00", self.outage(
+            athens("2026-12-16T15:52:15"), athens("2026-12-16T15:52:17"), {AC: "0.0", DC: "0.0", BAT: "100", PLUG: "off"}))
+        self.assertEqual(len(self.sends()), 2, "16 Dec 15:52 reload: no second 'Charging complete' (was sent at 15:54:19)")
+        # 17 Dec: data frozen at 0.0 A from 09:38:53, cable in; 100 % and cable out 17:02:51; SOC falls to 94 by 17:28
+        await segment("2026-12-17T09:30:00", "2026-12-17T09:45:00", [
+            (athens("2026-12-17T09:30:00"), AC, "6.2"), (athens("2026-12-17T09:30:00"), BAT, "79"), (athens("2026-12-17T09:30:00"), PLUG, "on"),
+            (athens("2026-12-17T09:38:53"), AC, "0.0")])
+        await segment("2026-12-17T17:00:00", "2026-12-17T17:40:00", [
+            (athens("2026-12-17T17:02:51"), BAT, "100"), (athens("2026-12-17T17:02:51"), PLUG, "off"),
+            (athens("2026-12-17T17:07:28"), BAT, "99"), (athens("2026-12-17T17:11:15"), BAT, "98"), (athens("2026-12-17T17:13:22"), BAT, "97"),
+            (athens("2026-12-17T17:17:09"), BAT, "96"), (athens("2026-12-17T17:18:00"), BAT, "95"), (athens("2026-12-17T17:28:05"), BAT, "94")])
+        self.assertEqual(len(self.sends()), 3, "17 Dec: one completion (the gap charge)")
+        reload = self.outage(athens("2026-12-17T18:17:13"), athens("2026-12-17T18:17:15"), {AC: "0.0", DC: "0.0", BAT: "94", PLUG: "off"})
+        reload += self.outage(athens("2026-12-17T18:17:46"), athens("2026-12-17T18:17:48"), {AC: "0.0", DC: "0.0", BAT: "94", PLUG: "off"})
+        reload += [(athens("2026-12-17T18:18:53.19"), BAT, "unknown"), (athens("2026-12-17T18:18:53.42"), BAT, "94"),
+                   (athens("2026-12-17T18:18:53.44"), BAT, "unknown"), (athens("2026-12-17T18:18:53.78"), BAT, "94")]
+        await segment("2026-12-17T18:10:00", "2026-12-17T18:55:00", reload)
+        self.assertEqual(len(self.sends()), 3, "17 Dec 18:17 reload: no 'Charging complete at 94 %' (was sent at 18:20:02)")
+        expected = [athens("2026-12-15T15:07:11"), athens("2026-12-16T13:58:18"), athens("2026-12-17T17:04:51")]
+        self.assertEqual(len(self.sent_at), 3)
+        for got, want in zip(self.sent_at, expected):
+            self.assertLessEqual(abs(got - want), 15, "sent at the first tick after the 2 minute delay")
+
+    async def test_a_completion_while_the_sensors_were_unavailable_still_sends(self):
+        await self.charge_done()
+        t = athens("2026-12-20T10:00:00")
+        await self.play(t, t + 120, [(t, AC, "6.0"), (t, DC, "0.0"), (t, BAT, "95"), (t, PLUG, "on")])
+        # unavailable while charging, back after the charge ended: the values differ, so this is a real change
+        await self.play(t + 135, t + 900, self.outage(t + 140, t + 600, {AC: "0.0", DC: "0.0", BAT: "100", PLUG: "off"}))
+        self.assertEqual(len(self.sends()), 1, "a charge that ended during an outage is still reported")
+
+    async def test_a_new_charge_after_a_reload_is_reported(self):
+        await self.charge_done()
+        t = athens("2026-12-20T10:00:00")
+        await self.play(t, t + 600, [(t, AC, "0.0"), (t, DC, "0.0"), (t, BAT, "100"), (t, PLUG, "off")])
+        await self.play(t + 3600, t + 3700, self.outage(t + 3610, t + 3612, {AC: "0.0", DC: "0.0", BAT: "100", PLUG: "off"}))
+        first = len(self.sends())
+        # the next real charge: plugged, charging, finished
+        await self.play(t + 7200, t + 9000, [(t + 7200, PLUG, "on"), (t + 7200, BAT, "90"), (t + 7210, AC, "6.0"),
+                                            (t + 8500, AC, "0.0"), (t + 8500, BAT, "100"), (t + 8520, PLUG, "off")])
+        self.assertEqual(len(self.sends()), first + 1, "a genuine later completion sends")
+
+    async def test_a_sent_alert_is_neither_cleared_nor_resent_while_its_sensors_are_unavailable(self):
+        await self.engine.save({"enabled": True, "rules": [rule(id="critical", condition=CRITICAL, delay=0, repeat=0, max_sends=1, variables={}, severity="critical")]})
+        self.engine.watch_entities()
+        t = 50000
+        await self.play(t, t + 60, [(t, WARN, "on")])
+        self.assertEqual(len(self.sends()), 1)
+        await self.play(t + 75, t + 300, self.outage(t + 80, t + 200, {WARN: "on"}))
+        self.assertEqual((len(self.sends()), self.cleared), (1, []), "an unavailable sensor does not resolve or repeat the alert")
+        await self.play(t + 315, t + 400, [(t + 320, WARN, "off")])
+        self.assertEqual(self.cleared, ["critical"], "a real return to normal still resolves it")
+
+    async def test_a_warning_that_appears_after_an_outage_is_sent(self):
+        await self.engine.save({"enabled": True, "rules": [rule(id="critical", condition=CRITICAL, delay=0, repeat=0, max_sends=1, variables={}, severity="critical")]})
+        self.engine.watch_entities()
+        t = 50000
+        await self.play(t, t + 60, [(t, WARN, "off")])
+        await self.play(t + 75, t + 300, self.outage(t + 80, t + 200, {WARN: "on"}))
+        self.assertEqual(len(self.sends()), 1, "off before, on after: a genuine new alarm, not a restored value")
+
+    async def test_the_offline_alert_still_fires_on_unavailable(self):
+        await self.engine.save({"enabled": True, "rules": [rule(id="offline", condition=OFFLINE, delay=60, repeat=0, max_sends=1, variables={})]})
+        self.engine.watch_entities()
+        t = 50000
+        await self.play(t, t + 60, [(t, CLOUD, "on")])
+        await self.play(t + 75, t + 300, [(t + 80, CLOUD, "unavailable")])
+        self.assertEqual(len(self.sends()), 1, "availability alerts keep working")
+
+    async def test_restored_value_does_not_count_but_a_changed_unit_does(self):
+        self.engine._watched = {BAT}
+        self.engine.note_state(BAT, types.SimpleNamespace(state="94", attributes={"unit_of_measurement": "%"}), types.SimpleNamespace(state="unavailable", attributes={}), 10)
+        self.engine.note_state(BAT, types.SimpleNamespace(state="unavailable", attributes={}), types.SimpleNamespace(state="94", attributes={"unit_of_measurement": "%"}), 12)
+        self.assertEqual((self.engine._recovered.get(BAT), self.engine._changed.get(BAT)), (12, None))
+        self.engine.note_state(BAT, types.SimpleNamespace(state="94", attributes={"unit_of_measurement": "%"}), None, 20)
+        self.engine.note_state(BAT, None, types.SimpleNamespace(state="94", attributes={"unit_of_measurement": "kWh"}), 22)
+        self.assertEqual(self.engine._changed.get(BAT), 22, "a removed entity back with another unit is a change")
+        self.engine.note_state("sensor.unrelated", None, types.SimpleNamespace(state="1", attributes={}), 30)
+        self.assertNotIn("sensor.unrelated", self.engine._changed, "only the sensors the alerts read are tracked")

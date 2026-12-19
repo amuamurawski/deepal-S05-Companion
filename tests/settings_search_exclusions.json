@@ -1,0 +1,1 @@
+{"keys": [], "reason": "Setting keys that are stored but never offered as a user-facing control belong here, each with its reason. A new user-facing setting must be reachable from the Settings search instead (the Studio rows are read from the editor itself; nested settings are listed in settings-search.js)."}

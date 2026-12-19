@@ -59,15 +59,15 @@ module.exports=async page=>{
   await setMode('ac');await setTarget(80);
   let text=await chargeText();
   assert.match(text,/Target/,'The charge block shows a Target item');
-  const expected=[Date.now()+30*60000,Date.now()+31*60000,Date.now()+29*60000].map(t=>hm(new Date(t)));
-  assert(expected.some(t=>text.includes('80%') && text.includes('≈'+t)),'The estimate for 80 % should be about 30 minutes away, got: '+text.replace(/\s+/g,' '));
+  const expected=await page.evaluate(()=>{const f=window.__DEEPAL_COMPANION_UI.format(window.testHass),n=Date.now();return [n+30*60000,n+31*60000,n+29*60000].map(t=>f.hm(t));});
+  assert(expected.some(t=>text.includes('80%') && text.includes('≈'+t)),'The estimate for 80 % should be about 30 minutes away in the HA time format, got: '+text.replace(/\s+/g,' '));
   assert.equal(await ringTicks(),1,'The battery ring shows one target tick');
   assert.equal(await page.evaluate(()=>window.views.mobile.charge_target),80,'The target is saved with the display profile');
 
   /* the Energy tile rolls through Charging now, time left and the target */
   const rolls=await preview.locator('.rl3 b').allTextContents();
   assert.equal(rolls.length,4,'Three lines plus a repeat of the first for a seamless loop, got '+JSON.stringify(rolls));
-  assert.equal(rolls[0],'Charging now');assert.match(rolls[1],/left/);assert.match(rolls[2],/^80% at ~\d{2}:\d{2}$/);assert.equal(rolls[3],rolls[0]);
+  assert.equal(rolls[0],'Charging now');assert.match(rolls[1],/left/);assert(expected.some(t=>rolls[2]==='80% at ~'+t),'The tile target line uses the same HA-formatted estimate, got: '+rolls[2]);assert.equal(rolls[3],rolls[0]);
   assert.equal(await preview.locator('.rl3').evaluate(e=>getComputedStyle(e).animationName),'ds-roll4');
 
   /* not charging: the goal stays, without an estimate */
@@ -89,10 +89,15 @@ module.exports=async page=>{
   assert.match(text,/Target/,'A legacy stored target 45 still shows its target item');
   assert.equal(await ringTicks(),1,'A legacy stored target 45 still shows its ring tick');
   assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(45)),45,'45 stays a working legacy target');
-  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(97)),97,'97 stays a working legacy target');
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(97)),97,'97 stays a working target');
   assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(45)),true);
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(91)),true,'91 is not a value a new save accepts');
+  assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(97)),false,'97 is a fine-step target now');
   assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetLegacy(80)),false);
   assert.equal(await page.evaluate(()=>window.__DEEPAL_COMPANION_UI.chargeTargetValue(100)),100,'100 is a valid full target');
+  /* the top of the range: 5 % steps up to 95, then 1 % steps, in the slider and in the steppers */
+  const steps=await page.evaluate(()=>{const u=window.__DEEPAL_COMPANION_UI;return [u.chargeTargetStep(90,1),u.chargeTargetStep(95,1),u.chargeTargetStep(96,-1),u.chargeTargetStep(99,1),u.chargeTargetStep(50,-1),u.chargeTargetSnap(94),u.chargeTargetSnap(97)];});
+  assert.deepEqual(steps,[95,96,95,100,0,95,97],'the target steps by 5 up to 95 and by 1 from there');
 
   /* reaching the goal while charging shows no toast: the Energy tile text and the charging notification carry it */
   await setMode('plugged');await setTarget(80);

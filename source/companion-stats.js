@@ -199,7 +199,7 @@ class CompanionStats {
   }
   chart(kind, bars, pts, range, unit, f, extra) {
     const W = 340, H = 150, L = 34, R = 6, T0 = 10, B = 22, pw = W - L - R, ph = H - T0 - B;
-    const longSpan = kind === "dist" || (pts.length > 1 && pts[pts.length - 1][0] - pts[0][0] > 200 * 864e5), lab = (t) => range === "365" && longSpan ? new Intl.DateTimeFormat(I18N.numLocale(), { month: "short" }).format(new Date(t)) : range === "7" && kind !== "dist" ? new Intl.DateTimeFormat(I18N.numLocale(), { weekday: "short", ...(f.timeZone ? { timeZone: f.timeZone } : {}) }).format(new Date(t)) : f.dm(t);
+    const longSpan = kind === "dist" || (pts.length > 1 && pts[pts.length - 1][0] - pts[0][0] > 200 * 864e5), lab = (t) => range === "365" && longSpan ? (f.monthShort?.(t) || f.dm(t)) : range === "7" && kind !== "dist" ? (f.weekdayShort?.(t) || f.dm(t)) : f.dm(t);
     let svg = "", data = [];
     if (kind === "dist") {
       const mx = Math.max(1, ...bars.map((b) => b[1])), bw = pw / Math.max(bars.length, 1);

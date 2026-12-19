@@ -29,7 +29,7 @@ const cpTokens = () => {
 const SITES = [
   // Card: comma form for rgba(var(--ds-x), a) and space form for rgb(var(--design-x) / a).
   { file: "source/card.js", render: () => names.map((n) => `--ds-${n}: ${comma(n)};`).concat(names.map((n) => `--ds-${n}-sp: ${space(n)};`)).concat(accentDefaults()).join(" ") },
-  { file: front + "companion-panel.css", render: () => names.map((n) => `--ds-${n}:${comma(n)};`).join("") },
+  { file: front + "companion-panel.css", render: () => names.map((n) => `--ds-${n}:${comma(n)};`).concat(names.map((n) => `--ds-${n}-sp:${space(n)};`)).join("") },
   { file: front + "companion-cost-design.js", render: () => names.map((n) => `--cost-${n}:${space(n)};`).join("") + `--cost-ac:${space("ok")};` },
 ];
 // Shared interface rules (press, switches, selected states, blocks): source/companion-shared.css, copied into every style root.

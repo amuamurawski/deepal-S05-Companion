@@ -387,6 +387,15 @@ class NotificationEngine:
         self.config = deepcopy(DEFAULT)
         self.state, self.history = {}, []
         self.baseline = set()  # rules whose condition has not yet been seen false since the engine started
+        # Availability of the car sensors the alerts read, in memory only (F-01). An entity that goes unknown/unavailable
+        # and comes back with the same value has not measured anything new, even though Home Assistant gives it a fresh
+        # last_changed; a value that really differs is a change. A restart starts empty: the start-up baseline covers it.
+        self._lost = {}         # entity -> (state, unit) it had before it became unknown/unavailable/missing
+        self._recovered = {}    # entity -> time it came back with that same value and unit
+        self._changed = {}      # entity -> time its value last really changed
+        self._inactive_at = {}  # rule id -> time of the last evaluation in which its condition was false
+        self._watched = set()
+        self.state_unsub = None
         self.lock = asyncio.Lock()
         self.stopped = False
         self.unsub = None
@@ -423,6 +432,10 @@ class NotificationEngine:
         for state in self.state.values():
             state["since"] = None
         self.arm_baseline()
+        self.watch_entities()
+        from homeassistant.core import callback
+        self.state_unsub = self.hass.bus.async_listen(
+            "state_changed", callback(lambda event: self.note_state(event.data.get("entity_id"), event.data.get("old_state"), event.data.get("new_state"))))
         self.unsub =async_track_time_interval(self.hass, self.tick, timedelta(seconds=15))
         self.event_unsub = self.hass.bus.async_listen("mobile_app_notification_action", self.action)
 
@@ -596,10 +609,52 @@ class NotificationEngine:
         is not a new event: a rule must be seen false, with its sensors loaded, before a later true can send."""
         self.baseline = {rule["id"] for rule in self.config["rules"] if rule["enabled"]}
 
+    @staticmethod
+    def read_entities(rule):
+        """The entity ids an alert reads in its condition and its variables."""
+        text = " ".join([str(rule.get("condition", "")), *map(str, rule.get("variables", {}).values())])
+        return set(READ_ENTITY.findall(text))
+
+    def watch_entities(self):
+        self._watched = set().union(*(self.read_entities(rule) for rule in self.config.get("rules", []) if rule.get("enabled")))
+
+    def note_state(self, entity, old, new, now=None):
+        """Record one state change of a sensor an alert reads (F-01). old/new are Home Assistant State objects or None."""
+        if entity not in self._watched:
+            return
+        now = time.time() if now is None else now
+        def value(state):
+            if state is None or str(state.state) in ("unknown", "unavailable"):
+                return None
+            return (str(state.state), str((getattr(state, "attributes", None) or {}).get("unit_of_measurement") or ""))
+        before, after = value(old), value(new)
+        if after is None:
+            if before is not None and entity not in self._lost:
+                self._lost[entity] = before
+            return
+        lost = self._lost.pop(entity, None)
+        if before is None and lost is not None and lost == after:
+            self._recovered[entity] = now  # back with the value it had: availability only, nothing was measured
+        elif before is None and lost is None:
+            self._changed[entity] = now  # first value seen since the engine started: the start-up baseline governs it
+        elif before != after or (before is None and lost != after):
+            self._changed[entity] = now
+
+    def recovery_only(self, rule, now):
+        """True when a condition that was false turns true and, since it was last seen false, its sensors only came back
+        from unknown/unavailable with their old values. That is not a new event: a sensor update, a reload or a restored
+        value does not show that anything happened to the car (F-01: a fresh last_changed re-armed "Charging complete")."""
+        since = self._inactive_at.get(rule["id"])
+        if since is None:
+            return False
+        entities = self.read_entities(rule)
+        recovered = any(since < self._recovered.get(entity, float("-inf")) <= now for entity in entities)
+        changed = any(self._changed.get(entity, float("-inf")) > since for entity in entities)
+        return recovered and not changed
+
     def sensors_ready(self, rule):
         """False while a car sensor the alert reads is missing or has no value yet (for example just after a restart)."""
-        text = " ".join([str(rule.get("condition", "")), *map(str, rule.get("variables", {}).values())])
-        for entity in set(READ_ENTITY.findall(text)):
+        for entity in self.read_entities(rule):
             found = self.hass.states.get(entity)
             if found is None or found.state in ("unknown", "unavailable"):
                 return False
@@ -946,6 +1001,7 @@ class NotificationEngine:
             if not self.config["enabled"]:
                 return
             before = json.dumps([self.state, self.history], sort_keys=True)
+            self.watch_entities()
             for rule in self.config["rules"]:
                 if not rule["enabled"]:
                     continue
@@ -954,12 +1010,21 @@ class NotificationEngine:
                     preview = await self.preview(rule, state.get("count", 0) + 1)
                     state.pop("error", None)
                     if not preview["active"]:
+                        self._inactive_at[rule["id"]] = now
                         if rule["id"] in self.baseline and self.sensors_ready(rule):
                             self.baseline.discard(rule["id"])
+                        if state.get("count") and not self.sensors_ready(rule):
+                            # A sensor it reads is unknown/unavailable: that does not resolve an alert already sent. It is
+                            # neither cleared from the phones nor re-armed, so the sensor's return cannot send it again (F-01).
+                            continue
                         if state.get("count") and rule.get("clear_on_resolve", True):
                             await self.clear_rule(rule)
                         self.state[rule["id"]] = {"last": state.get("last", 0)}
                         continue
+                    if not state.get("count") and state.get("since") is None and self.recovery_only(rule, now):
+                        # True only because its sensors came back with their old values (a reload): not a new event. Treated
+                        # like a condition already true at start-up: it must be seen false before a later true can send.
+                        self.baseline.add(rule["id"])
                     if rule["id"] in self.baseline:
                         # Already true when the engine started (or before its sensors loaded): not a new event. A delivery a
                         # restart interrupted after only some recipients had it is still owed, so it is completed.
@@ -1053,5 +1118,8 @@ class NotificationEngine:
             self.unsub()
         if self.event_unsub:
             self.event_unsub()
+        if self.state_unsub:
+            self.state_unsub()
+            self.state_unsub = None
         async with self.lock:
             await self.persist()

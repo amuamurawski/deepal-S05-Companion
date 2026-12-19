@@ -727,16 +727,16 @@
   "flip": false,
   "chg": 1,
   "cvb": [
-   "base",
-   "cable_charging"
+   "studio",
+   "scene"
   ]
  },
  "desktop/geom": {
-  "hw": 466,
-  "hh": 311,
-  "vw": 503,
-  "vh": 336,
-  "vx": -23,
+  "hw": 480,
+  "hh": 320,
+  "vw": 518,
+  "vh": 346,
+  "vx": -24,
   "vy": 0
  },
  "desktop/clips": "b38a131b64cc5765",
@@ -1489,16 +1489,16 @@
   "flip": false,
   "chg": 1,
   "cvb": [
-   "base",
-   "cable_charging"
+   "studio",
+   "scene"
   ]
  },
  "mobile/geom": {
-  "hw": 376,
-  "hh": 251,
-  "vw": 406,
-  "vh": 271,
-  "vx": -19,
+  "hw": 390,
+  "hh": 260,
+  "vw": 421,
+  "vh": 281,
+  "vx": -20,
   "vy": 0
  },
  "mobile/clips": "b38a131b64cc5765",

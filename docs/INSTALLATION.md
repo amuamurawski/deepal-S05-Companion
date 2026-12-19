@@ -59,6 +59,8 @@ You can also use **Dashboard → Edit → Add card → Deepal Companion**, then 
 The card is bundled and registered by Companion. A separate frontend download or Lovelace resource entry is not required.
 
 ## Update Companion
+**Updating from 2.1.2 to 2.1.3:** install the update, restart Home Assistant and reload the page (steps below). Your card profiles, settings, charging sessions, history, maintenance records and notification rules are kept, and so are choices you saved earlier, such as Card margins and Popup margins. A Home Assistant backup first is sensible, as with any update. You do not need to remove the integration, clear all browser data or touch the database.
+
 
 **Upgrading to 2.1.0 from 2.0.0 or a 2.0.1 beta:** make a backup first (see **Back up your data** below and take a Home Assistant backup). 2.1.0 uses database version 3, which 2.0.0 and the betas before 2.0.1-b6 cannot open, so going back to them needs that backup. Your settings, card profiles, charges, refuellings, maintenance records and notification rules are kept. The separate Companion pages are replaced by the Control Center; old links and dashboard cards keep working.
 
@@ -66,6 +68,8 @@ The card is bundled and registered by Companion. A separate frontend download or
 2. Restart Home Assistant.
 3. Fully reload the browser or reopen the Home Assistant app.
 4. Open Companion and check your card and notifications.
+
+On every start Companion brings its own Lovelace resource (`/deepal_companion/frontend/loader.js`, or a direct `companion-card.js` entry) up to the installed version and revision, without removing anything. Other resources are never touched, and a YAML-managed resource list stays as you wrote it. After an update, reload the browser page once so it loads the new files.
 
 For manual updates, replace the `deepal_companion` component folder with the new release, then follow steps 2–4.
 

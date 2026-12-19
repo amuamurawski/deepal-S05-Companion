@@ -4,9 +4,10 @@
    read and saved by exactly one controller. This is the only application: the old page addresses (#card, #sessions,
    #notifications ...) are routes into its workspaces (#control-center/<workspace>), handled by the panel's openRoute.
    Widget figures come from the existing backend operations; nothing is priced, aggregated over currencies or rounded here. */
-import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.2&rev=20261213-02";
-import { carLogGroup } from "./companion-car-log.js?v=2.1.2&rev=20261213-02";
-import { climateControls, comfortControls, liveClimate, CLIMATE_CSS } from "./precondition-controls.js?v=2.1.2&rev=20261213-02";
+import { preconditionStatus as canonicalPreconditionStatus } from "./companion-precondition.js?v=2.1.3&rev=20261219-02";
+import { carLogGroup } from "./companion-car-log.js?v=2.1.3&rev=20261219-02";
+import { buildRegistry, searchRegistry, fold as foldText } from "./settings-search.js?v=2.1.3&rev=20261219-02";
+import { climateControls, comfortControls, liveClimate, CLIMATE_CSS, INTELLIGENT_CSS, intelligentControls, intelligentPreview, intelligentStart, intelligentProblem, intelligentStep, intelligentSet, intelligentTargetLimits, intelligentMark, bindIntelligentRange, decideIntelligent } from "./precondition-controls.js?v=2.1.3&rev=20261219-02";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 86400000;
 /* Accent table and feature tones: generated from source/colour-tokens.json by scripts/build-tokens.cjs.
@@ -38,8 +39,10 @@ const DAY = 86400000;
    index or a position, so a saved layout survives languages, updates and re-renders. */
 const WIDGET_IDS = ["kpis", "agenda", "energy", "precondition", "charging", "sessions", "activity", "alerts", "maintenance", "location"];
 const WIDGET_LABELS = { kpis: "Total expenses", agenda: "Upcoming", energy: "Energy Insights", precondition: "Preconditioning", charging: "Charging control", sessions: "Charging Sessions", activity: "Recent activity", alerts: "Quick alerts", maintenance: "Maintenance", location: "Vehicle location" };
+/* what one Intelligent Climate decision says in the recent runs (the backend's reason codes) */
+const INTEL_LABEL = { heating_needed: "Intelligent heating activated", cooling_needed: "Intelligent cooling activated", within_comfort_interval: "Skipped: cabin temperature within comfort interval", heating_not_needed: "Skipped: heating condition not met", cooling_not_needed: "Skipped: cooling condition not met", temperature_unavailable: "Skipped: cabin temperature unavailable", temperature_stale: "Skipped: cabin temperature stale" };
 const FLEXIBLE_WIDGETS = ["energy", "precondition", "charging", "sessions", "activity"];
-const STATUS_TEXT = { ok: "OK", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
+const STATUS_TEXT = { ok: "On track", due_soon: "Due soon", due: "Due", overdue: "Overdue", setup_required: "Setup required", unavailable: "Unavailable", disabled: "Disabled" };
 const STATUS_TONE = { ok: "ok", due_soon: "warn", due: "warn", overdue: "bad", setup_required: "off", unavailable: "off", disabled: "off" };
 const CAT_ICON = { security: "mdi:shield-check-outline", charging: "mdi:ev-station", others: "mdi:alert-outline" };
 /* Schedule and plan days use Python's weekday(): 0 = Monday ... 6 = Sunday. */
@@ -258,16 +261,14 @@ const STYLE = `
 .cat small{font-size:11.5px;line-height:1.45;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .cat em{font-style:normal;font-size:11px;font-weight:600;color:var(--cc-ac);margin-top:auto}
 .dock{display:none}
-/* One sheet layer for every window: the veil fades in, the sheet rises a few pixels, and both leave the same way. The
-   layer is kept mounted (and blocking) until the exit transition has finished. */
-.cc-veil{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px;background:var(--cp-scrim);backdrop-filter:blur(2px);overscroll-behavior:contain;opacity:0;transition:opacity var(--cc-sheet-t,.24s) cubic-bezier(.22,.8,.24,1)}
-.cc-veil[data-open]{opacity:1}
+/* One sheet layer for every window. Its entrance, exit, drag, backdrop colour and blur are the shared popup lifecycle
+   (popupCss and drawer in source/ui/ui-tools.js), the same as the card's sheets. The layer is kept mounted (and blocking)
+   until the exit has finished. */
+.cc-veil{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:16px}
 .cc-veil[data-closing]{pointer-events:auto}
 .cc-veil[hidden]{display:none}
-.cc-sheet{display:flex;flex-direction:column;width:min(720px,100%);max-height:min(92dvh,1040px);min-height:0;border:1px solid var(--divider-color);border-radius:20px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:var(--cp-shadow);overflow:hidden;opacity:0;transition:opacity var(--cc-sheet-t,.24s) cubic-bezier(.22,.8,.24,1)} /* only the opacity changes: the window is laid out exactly where it stays, so a pointer gesture never starts against a moving target */
-.cc-veil[data-open] .cc-sheet{opacity:1}
-.cc-veil[data-closing] .cc-sheet{opacity:0;pointer-events:none}
-@media (prefers-reduced-motion:reduce){.cc-veil,.cc-sheet{transition:none}}
+.cc-sheet{display:flex;flex-direction:column;width:min(720px,100%);max-height:min(92dvh,1040px);min-height:0;border:1px solid var(--divider-color);border-radius:20px;background:var(--card-background-color);color:var(--primary-text-color);box-shadow:var(--cp-shadow);overflow:hidden}
+.cc-veil[data-closing] .cc-sheet{pointer-events:none}
 .cc-sheet[data-size=compact]{width:min(480px,100%)}
 .cc-sheet[data-size=wide]{width:min(1100px,100%)}
 .cc-sheet[data-size=task]{width:min(800px,100%)}
@@ -390,7 +391,17 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .cc-tabs{display:none}
   .stats,.en-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .stats .stat:nth-child(3):last-child,.en-kpis .stat:nth-child(3):last-child{grid-column:1/-1}
-  .cc-sheet .sh-body{padding:12px 12px calc(24px + env(safe-area-inset-bottom,0px))}
+  /* the popup reference: content 9 px from the edge at Half (8 px + the 1 px border), header icon 11 px, 10 px from header to content.
+     Popup margins follow the selected profile: None 5 px + border = 6 px, Half 8 px + border = 9 px, Normal 17 px + border = 18 px,
+     the same content insets as the vehicle-card popups. The footer keeps the same inline edge as the content. */
+  .cc-sheet .sh-body{padding:4px 8px calc(24px + env(safe-area-inset-bottom,0px))}
+  .cc-sheet .sh-foot{padding-inline:8px}
+  .cc-sheet[data-ppad=none] .sh-body{padding-inline:5px}
+  .cc-sheet[data-ppad=none] .sh-foot{padding-inline:5px}
+  .cc-sheet[data-ppad=half] .sh-body{padding-inline:8px}
+  .cc-sheet[data-ppad=half] .sh-foot{padding-inline:8px}
+  .cc-sheet[data-ppad=normal] .sh-body{padding-inline:17px}
+  .cc-sheet[data-ppad=normal] .sh-foot{padding-inline:17px}
   .en-row{grid-template-columns:1fr;gap:4px;text-align:left;width:100%}
   .cat-grid{grid-template-columns:1fr;gap:8px}
   .cat{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:0;padding:11px 12px}
@@ -405,7 +416,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   .gauge   .g-arc{transition:none}
 }
 /* ===== Control Center 2: bento composition, widget families, quick editors (scoped to this element) ===== */
-:host{--c-free:rgb(var(--ds-ok,52,211,153));--c-paid:rgb(var(--ds-info,121,173,255));--c-unpriced:rgb(var(--ds-warn,250,204,21));--cc-soft:rgba(var(--rgb-primary-text-color,255,255,255),.045);--cc-soft2:rgba(var(--rgb-primary-text-color,255,255,255),.07);--safe-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--safe-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));--dock-h:64px}
+:host{--c-free:var(--series-free);--c-paid:var(--series-paid);--c-unpriced:var(--series-unpriced);--cc-soft:rgba(var(--rgb-primary-text-color,255,255,255),.045);--cc-soft2:rgba(var(--rgb-primary-text-color,255,255,255),.07);--safe-top:max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px));--safe-bottom:max(env(safe-area-inset-bottom,0px),var(--safe-area-inset-bottom,0px));--dock-h:64px}
 .cc{container:cc/inline-size;padding:0 0 24px}
 .cc-page{align-items:center;padding:4px 2px 14px}
 .cc-page p{font-size:12.5px}
@@ -639,9 +650,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
   /* compact and standard popups are bottom sheets on a phone: anchored to the bottom edge, safe-area aware */
   .cc-veil{place-items:end stretch}
   .cc-sheet[data-size=compact],.cc-sheet[data-size=standard]{width:100%;max-width:none;border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:env(safe-area-inset-bottom,0px)}
-  .cc-sheet[data-size=full],.cc-sheet[data-size=wide],.cc-sheet[data-size=task]{width:100%;height:100dvh;max-height:100dvh;border-radius:0}
-  .cc-sheet[data-size=wide] .sh,.cc-sheet[data-size=task] .sh{padding-top:calc(12px + var(--safe-top))}
-  .cc-sheet .sh{padding:10px 12px}
+  /* a workspace is as tall as its content, from most of the screen up to all of it below the status bar */
+  .cc-sheet[data-size=wide],.cc-sheet[data-size=task]{width:100%;max-width:none;min-height:min(70dvh,560px);max-height:calc(100dvh - var(--safe-top) - 10px);border-radius:22px 22px 0 0;border-bottom:0}
+  .cc-sheet[data-size=full]{--sh-top:var(--safe-top);width:100%;height:100dvh;max-height:100dvh;border-radius:0}
+  .cc-sheet .sh{padding:10px 10px 6px}
   .cc-sheet .sh-ico{width:40px;height:40px;border-radius:12px}
   .cc-sheet .sh h2{font-size:16.5px}
 }
@@ -651,7 +663,7 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet[data-kind=charge]::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:inherit;background:linear-gradient(180deg,rgba(4,10,14,.18) 0%,rgba(4,10,14,.42) 38%,rgba(4,10,14,.78) 70%,var(--card-background-color) 100%),var(--ct-art,none) 72% 18%/cover no-repeat;pointer-events:none}
 :host([data-scheme=light]) .cc-sheet[data-kind=charge]::before{opacity:.22}
 .cc-sheet[data-kind=charge] .sh-foot,.cc-sheet[data-kind=charge] .sh{background:transparent}
-.ct{position:relative;display:grid;gap:14px;padding:0 6px 2px}
+.ct{position:relative;display:grid;gap:14px;padding:0 0 2px}
 .ct-gauge{display:grid;place-items:center;padding:4px 0 0}
 .sr{position:relative;width:min(300px,78vw);aspect-ratio:1}
 .sr svg{display:block;width:100%;height:100%}
@@ -671,6 +683,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .rng.ct-rng::-webkit-slider-runnable-track{height:8px;background:linear-gradient(90deg,rgb(var(--pc-charge)) var(--p),rgba(var(--rgb-primary-text-color,255,255,255),.12) var(--p))}
 .rng.ct-rng::-webkit-slider-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45),0 2px 8px rgba(0,0,0,.4)}
 .rng.ct-rng::-moz-range-progress{background:rgb(var(--pc-charge))}
+.rng.ct-rng[data-off="true"]::-webkit-slider-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px rgba(var(--rgb-primary-text-color,255,255,255),.4),0 2px 8px rgba(0,0,0,.4)}
+.rng.ct-rng[data-off="true"]::-moz-range-thumb{background:var(--card-background-color);box-shadow:0 0 0 3px rgba(var(--rgb-primary-text-color,255,255,255),.4)}
 .rng.ct-rng::-moz-range-thumb{background:#fff;border:0;box-shadow:0 0 0 4px rgba(var(--pc-charge),.45)}
 .ct-presets{padding:5px;gap:5px;border-radius:16px}
 .ct-presets button{min-height:46px;border-radius:12px;font-size:15px;font-weight:650}
@@ -753,7 +767,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cmf-lv{display:flex;gap:4px;height:6px}
 .cmf-lv i{width:6px;height:6px;border-radius:50%;background:rgba(var(--rgb-primary-text-color,255,255,255),.22)}
 .cmf-lv i.f{background:rgb(var(--c))}
-.se-on .ccsw{justify-self:end}
+.se-en{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 14px 10px 12px;border-radius:16px;border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--secondary-text-color)}
+.se-en>ha-icon{--mdc-icon-size:22px;flex:none}.se-et{display:grid;gap:1px;flex:1;min-width:0}.se-et strong{font-size:15px;font-weight:700;color:var(--primary-text-color);overflow-wrap:anywhere}.se-et small{font-size:12.5px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.se-en .ccsw{flex:none;align-self:center}
+.se-en[data-on=true]{border-color:color-mix(in srgb,rgb(var(--ds-ac,52,211,153)) 45%,transparent);background:color-mix(in srgb,rgb(var(--ds-ac,52,211,153)) 10%,transparent)}.se-en[data-on=true]>ha-icon{color:rgb(var(--ds-ac,52,211,153))}
 .se-warn{display:flex;align-items:center;gap:8px;color:rgb(var(--ds-warn,250,204,21))}
 .se-warn ha-icon{--mdc-icon-size:18px}
 @media(max-width:700px){
@@ -791,6 +808,9 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .nr-time2{font-size:20px;font-weight:720;letter-spacing:-.01em;line-height:1.15;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
 .nr-time2.nr-clock{font-size:26px;letter-spacing:-.02em}
 .nr-time2.nr-say{flex:1 1 60%;font-size:17px;font-weight:650;line-height:1.35;letter-spacing:0;color:var(--secondary-text-color)}
+.nr2-int{display:grid;justify-items:end;gap:1px;min-width:0;text-align:right}.nr2-int strong{display:inline-flex;align-items:center;gap:5px;font-size:14px;font-weight:700;color:rgb(var(--ds-ac,52,211,153))}.nr2-int strong ha-icon{--mdc-icon-size:16px}.nr2-int small{font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.nr2-cond{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;font-size:13px;font-weight:600;min-width:0}.nr2-cond span{display:inline-flex;align-items:center;gap:6px;min-width:0}.nr2-cond ha-icon{--mdc-icon-size:17px}.nr2-cond .h ha-icon{color:rgb(var(--pc-heat))}.nr2-cond .k ha-icon{color:rgb(var(--pc-climate))}
+.w-pre[data-master=off] .nr2-int strong{color:var(--secondary-text-color)}
 .nr-sub{margin:0;min-height:16px;font-size:12px;line-height:16px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .sq-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
 .sq{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--cc-line);background:var(--cc-soft)}
@@ -989,14 +1009,8 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-sheet[data-kind=maintenance][data-editor] .sh-body{display:flex;flex-direction:column;padding-bottom:0}.cc-sheet[data-kind=maintenance][data-editor] .canon{display:flex!important;flex-direction:column;flex:1 0 auto}
 .sh-foot{display:flex;gap:10px;flex:none;padding:12px 14px calc(12px + var(--safe-bottom));border-top:1px solid var(--divider-color);background:var(--card-background-color)}
 .sh-foot .btn1,.sh-foot .btn2:not(.icon-btn){flex:1}
-.btn1,.btn2{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:48px;padding:10px 16px;border-radius:14px;font:inherit;font-size:14px;font-weight:700}
-.btn1{border:0;background:var(--cc-ac);color:var(--cc-ink)}
-.btn1:disabled{opacity:.45;cursor:default}
 .btn1.sm{min-height:42px;padding:8px 14px;font-size:13px;border-radius:12px}
-.btn1 ha-icon,.btn2 ha-icon{--mdc-icon-size:19px}
-.btn2{border:1px solid var(--cc-line);background:var(--cc-soft);color:var(--primary-text-color)}
 .btn2.icon-btn{width:48px;padding:0;flex:none}
-.btn2.danger{color:rgb(var(--ds-bad,248,113,113));border-color:rgba(var(--ds-bad,248,113,113),.35)}
 .ed-card{display:grid;gap:12px;padding:16px;border-radius:18px;border:1px solid var(--cc-line);background:var(--card-background-color);min-width:0}
 .ed-hero{background:linear-gradient(165deg,rgba(var(--cc-ac-rgb),.09),rgba(var(--cc-ac-rgb),0) 55%),var(--card-background-color)}
 .ed-card h4{margin:0;font-size:15px;font-weight:700}
@@ -1102,9 +1116,16 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 @container cc (max-width:359px){.ag-qa .qa span{font-size:9.5px;letter-spacing:-.01em}}
 .st-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .st-search{display:flex;align-items:center;gap:8px;flex:0 1 320px;min-width:0;min-height:42px;padding:0 12px;border:1px solid var(--cc-line);border-radius:12px;background:var(--cc-soft)}
-.st-search:focus-within{border-color:rgba(var(--cc-ac-rgb),.6)}
+.st-search:focus-within{outline:2px solid var(--cc-ac);outline-offset:2px}
 .st-search ha-icon{--mdc-icon-size:18px;color:var(--secondary-text-color);flex:none}
-.st-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--primary-text-color);font:inherit;font-size:14px;outline:none;padding:10px 0}
+.st-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--primary-text-color);font:inherit;font-size:16px;outline:none;padding:10px 0;-webkit-appearance:none;appearance:none;border-radius:0}
+.st-search input:focus,.st-search input:focus-visible{outline:0;box-shadow:none}
+.st-search input::-webkit-search-cancel-button,.st-search input::-webkit-search-decoration{-webkit-appearance:none;display:none}
+.st-clear{flex:none;display:grid;place-items:center;width:30px;height:30px;margin:0 -6px 0 0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--secondary-text-color);cursor:pointer}
+.st-clear:focus-visible{outline:0}
+.st-clear[hidden]{display:none}.st-clear ha-icon{--mdc-icon-size:18px}
+.st-count{margin:2px 4px 8px;font-size:12px;color:var(--secondary-text-color)}
+.cat-path{display:block;margin-top:2px;font-size:11px;color:var(--secondary-text-color);opacity:.85;overflow-wrap:anywhere}
 .st-empty{display:grid;justify-items:center;gap:6px;padding:28px 12px;text-align:center;color:var(--secondary-text-color)}
 .st-empty ha-icon{--mdc-icon-size:28px}.st-empty p{margin:0}
 @container cc (max-width:999px){.cat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1124,6 +1145,10 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .w-notify{grid-column:1/-1}
 .w-loc{grid-column:1/-1}
 .w-loc .loc-line{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.loc-gear{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--secondary-text-color);cursor:pointer}
+.loc-gear:hover,.loc-gear:focus-visible{color:var(--cc-ac);background:rgba(var(--cc-ac-rgb),.12)}
+.loc-gear ha-icon{--mdc-icon-size:20px}
+.cc-sheet .sh .x.loc-gear{width:40px;height:40px;border:1px solid var(--divider-color);border-radius:11px;color:var(--primary-text-color)}
 .w-loc .loc-line:focus-visible{outline:2px solid rgb(var(--cc-ac-rgb));outline-offset:3px;border-radius:12px}
 .w-loc .loc-line .zico{display:grid;place-items:center;flex:none;width:36px;height:36px;min-height:0;border-radius:12px;background:rgba(var(--cc-ac-rgb),.16);color:rgb(var(--cc-ac-rgb))}
 .w-loc .loc-line .zico ha-icon{--mdc-icon-size:20px}
@@ -1287,6 +1312,28 @@ button.en-row:hover,button.en-row:focus-visible{border-color:rgba(var(--cc-ac-rg
 .cc-editing .cc-grid{touch-action:pan-y;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .cc-grid[data-editing-drag]{cursor:grabbing}
 @media(prefers-reduced-motion:reduce){.cc-drag-ghost{transition:none;box-shadow:0 1px 2px rgba(0,0,0,.14)}}
+/* Round 4B: unified chart styling (tokens from source/companion-shared.css). */
+.chart text{font-variant-numeric:tabular-nums}
+.chart .c-lab{fill:var(--secondary-text-color);font-size:var(--chart-axis-size,10px);letter-spacing:.01em}
+.chart .c-unit{font-size:var(--chart-axis-size,10px);font-weight:600;letter-spacing:.02em;opacity:.9}
+.chart .c-grid{stroke:var(--divider-color);stroke-width:1;stroke-dasharray:var(--chart-grid-dash,3 4);opacity:var(--chart-grid-opacity,.55)}
+.chart .c-base{stroke-dasharray:none;opacity:.85}
+.chart .c-peak{font-size:11px;font-weight:650;fill:var(--primary-text-color)}
+.legend{font-size:11px;gap:4px 10px}
+.legend i{border-radius:2px;width:8px;height:8px;margin-right:4px}
+.en-key{font-size:11px;gap:4px 10px}
+.en-key i{width:8px;height:8px;border-radius:2px}
+.c-tip{display:block;width:fit-content;max-width:100%;min-height:0;margin:6px auto 0;padding:var(--chart-tip-pad,5px 10px);border:1px solid var(--ds-line,var(--divider-color));border-radius:var(--chart-tip-r,10px);background:var(--ds-card,var(--card-background-color));font-size:var(--chart-tip-size,11.5px);line-height:1.4;color:var(--primary-text-color);text-align:center;font-variant-numeric:tabular-nums;box-sizing:border-box;overflow-wrap:anywhere}
+.c-tip:empty{display:none}
+.chart .c-bar[data-sel=true] path{stroke:var(--primary-text-color);stroke-width:1.5}
+.chart .c-bar:focus-visible{outline:2px solid var(--primary-text-color);outline-offset:2px;border-radius:6px}
+.chart .c-bar:focus-visible path{stroke:var(--primary-text-color);stroke-width:1.5}
+.empty,.en-empty,.cc-chart-empty{padding:26px 14px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:14px;background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 55%,transparent);font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--secondary-text-color));text-align:center}
+.en-empty{display:grid;place-items:center;gap:8px}
+.en-empty>ha-icon{--mdc-icon-size:24px}
+.en-empty strong{font-size:14px;color:var(--primary-text-color)}
+.en-empty span{font-size:12.5px;line-height:1.45}
+.cc-chart-empty .cc-chart-heading{font-size:13px;font-weight:600;color:var(--primary-text-color);margin-bottom:4px}
 
 `;
 
@@ -1299,7 +1346,8 @@ const lightInk = css => css.replace(COLOURED_TEXT, "color:color-mix(in srgb,$1 4
 const sheetLoaderCss = () => (window.__DEEPAL_COMPANION_UI?.loaderCss || "") + ".ldr.dc-loader.dc-loader{gap:8px;min-height:96px;padding:16px;box-sizing:border-box;font-size:12.5px}.dc-loader.dc-loader .dc-loader-ring{width:32px;height:32px}.dc-loader.dc-loader .dc-loader-ring .i,.dc-loader.dc-loader .dc-loader-initials{display:none}";
 
 /* The notification activity inside a Health report: the same rows, drawn flat (no card, no frame, no dark surface) with one separator per entry. */
-const HZ_FLAT_ACTIVITY = ".design-history,.design-history .activity-list{background:transparent!important;border:0!important;box-shadow:none!important}.design-history .activity-list{display:block!important}"
+const HZ_FLAT_ACTIVITY = ".design-history{--design-bad:var(--ds-bad-sp);--design-warn:var(--ds-warn-sp);--design-info:var(--ds-info-sp)}" /* the activity's status tones: only the vehicle card defines them, this report takes the panel's */
+  + ".design-history,.design-history .activity-list{background:transparent!important;border:0!important;box-shadow:none!important}.design-history .activity-list{display:block!important}"
   + ".design-history .activity-heading{margin:4px 0 4px!important}.design-history .activity-alert{background:transparent!important;border:0!important;border-top:1px solid var(--divider-color,rgba(127,127,127,.25))!important;border-radius:0!important;box-shadow:none!important;padding:10px 0 8px 12px!important}"
   + ".design-history .activity-alert::before{top:10px!important;bottom:8px!important}.design-history .activity-icon{background:transparent!important;width:28px!important;height:28px!important}.design-history .activity-alert{grid-template-columns:28px minmax(0,1fr) 36px!important}.design-history .activity-confirm{background:transparent!important}";
 /* Card & Appearance Studio, inside the sheet's canonical root (panel stylesheet): editor beside a sticky preview when
@@ -1392,10 +1440,13 @@ class ControlCenter extends HTMLElement {
     this.style.setProperty("--ds-ac", this.accent());
     const ink = this.UI?.accent?.(String(this.page?.config?.accent_color || "green"), this.dark()).ink; if (ink) this.style.setProperty("--ds-ac-ink", ink);
   }
+  /* Popup margins: the selected card profile's popup_padding (none | half | normal, the same values as the card). */
+  popupPadding() { const value = this.page?.config?.popup_padding; return value === "none" || value === "half" || value === "normal" ? value : "none"; }
+  applyPopupPadding() { const sheet = this.shadowRoot?.querySelector(".cc-sheet"); if (sheet) sheet.dataset.ppad = this.popupPadding(); }
   ink(css) { return this.dark() ? css : lightInk(css); }
   paintStyle() {
     const style = this.shadowRoot.querySelector("style[data-cc-style]"), dark = this.dark();
-    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = this.ink(STYLE + CLIMATE_CSS); }
+    if (style && this.styleInk !== dark) { this.styleInk = dark; style.textContent = (this.UI?.controlsCss || "") + this.ink(STYLE + CLIMATE_CSS + INTELLIGENT_CSS) + (this.UI?.popupCss || ""); }
   }
   build() {
     if (this.built || this.destroyed || !this.page) return;
@@ -1474,7 +1525,7 @@ class ControlCenter extends HTMLElement {
     if (route.view === "settings") { this.go("settings"); return; }
     /* the plain address (Back from a workspace, or an unknown link) closes a workspace that holds no unsaved work and shows the Overview */
     if (!route.kind) { if (this.sheetOpen && !this.sheetHandle?.dirty && !this.sheetHandle?.busy) this.closeSheet(false, false, true); if (!this.sheetOpen) this.go("overview"); return; }
-    const settingsKind = ["card", "tariffs", "charger-setup", "alerts", "quiet", "comfort", "protection", "data", "schedules"].includes(route.kind);
+    const settingsKind = ["card", "location-setup", "alerts-rules", "alerts-delivery", "tariffs", "charger-setup", "alerts", "quiet", "comfort", "protection", "data", "schedules"].includes(route.kind);
     if (settingsKind) this.go("settings");
     Promise.resolve(this.open(route.kind)).catch(error => this.page.status?.(error?.message || String(error), "error"));
   }
@@ -1688,17 +1739,32 @@ class ControlCenter extends HTMLElement {
      A value only falls back to Intl when that formatter is unavailable or gives nothing, so a date is never blank and
      never an orphan separator. */
   fmt() { try { return this.page?.sessionFormat?.(); } catch (_) { return null; } }
+  /* Last-resort formatter only when the shared formatter is unavailable: it still follows the Home Assistant date/time/
+     language choices and resolves the server/local display zone instead of passing a choice as a zone name. */
   intl(kind, ms) {
-    const locale = this.hass?.locale?.language || this.hass?.language || undefined;
+    const l = this.hass?.locale || {}, lang = l.language || this.hass?.language || "en";
     const zone = this.UI?.displayZone ? this.UI.displayZone(this.hass) : (this.hass?.config?.time_zone || undefined); /* never the raw "server"/"local" choice */
-    const options = kind === "date" ? { day: "2-digit", month: "2-digit", year: "numeric" } : { hour: "2-digit", minute: "2-digit" };
-    try { return new Intl.DateTimeFormat(locale, { ...options, ...(zone ? { timeZone: zone } : {}) }).format(new Date(ms)); }
-    catch (_) { return ""; }
+    const z = zone ? { timeZone: zone } : {};
+    try {
+      if (kind === "date") {
+        const df = l.date_format || "language", loc = df === "system" ? undefined : lang;
+        const f = new Intl.DateTimeFormat(loc, { day: "2-digit", month: "2-digit", year: "numeric", ...z });
+        if (df === "DMY" || df === "MDY" || df === "YMD") {
+          const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+          return df === "DMY" ? `${p.day}/${p.month}/${p.year}` : df === "MDY" ? `${p.month}/${p.day}/${p.year}` : `${p.year}/${p.month}/${p.day}`;
+        }
+        return f.format(new Date(ms));
+      }
+      const tf = l.time_format || "language", loc = tf === "system" ? undefined : lang;
+      const o = { hour: tf === "12" ? "numeric" : "2-digit", minute: "2-digit" };
+      if (tf === "12") o.hourCycle = "h12"; else if (tf === "24") o.hourCycle = "h23";
+      return new Intl.DateTimeFormat(loc, { ...o, ...z }).format(new Date(ms));
+    } catch (_) { return ""; }
   }
   /* The time of day in the Home Assistant display settings (the user's 12/24-hour choice), never a fixed pattern. */
   clock(ms) {
     const value = Number(ms);
-    if (!Number.isFinite(value) || value <= 0) return this.intl("time", value);
+    if (!Number.isFinite(value) || value <= 0) return "";
     try { const format = this.fmt(); const out = format?.time?.format ? format.time.format(new Date(value)) : ""; if (out) return out; } catch (_) { /* the formatter is not ready */ }
     return this.intl("time", value);
   }
@@ -1724,23 +1790,30 @@ class ControlCenter extends HTMLElement {
   when(ms, extra) {
     return [this.dateTime(ms), this.timeText(ms), extra].filter(Boolean).join(" · ");
   }
-  dateOnly(iso) { const out = this.UI?.dateOnly?.(iso, this.hass) || this.fmt()?.dateOnly?.(iso); return out || (iso ? String(iso) : "–"); }
+  dateOnly(iso) { const out = this.UI?.dateOnly?.(iso, this.hass) || this.fmt()?.dateOnly?.(iso); return out || "–"; }
+  /* A stored HH:MM plan/quiet time in the Home Assistant time format (12/24 h, language). Inputs keep HH:MM. */
+  clockValue(value) {
+    const raw = String(value ?? ""); if (!/^\d{1,2}:\d{2}/.test(raw)) return value || "";
+    try { const F = this.UI?.format?.(this.hass); return F?.clock?.(raw) || raw; } catch (_) { return raw; }
+  }
   /* The analysed period: this month or the last 30 days on the Overview; in the Energy sheet also a calendar week or a
      month, stepped back and forward with periodOffset (0 = the current one, never the future). */
   /* ---------- the shared custom date range ---------- */
   DR() { return window.__DEEPAL_COMPANION_DATE_RANGE; }
   drReady() {
     if (window.__DEEPAL_COMPANION_DATE_RANGE) return Promise.resolve();
-    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.2&rev=20261213-02").catch(() => null);
+    this.drLoad = this.drLoad || import("./date-range.js?v=2.1.3&rev=20261219-02").catch(() => null);
     return this.drLoad;
   }
   vehicleKey() { return this.page?.selected?.vehicle_id || "default"; }
   /* the applied custom window: while the calendar is open the view keeps what it shows until Apply */
   customRange() { return this.custom && !this.drOpen ? this.custom : null; }
   rangeText(from, to) {
-    const DR = this.DR(), lang = this.hass?.locale?.language || "en";
-    if (!DR) return from + " – " + to;
-    return DR.label(from, to, lang, this.fmt()?.timeZone, String(from).slice(0, 4) !== String(to).slice(0, 4));
+    const DR = this.DR(), lang = this.hass?.locale?.language || "en", F = this.UI?.format?.(this.hass) || null;
+    const cross = String(from).slice(0, 4) !== String(to).slice(0, 4);
+    if (DR) { const out = DR.label(from, to, lang, this.fmt()?.timeZone, cross, F); if (out) return out; }
+    const a = F?.dateLabel?.(from, { month: "short", year: cross }), b = F?.dateLabel?.(to, { month: "short", year: cross });
+    return a && b ? (from === to ? a : a + " – " + b) : "–";
   }
   ensureDrStyle() {
     const DR = this.DR();
@@ -1757,7 +1830,7 @@ class ControlCenter extends HTMLElement {
     this.ensureDrStyle();
     this.drEditor?.destroy();
     this.drEditor = DR.editor(host, {
-      t: (key, ...args) => this.t(key, ...args), lang: this.hass?.locale?.language || "en", tz: this.fmt()?.timeZone,
+      t: (key, ...args) => this.t(key, ...args), lang: this.hass?.locale?.language || "en", tz: this.fmt()?.timeZone, fmt: this.UI?.format?.(this.hass),
       from: (this.custom || this.lastCustom[this.drSource])?.from || "", to: (this.custom || this.lastCustom[this.drSource])?.to || "",
       onCancel: () => { this.drOpen = false; this.drEditor = null; this.drSource === "history" ? this.paintEnergy() : this.paint(); },
       onApply: async (from, to) => {
@@ -1786,8 +1859,8 @@ class ControlCenter extends HTMLElement {
   async applyRange() {
     const state = this.energy;
     if (state) { state.rows = []; state.all = null; state.next = null; state.more = false; state.loading = true; state.day = null; this.paintEnergy(); }
-    this.paint();
-    await this.load({ silent: true });
+    if (!state) this.paint();
+    await this.load({ silent: true, period: !!state });
     if (this.energy) await this.loadSessions();
   }
   async saveRangePreference(workspace, choice) {
@@ -1815,8 +1888,9 @@ class ControlCenter extends HTMLElement {
     if (pick && pick.mode === "custom" && typeof pick.from === "string" && typeof pick.to === "string") {
       try {
         const w = await DR.resolve(this.hass, pick.from, pick.to);
+        if (this.choiceSeq !== seq || this.destroyed) return false;
         this.custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days, label: this.rangeText(w.from, w.to) };
-      } catch (_) { this.custom = null; }
+      } catch (_) { if (this.choiceSeq !== seq) return false; this.custom = null; }
     } else if (pick && ["month", "d30", "week"].includes(pick.mode)) { this.custom = null; this.period = pick.mode; }
     return before !== JSON.stringify([this.period, this.periodOffset, this.custom && [this.custom.from, this.custom.to]]);
   }
@@ -1867,9 +1941,12 @@ class ControlCenter extends HTMLElement {
     if (!this.page?.selected?.vehicle_id || this.destroyed || this.embedded) return;
     /* the saved choice of Energy Insights, once: a preset or the last valid custom range */
     if (!this.prefLoaded) { this.prefLoaded = true; await this.restorePreference("insights"); }
-    const mine = this.generation = (this.generation || 0) + 1;
+    /* options.period: only the figures of the chosen period (the Energy workspace changed it); everything else is current */
+    const full = !options.period, PERIOD = ["charging", "fuel", "expenses"];
+    const mine = full ? this.generation = (this.generation || 0) + 1 : this.generation, period = this.periodGen = (this.periodGen || 0) + 1;
+    const late = key => this.destroyed || (key && PERIOD.includes(key) ? period !== this.periodGen : mine !== this.generation);
     const range = this.periodRange();
-    this.loading = true;
+    if (full) this.loading = true;
     if (!options.silent) this.paint();
     const jobs = {
       health: () => this.page.healthRequest && !options.fresh ? this.page.healthRequest(this.owner()) : this.req("health_get", {}),
@@ -1885,18 +1962,18 @@ class ControlCenter extends HTMLElement {
       /* the recorded expenses of the same period, computed by the backend (electricity, fuel, total, daily amounts, average prices) */
       expenses: () => this.req("expenses_get", { start_time: range.start_time, end_time: range.end_time }),
     };
-    await Promise.all(Object.entries(jobs).map(async ([key, run]) => {
+    await Promise.all(Object.entries(jobs).filter(([key]) => full || PERIOD.includes(key)).map(async ([key, run]) => {
       try {
         const value = await run();
-        if (mine !== this.generation || this.destroyed) return;
+        if (late(key)) return;
         this.data[key] = value; delete this.errors[key];
       } catch (error) {
-        if (mine !== this.generation || this.destroyed) return;
+        if (late(key)) return;
         this.errors[key] = error?.message || String(error);
       }
     }));
-    if (mine !== this.generation || this.destroyed) return;
-    this.loading = false;
+    if (full ? late() : late("charging")) return;
+    if (full) this.loading = false;
     this.paint();
     /* an open Energy workspace reads the same snapshot: it must never keep the previous period's figures */
     if (this.energy) this.paintEnergy();
@@ -1955,6 +2032,7 @@ class ControlCenter extends HTMLElement {
       get busy() { return !!(cc.editor?.busy || cc.sheetHandle?.busy); },
       get dirty() { const ed = cc.editor; return !!(ed && ((ed.draft && ed.start !== undefined && JSON.stringify(ed.draft) !== JSON.stringify(ed.start)) || ed.kind === "schedule-edit" || (ed.kind === "charge" && ed.target !== ed.start) || ed.kind === "protection")) || !!cc.sheetHandle?.dirty; },
       flush: async () => {},
+      applyPopupPadding: () => cc.applyPopupPadding(),
       refresh: () => this.refresh(),
       destroy: () => this.destroy(),
     };
@@ -1980,9 +2058,13 @@ class ControlCenter extends HTMLElement {
     if (id !== "location") return true;
     return !!this.hass && !!this.UI?.location?.enabled?.(this.page?.config);
   }
+  /* The compact settings gear of the location surfaces: it opens the one canonical editor (open:location-setup). */
+  locationGear() {
+    return '<button type="button" class="loc-gear" data-act="open:location-setup" aria-label="' + escape(this.t("Location settings")) + '" title="' + escape(this.t("Location settings")) + '">' + this.icon("mdi:cog-outline") + '</button>';
+  }
   /* The vehicle's zone at a glance, on the card's own model: same zone name, same zone icon, same window. */
   locationMarkup() {
-    const head = this.head("mdi:map-marker-radius", this.t("Vehicle location"), this.t("From your Home Assistant zones"));
+    const head = this.head("mdi:map-marker-radius", this.t("Vehicle location"), this.t("From your Home Assistant zones"), this.locationGear());
     const model = this.UI?.location, hass = this.hass, config = this.page?.config;
     if (!model || !hass || !config) return '<section class="w w-loc">' + head + '<div class="sk" style="height:52px"></div></section>';
     const read = model.read(hass, config), view = model.view(read);
@@ -2085,7 +2167,8 @@ class ControlCenter extends HTMLElement {
     else {
       const times = plan.times || {}, view = plan.plan || null, on = view ? view.enabled === true : plan.switch === "on", start = view ? view.start : times.start;
       /* The backend's own reading of the plan: Until full is a plan with a start and no end, shown as such (never an invented end time). */
-      const text = !on || !start ? this.t("Off") : view && view.until_full === true ? this.t("Charging from {0} until full", start) : view && !view.end ? this.t("From {0}", start) : this.t("Daily {0}", start + ((view ? view.end : times.end) ? "–" + (view ? view.end : times.end) : ""));
+      const end = view ? view.end : times.end, startShown = this.clockValue(start), endShown = end ? this.clockValue(end) : "";
+      const text = !on || !start ? this.t("Off") : view && view.until_full === true ? this.t("Charging from {0} until full", startShown) : view && !view.end ? this.t("From {0}", startShown) : this.t("Daily {0}", startShown + (endShown ? "–" + endShown : ""));
       items.push(item("plan", "mdi:clock-outline", this.t("Charge plan"), text, plan.pending ? this.t("Waiting for the car") : plan.mismatch ? this.t("Differs") : "", "open:plan", plan.mismatch ? "warn" : on ? "charge" : ""));
     }
     /* service */
@@ -2267,7 +2350,7 @@ class ControlCenter extends HTMLElement {
     const axis = this.periodBins(range), days = this.bucketDays(this.dailyExpenses(range), axis), count = d => fuel ? d.nFuel : d.nElec, amount = d => fuel ? d.fuel : d.elec, unknown = d => fuel ? d.unknownFuel : d.unknownElec;
     if (!days.some(d => count(d))) return '<div class="empty">' + this.icon(fuel ? "mdi:gas-station-outline" : "mdi:ev-station") + '<span>' + escape(this.t(fuel ? "No refuelling in this period" : "No charges in this period")) + '</span></div>';
     if (!days.some(d => amount(d) > 0 || unknown(d))) return '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>';
-    const colour = fuel ? "var(--c-paid)" : "rgb(var(--pc-charge))", label = this.t(fuel ? "Fuel" : "Electricity");
+    const colour = fuel ? "var(--c-paid)" : "var(--chart-accent, rgb(var(--pc-charge)))", label = this.t(fuel ? "Fuel" : "Electricity");
     return this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: amount(d), flag: unknown(d) > 0, peak: amount(d) > 0 ? this.approx(!fuel && d.estimated, this.money(amount(d), cur)) : "", parts: [[amount(d), colour]],
       tip: this.dateTime(d.s) + (count(d) ? " · " + label + " " + this.approx(!fuel && d.estimated, this.money(amount(d), cur)) + (unknown(d) ? " · " + (fuel ? this.t("{0} not priced", unknown(d)) : this.t("Not priced")) : "") : " · " + this.t(fuel ? "No refuelling" : "No charges")) })), cur, { money: true });
   }
@@ -2289,7 +2372,7 @@ class ControlCenter extends HTMLElement {
        with an explicit note; delivered energy is never substituted (it has its own tab) and kWh never share an axis with money. */
     const none = !days.some(d => d.elec + d.fuel > 0 || d.unknown) ? '<p class="note cmb-alt">' + escape(this.t("No recorded expenses")) + '</p>' : "";
     return none + this.barChart(days.map(d => ({ s: d.s, label: this.binLabel(d.s, axis), value: d.elec + d.fuel, flag: d.unknown > 0, peak: d.elec + d.fuel > 0 ? this.approx(d.estimated, this.money(d.elec + d.fuel, cur)) : "",
-      parts: [[d.elec, "rgb(var(--pc-charge))"], [d.fuel, "var(--c-paid)"]],
+      parts: [[d.elec, "var(--chart-accent, rgb(var(--pc-charge)))"], [d.fuel, "var(--c-paid)"]],
       tip: this.dateTime(d.s) + (d.n ? " · " + this.t("Electricity") + " " + this.approx(d.estimated, this.money(d.elec, cur)) + (d.unknownElec ? " · " + this.t("Not priced") : "") + " · " + this.t("Fuel") + " " + this.money(d.fuel, cur) + (d.unknownFuel ? " · " + this.t("{0} not priced", d.unknownFuel) : "") : " · " + this.t("No charges or refuelling")) })), cur, { money: true });
   }
   /* compact: the Overview widget's chart is shorter (the shared desktop row stays compact); the Energy workspace keeps its full height. */
@@ -2397,7 +2480,8 @@ class ControlCenter extends HTMLElement {
   /* the x label of a bucket: its day, or only the month on a monthly axis */
   binLabel(ms, axis) {
     if (axis?.unit !== "month") return this.shortDay(ms);
-    try { return new Intl.DateTimeFormat(this.hass?.locale?.language || undefined, { month: "short", ...(this.UI?.displayZone ? { timeZone: this.UI.displayZone(this.hass) } : {}) }).format(new Date(ms)); } catch (_) { return this.shortDay(ms); }
+    try { const out = this.UI?.format?.(this.hass)?.monthShort?.(ms); if (out) return out; } catch (_) { /* fall through */ }
+    return this.shortDay(ms);
   }
   shortDay(ms) {
     let out = "";
@@ -2519,19 +2603,25 @@ class ControlCenter extends HTMLElement {
     const busy = this.saving.precondition || !this.admin();
     /* Next Run: one compact surface whose height does not change between the ordinary states. */
     let runMain = "", runSub = "", runSay = false;
-    if (active) { runMain = this.t("Running"); runSub = this.t("Climate active") + (schedule ? " · " + (schedule.name || "") : ""); }
+    const mark = schedule ? intelligentMark(schedule, { master, t: (k, ...a) => this.t(k, ...a) }) : "", nameHtml = schedule ? escape(schedule.name || "") + mark : "";
+    if (active) { runMain = this.t("Running"); runSub = [escape(this.t("Climate active")), nameHtml].filter(Boolean).join(" · "); }
     else if (blocked) { runMain = this.t("START blocked"); runSub = ""; }
     else if (!idle) { runMain = this.t(state.label); runSub = ""; }
     else if (!master) { runMain = this.t("Scheduling paused"); runSub = ""; }
-    else if (runMs && schedule) { runMain = this.clock(runMs); runSub = [this.dayLabel(runMs), schedule.name, this.t(schedule.mode === "ready_by" ? "Ready by" : "Start")].filter(Boolean).join(" · "); }
+    else if (runMs && schedule) { runMain = this.clock(runMs); runSub = [escape(this.dayLabel(runMs)), nameHtml, escape(this.t(schedule.mode === "ready_by" ? "Ready by" : "Start"))].filter(Boolean).join(" · "); }
     else if (!schedules.length) { runMain = this.t("No schedules yet."); runSay = true; }
     else if (!enabled.length) { runMain = this.t("No schedule is enabled."); runSay = true; }
     else { runMain = this.t("No upcoming run"); runSay = true; }
     const isClock = master && !active && idle && !!runMs && !!schedule;
+    /* An intelligent next run: the strategy and target beside the time and only the conditions that apply. This describes the
+       schedule; it never says that the climate is running. */
+    const intel = isClock && schedule.intelligent?.enabled ? schedule.intelligent : null, deg = value => this.n(value, Number.isInteger(value) ? 0 : 1) + "°";
+    const intelConds = intel ? '<div class="nr2-cond">' + (intel.strategy !== "cool" ? '<span class="h">' + this.icon("mdi:white-balance-sunny") + escape(this.t("Below {0}", deg(intel.heat_below))) + '</span>' : "") + (intel.strategy !== "heat" ? '<span class="k">' + this.icon("mdi:snowflake") + escape(this.t("Above {0}", deg(intel.cool_above))) + '</span>' : "") + '</div>' : "";
     const run = '<div class="nr2" data-next-run="' + (runMs || "") + '" data-tone="' + badgeTone + '">'
       + '<div class="nr2-top"><span class="nr-k">' + escape(this.t("Next run")) + '</span><span class="chip" data-tone="' + badgeTone + '">' + escape(badge) + '</span></div>'
       + '<div class="nr2-main"><b class="nr-time2' + (isClock ? ' nr-clock' : runSay ? ' nr-say' : '') + '">' + escape(runMain) + '</b></div>'
-      + (runSub ? '<p class="nr-sub">' + escape(runSub) + '</p>' : '<p class="nr-sub"></p>')
+      + intelConds
+      + (runSub ? '<p class="nr-sub">' + runSub + '</p>' : '<p class="nr-sub"></p>')
       + '</div>';
     /* One reusable row: the schedule's own time, then Start or Ready by with its date or weekdays, then its switch. */
     const nowMs = Date.now();
@@ -2539,7 +2629,7 @@ class ControlCenter extends HTMLElement {
       const once = item.repeat === "once", date = once ? (item.date ? this.dateOnly(item.date) : this.t("Once")) : this.recurrence(item);
       const expired = once && !!item.date && Date.parse(item.date + "T23:59:59") < nowMs;
       return '<div class="sq" data-on="' + item.enabled + '"' + (expired ? ' data-expired="true"' : '') + (master ? '' : ' data-inactive="true"') + '>'
-        + '<span class="sq-t"><b class="sq-time">' + escape(item.time || "–") + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), date, expired ? this.t("Expired") : ""].filter(Boolean).join(" · ")) + '</small></span>'
+        + '<span class="sq-t"><b class="sq-time">' + escape(item.time || "–") + intelligentMark(item, { master, t: (k, ...a) => this.t(k, ...a) }) + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), date, expired ? this.t("Expired") : ""].filter(Boolean).join(" · ")) + '</small></span>'
         + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy) + '</div>';
     }).join("");
     /* Battery protection: the configured minimum level as a thin bar, never the current battery reading. */
@@ -2598,24 +2688,28 @@ class ControlCenter extends HTMLElement {
     const arc = (r) => { const a0 = start * Math.PI / 180, a1 = (start + sweep) * Math.PI / 180; return 'M' + (60 + Math.cos(a0) * r).toFixed(2) + ',' + (60 + Math.sin(a0) * r).toFixed(2) + ' A' + r + ',' + r + ' 0 1 1 ' + (60 + Math.cos(a1) * r).toFixed(2) + ',' + (60 + Math.sin(a1) * r).toFixed(2); };
     return '<div class="gauge" style="--gs:' + size + 'px" data-on="' + on + '"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="g-face" cx="60" cy="60" r="36"></circle>'
       + '<path class="g-track" d="' + arc(36.5) + '" pathLength="100"></path><path class="g-arc" d="' + arc(36.5) + '" pathLength="100" stroke-dasharray="' + (on ? value : 0) + ' 100"></path>' + ticks + '</svg>'
-      + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Charge target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured limit") : this.t("No charging target set")) + '</span></div></div>';
+      + '<div class="gauge-centre"><span class="eyebrow">' + escape(this.t("Charge target")) + '</span><b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured target") : this.t("No charging target set")) + '</span></div></div>';
   }
-  /* The canonical range comes from the backend (const.SETTING_CONSTRAINTS through config_get); the local values
-     are only a fallback for an older backend. */
+  /* The canonical Charge Target policy comes from the backend (const.SETTING_CONSTRAINTS through config_get); the
+     built-in copy in ui-tools.js is only the fallback for an older backend. Every rule is read from this one object. */
   targetRange() {
-    const r = this.page?.config?.constraints?.charge_target;
-    return r && Number.isFinite(r.min) && Number.isFinite(r.max) && Number.isFinite(r.step) && r.step > 0
-      ? r : { min: 50, max: 100, step: 5 };
+    const ui = window.__DEEPAL_COMPANION_UI;
+    return ui?.chargeTargetPolicy ? ui.chargeTargetPolicy(this.page?.config?.constraints?.charge_target) : { off: 0, min: 50, max: 100, step: 5, fine_from: 95, fine_step: 1 };
+  }
+  /* Fill of the slider track in percent: the Off stop is empty, the highest target is full. */
+  targetFill(pos, range) {
+    const lo = window.__DEEPAL_COMPANION_UI.chargeTargetOffPos(range);
+    return ((Math.min(range.max, Math.max(lo, pos)) - lo) / (range.max - lo) * 100).toFixed(1);
   }
   chargeTarget() {
     const value = Number(this.page?.config?.charge_target ?? this.data.charger?.target);
     if (!Number.isFinite(value)) return null;
-    /* The stored value as it acts: 0 (off), 1–99 (including a legacy 45/77/97) or 100 (full). New saves use the
+    /* The stored value as it acts: 0 (off), 1–99 (including a legacy 45/77/91) or 100 (full). New saves use the
        canonical range; a legacy limit is shown as it is because the backend still enforces it. */
-    return window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(value) ?? value;
+    return window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(value, this.targetRange()) ?? value;
   }
   chargeTargetLegacy(target) {
-    return !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(target);
+    return !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(target, this.targetRange());
   }
   chargeMarkup() {
     const snapshot = this.data.charger;
@@ -2629,7 +2723,7 @@ class ControlCenter extends HTMLElement {
     const phaseText = { off: this.t("No charger configured"), waiting: this.t("Waiting for the target"), stopped: this.t("Stopped at the target"), paused: this.t("Paused until you plug in again"), would_stop: this.t("Dry run: would have stopped"), failed: this.t("Could not stop the charger"), unavailable: this.t("Charger unavailable"), no_target: this.t("No charging target set"), target_full: this.t("Target is 100%, nothing to stop") }[phase] || this.t("No charger configured");
     const plans = plan?.plans || [];
     const active = plans.filter(item => (plan?.active || []).includes(item.id));
-    const planText = !plan ? "–" : plan.available === false ? this.t("Not reported") : active.length ? active.map(item => (item.start || "?") + "–" + (item.end || (plan.plan?.full_supported ? this.t("Until full") : "?"))).join(", ") : plan.plan?.enabled === true && plan.plan.start ? (plan.plan.until_full === true ? this.t("Charging from {0} until full", plan.plan.start) : plan.plan.end ? plan.plan.start + "–" + plan.plan.end : this.t("From {0}", plan.plan.start)) : this.t("Off");
+    const planText = !plan ? "–" : plan.available === false ? this.t("Not reported") : active.length ? active.map(item => (this.clockValue(item.start) || "?") + "–" + (item.end ? this.clockValue(item.end) : (plan.plan?.full_supported ? this.t("Until full") : "?"))).join(", ") : plan.plan?.enabled === true && plan.plan.start ? (plan.plan.until_full === true ? this.t("Charging from {0} until full", this.clockValue(plan.plan.start)) : plan.plan.end ? this.clockValue(plan.plan.start) + "–" + this.clockValue(plan.plan.end) : this.t("From {0}", this.clockValue(plan.plan.start))) : this.t("Off");
     return '<section class="w w-charge">' + this.head("mdi:power-plug-outline", this.t("Charging Control"), "")
       + this.errorMarkup("charger")
       + '<button type="button" class="gauge-btn" data-act="open:charge"' + (this.admin() ? "" : " disabled") + ' aria-label="' + escape(this.t("Edit target") + ": " + (target ? this.n(target, 0) + "%" : this.t("Off"))) + '">' + this.gaugeMarkup(target, 204) + '</button>'
@@ -2783,7 +2877,7 @@ class ControlCenter extends HTMLElement {
           + '<p class="hz-fn">' + escape(this.t("“Sent” means Home Assistant accepted the alert; it does not confirm that the phone received it. A failed send shows its error below.")) + '</p>'
           + '<button type="button" class="hz-link" data-act="open:alerts">' + this.icon("mdi:help-circle-outline", "lead") + '<span><strong>' + escape(this.t("Why isn’t an alert sending?")) + '</strong><small>' + escape(this.t("Open the alert in the Alert Center and choose “Why isn’t it sending?”")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div><div class="hz-embed"></div>';
         const holder = document.createElement("section"); holder.className = "design-history"; this.healthShadow(box.querySelector(".hz-embed")).append(holder);
-        const { mountActivity } = await import("./notification-activity.js?v=2.1.2&rev=20261213-02");
+        const { mountActivity } = await import("./notification-activity.js?v=2.1.3&rev=20261219-02");
         if (!alive()) return;
         const activity = mountActivity(holder, (op, data) => this.req(op, data), this.UI, (message, error) => this.page.status?.(message, error ? "error" : "success"), () => this.hass);
         activity.set(res.activity || { rows: (res.history || []).slice(0, 5), total: (res.history || []).length, has_more: false, readonly: true });
@@ -2794,9 +2888,9 @@ class ControlCenter extends HTMLElement {
         const c = await this.req("charger_limit_get", {});
         if (!alive()) return;
         const cfg = c.config || {}, test = c.test || {}, last = c.last;
-        if (!cfg.enabled && !cfg.control) { box.innerHTML = '<p class="note">' + escape(this.t("No charger is set up for the charge limit.")) + '</p>' + this.link("open:charger-setup", this.t("Charger setup"), "mdi:arrow-top-right"); return; }
+        if (!cfg.enabled && !cfg.control) { box.innerHTML = '<p class="note">' + escape(this.t("No charger is set up for the Charger limit.")) + '</p>' + this.link("open:charger-setup", this.t("Charger setup"), "mdi:arrow-top-right"); return; }
         const unavailable = c.control?.state === "unavailable" || c.phase === "unavailable";
-        box.innerHTML = '<div class="hz-flat">' + kv([["Charger availability", this.t(String(c.phase || "off").replace(/_/g, " ")), c.failed || unavailable ? (c.failed ? "bad" : "warn") : "ok"], ["Configured limit", Number.isFinite(Number(c.target)) ? this.n(c.target, 0) + "%" : "—"],
+        box.innerHTML = '<div class="hz-flat">' + kv([["Charger availability", this.t(String(c.phase || "off").replace(/_/g, " ")), c.failed || unavailable ? (c.failed ? "bad" : "warn") : "ok"], ["Configured target", Number.isFinite(Number(c.target)) ? this.n(c.target, 0) + "%" : "—"],
           ["Charger", c.device || "—"], ["Stop control availability", c.control?.state ? c.control.state : "—", unavailable ? "warn" : c.control?.state ? "ok" : ""],
           ["Holding the charger", c.engaged ? this.t("Yes") : this.t("No")],
           c.failed ? ["Last failure", c.failed_reason || this.t("Failed"), "bad"] : null,
@@ -2810,7 +2904,7 @@ class ControlCenter extends HTMLElement {
       if (area === "climate") {
         box.innerHTML = '<div class="hz-embed"></div>';
         const inner = document.createElement("div"); this.healthShadow(box.querySelector(".hz-embed")).append(inner);
-        const module = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02");
+        const module = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02");
         if (!alive()) return;
         const UI = this.UI, handle = box.__handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "diagnostics", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
         (this.healthHandles ||= []).push(handle);
@@ -2920,7 +3014,7 @@ class ControlCenter extends HTMLElement {
     const rows = data.rows || [];
     const bySession = new Map();
     for (const row of rows) if (row.session) { if (!bySession.has(row.session)) bySession.set(row.session, []); bySession.get(row.session).push(row); }
-    const t = (key, ...args) => this.t(key, ...args), format = { hm: ms => this.timeText(ms) };
+    const t = (key, ...args) => this.t(key, ...args), F = window.__DEEPAL_COMPANION_UI.format(this.hass), format = { hm: ms => this.timeText(ms), numberLocale: F.numberLocale, num: (v, d, min) => F.num(v, d, min), money: (v, c) => { const code = String(c || this.currency() || ""); try { return new Intl.NumberFormat(F.numberLocale, { style: "currency", currency: code }).format(v); } catch (_) { return new Intl.NumberFormat(F.numberLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v) + (code ? " " + code : ""); } } };
     const groups = [], seen = new Set();
     for (const row of rows) {
       if (row.session) {
@@ -3025,25 +3119,28 @@ class ControlCenter extends HTMLElement {
     const pre = this.data.precondition?.config?.battery;
     const categories = [
       ["card", "mdi:card-text-outline", "Card & appearance", "Layout, controls and preview", "open:card", ""],
+      ["location-setup", "mdi:map-marker-radius", "Vehicle location", "Turn it on, choose the tracker and the map", "open:location-setup", this.UI?.location?.enabled?.(this.page?.config) ? this.t("Active") : this.t("Off")],
       ["charger", "mdi:ev-plug-type2", "Charger setup", "Device mapping and safety", "open:charger-setup", this.chargerName()],
       ["tariffs", "mdi:ev-station", "Charging profiles & tariffs", "Locations and prices", "open:tariffs", ""],
-      ["alerts", "mdi:bell-outline", "Alert Center", "Rules, custom alerts, delivery and quiet hours", "open:alerts", ""],
+      ["alerts", "mdi:bell-outline", "Alert Center", "Rules, recipients, live notifications and quiet hours", "open:alerts", ""],
       ["protection", "mdi:shield-check-outline", "Automation protection", "Battery and retry policies", "open:protection", pre ? (pre.enabled ? this.t("Active") : this.t("Off")) : ""],
       ["comfort", "mdi:car-seat-heater", "Comfort defaults", "Temperature, duration, seats and steering wheel", "open:comfort", ""],
       ["maintenance", "mdi:wrench-outline", "Maintenance setup", "Intervals and reminders", "open:maintenance", this.data.maintenance?.enabled === false ? this.t("Disabled") : ""],
       ["data", "mdi:database-outline", "Data management", "History and backups", "open:data", ""],
       ["system", "mdi:heart-pulse", "Health", "Checks, diagnostics and reports", "open:diagnostics", ""],
     ];
-    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
+    const quick = [["mdi:bell-outline", "Alerts", "open:alerts"], ["mdi:map-marker-radius", "Location", "open:location-setup"], ["mdi:calendar-clock", "Schedules", "open:schedules"], ["mdi:power-plug-outline", "Charge target", "open:charge"], ["mdi:clock-outline", "Charge plan", "open:plan"]];
     this.settingsIndex = categories;
     const query = this.settingsQuery || "";
-    return '<section class="w st-quick"><div class="st-top"><h3>' + escape(this.t("Quick access")) + '</h3><label class="st-search">' + this.icon("mdi:magnify") + '<input type="search" data-st-search data-focus-key="st-search" placeholder="' + escape(this.t("Search settings")) + '" aria-label="' + escape(this.t("Search settings")) + '" value="' + escape(query) + '" autocomplete="off" enterkeyhint="search"></label></div><div class="qchips">'
+    return '<section class="w st-quick"><div class="st-top"><h3>' + escape(this.t("Quick access")) + '</h3><label class="st-search">' + this.icon("mdi:magnify") + '<input type="search" data-st-search data-focus-key="st-search" placeholder="' + escape(this.t("Search settings")) + '" aria-label="' + escape(this.t("Search settings")) + '" value="' + escape(query) + '" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="st-clear" data-st-clear aria-label="' + escape(this.t("Clear search")) + '"' + (query ? '' : ' hidden') + '>' + this.icon("mdi:close-circle") + '</button></label></div><div class="qchips">'
       + quick.map(([icon, title, action]) => '<button type="button" class="qchip" data-act="' + action + '"><ha-icon icon="' + icon + '" aria-hidden="true"></ha-icon><span>' + escape(this.t(title)) + '</span></button>').join("")
       + '</div></section><div class="st-found" aria-live="polite">' + this.settingsResults(query) + '</div>'
       + '<p class="st-foot">' + (this.admin() ? '<button type="button" class="ghost" data-act="add-dashboard">' + this.icon("mdi:plus") + '<span>' + escape(this.t("Add to dashboard")) + '</span></button>' : '') + '<a class="ghost" href="https://ko-fi.com/leftk" target="_blank" rel="noopener noreferrer" aria-label="' + escape(this.t("Support Lefteris on Ko-fi (opens in a new tab)")) + '">' + escape(this.t("Support me on Ko-fi")) + '</a></p>';
   }
-  /* Settings search: every destination by its translated title and description (and the English text, so either
-     language finds it). A result opens the same canonical editor as its category or Quick access button. */
+  /* Settings search: one registry (settings-search.js) of the destinations, every Card & appearance setting (read from the
+     Studio editor's own markup) and the settings nested in the other workspaces. Results are ranked: an exact name first,
+     then a name that contains the word, keywords and synonyms, the path, and last the description. A result opens the same
+     canonical editor as its category, then scrolls to the setting and marks it for a moment. */
   settingsEntries() {
     const pre = this.settingsIndex || [];
     const extra = [
@@ -3053,22 +3150,93 @@ class ControlCenter extends HTMLElement {
       ["plan", "mdi:clock-outline", "Charge Plan", "Scheduled charging (vehicle)", "open:plan", ""],
       ["energy", "mdi:lightning-bolt", "Energy", "Charging, costs and session history", "open:energy", ""],
       ["activity", "mdi:history", "Car logs", "Vehicle activity timeline", "open:activity", ""],
+      ["location", "mdi:map", "Location map", "Where the car is now, on a map", "open:location", ""],
+      ["fuel", "mdi:gas-station-outline", "Fuel & Refuelling", "Refuelling, costs and consumption", "open:fuel", ""],
+      ["sessions", "mdi:ev-station", "Charging Sessions", "All charges, prices and costs", "open:sessions", ""],
+      ["battery-history", "mdi:chart-line", "Battery history", "Battery level and activity over time", "open:battery-history", ""],
     ].concat(this.admin() ? [["record", "mdi:plus", "Record Service", "Service, history and configuration", "open:record", ""]] : []);
     return pre.concat(extra);
   }
+  /* The registry is built on the first search and kept until the language, the vehicle type, the permissions or the card
+     settings change (the Studio entries follow the vehicle type exactly as the editor does). */
+  searchRegistry() {
+    const UI = this.UI, hasFuel = this.data.fuel !== undefined && this.data.fuel?.available !== false;
+    const config = this.page?.config || {}, stamp = [UI?.lang?.() || "", this.admin(), hasFuel, JSON.stringify(config)].join("|");
+    if (this._registry && this._registryStamp === stamp) return this._registry;
+    let studio = [];
+    try {
+      const editor = document.createElement(UI.settingsTag);
+      editor.mode = "card"; editor._hass = this.hass; editor._cfg = UI.normalize(config);
+      studio = editor.catalog(editor._cfg);
+    } catch (error) { studio = []; this.searchError = String(error?.stack || error).slice(0, 600); }
+    this._registryStamp = stamp;
+    return (this._registry = buildRegistry({ dest: this.settingsEntries(), studio, admin: this.admin(), fuel: hasFuel, t: key => this.t(key) }));
+  }
   settingsResults(query) {
-    const grid = list => '<div class="cat-grid">' + list.map(([id, icon, title, text, action, status]) =>
-      '<button type="button" class="cat" data-act="' + action + '" data-cat="' + id + '"><span class="cat-ico"><ha-icon icon="' + icon + '" aria-hidden="true"></ha-icon></span><span class="cat-text"><b>' + escape(this.t(title)) + '</b><small>' + escape(this.t(text)) + '</small></span>'
-      + (status ? '<em>' + escape(status) + '</em>' : '') + '<ha-icon class="cat-go" icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>').join("") + '</div>';
-    const fold = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const words = fold(query).split(/\s+/).filter(Boolean);
-    if (!words.length) return grid(this.settingsIndex || []);
-    const hits = this.settingsEntries().filter(([, , title, text]) => { const hay = fold([this.t(title), this.t(text), title, text].join(" ")); return words.every(word => hay.includes(word)); });
-    return hits.length ? grid(hits) : '<div class="empty st-empty">' + this.icon("mdi:magnify-close") + '<p>' + escape(this.t("No settings match “{0}”.", query)) + '</p></div>';
+    const card = (entry, path) => {
+      const title = this.t(entry.title), text = entry.text ? this.t(entry.text) : "";
+      return '<button type="button" class="cat" data-act="' + entry.act + '" data-cat="' + escape(entry.id) + '" data-sr="' + escape(entry.id) + '"><span class="cat-ico"><ha-icon icon="' + escape(entry.icon) + '" aria-hidden="true"></ha-icon></span><span class="cat-text"><b>' + escape(title) + '</b>'
+        + (text ? '<small>' + escape(text) + '</small>' : '') + (path ? '<small class="cat-path">' + escape(path) + '</small>' : '') + '</span><ha-icon class="cat-go" icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>';
+    };
+    const words = foldText(query).split(/\s+/).filter(Boolean);
+    if (!words.length) {
+      return '<div class="cat-grid">' + (this.settingsIndex || []).map(([id, icon, title, text, action, status]) =>
+        '<button type="button" class="cat" data-act="' + action + '" data-cat="' + id + '"><span class="cat-ico"><ha-icon icon="' + icon + '" aria-hidden="true"></ha-icon></span><span class="cat-text"><b>' + escape(this.t(title)) + '</b><small>' + escape(this.t(text)) + '</small></span>'
+        + (status ? '<em>' + escape(status) + '</em>' : '') + '<ha-icon class="cat-go" icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>').join("") + '</div>';
+    }
+    const registry = this.searchRegistry();
+    this.searchById = new Map(registry.map(entry => [entry.id, entry]));
+    const hits = searchRegistry(registry, query, key => this.t(key)).slice(0, 60);
+    if (!hits.length) return '<p class="st-count" role="status">' + escape(this.t("0 results")) + '</p><div class="empty st-empty">' + this.icon("mdi:magnify-close") + '<p>' + escape(this.t("No settings match “{0}”.", query)) + '</p></div>';
+    return '<p class="st-count" role="status">' + escape(hits.length === 1 ? this.t("1 result") : this.t("{0} results", this.n(hits.length, 0))) + '</p><div class="cat-grid st-list">'
+      + hits.map(entry => card(entry, entry.kind === "workspace" ? "" : entry.path.map(part => this.t(part)).join(" › "))).join("") + '</div>';
   }
   onSettingsSearch(input) {
     this.settingsQuery = input.value;
     const box = this.shadowRoot.querySelector(".st-found"); if (box) box.innerHTML = this.settingsResults(this.settingsQuery);
+    const clear = this.shadowRoot.querySelector("[data-st-clear]"); if (clear) clear.hidden = !this.settingsQuery;
+  }
+  clearSettingsSearch() {
+    const input = this.shadowRoot.querySelector("[data-st-search]"); if (!input) return;
+    input.value = ""; this.onSettingsSearch(input); input.focus({ preventScroll: true });
+  }
+  /* Keys of the search field and its results: Escape clears, Arrow Down enters the results, Arrow Up/Down move through
+     them (Up from the first returns to the field), Enter in the field opens the best result. */
+  onSettingsSearchKey(event) {
+    const input = this.shadowRoot.querySelector("[data-st-search]"); if (!input) return false;
+    const list = [...this.shadowRoot.querySelectorAll(".st-found .cat")], onInput = event.target === input, at = list.indexOf(event.target.closest?.(".cat"));
+    if (!onInput && at < 0) return false;
+    if (event.key === "Escape" && onInput && input.value) { event.preventDefault(); event.stopPropagation(); this.clearSettingsSearch(); return true; }
+    if (event.key === "ArrowDown") { const next = list[onInput ? 0 : at + 1]; if (next) { event.preventDefault(); next.focus(); } return true; }
+    if (event.key === "ArrowUp" && !onInput) { event.preventDefault(); (list[at - 1] || input).focus(); return true; }
+    if (event.key === "Enter" && onInput && input.value.trim() && list[0]) { event.preventDefault(); list[0].click(); return true; }
+    return false;
+  }
+  /* After a result opened its workspace: Card & appearance reveals the tab, section and row; another workspace scrolls to
+     the label named by the entry. Waits briefly for a workspace that draws after it opened. */
+  async revealPending() {
+    const entry = this.pendingReveal; this.pendingReveal = null;
+    if (!entry || (!entry.focus && !entry.find)) return;
+    if (entry.focus) { const widget = this.sheetHandle?.widget; if (widget?.reveal) widget.reveal(entry.focus); return; }
+    const want = [foldText(this.t(entry.find)), foldText(entry.find)].filter(Boolean), calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const roots = () => { const out = [], walk = node => { out.push(node); node.querySelectorAll?.("*").forEach(el => { if (el.shadowRoot) walk(el.shadowRoot); }); }; const sheet = this.shadowRoot.querySelector(".cc-sheet"); if (sheet) walk(sheet); return out; };
+    for (let attempt = 0; attempt < 24 && this.sheetOpen; attempt++) {
+      for (const root of roots()) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = foldText(node.nodeValue).replace(/\s+/g, " ").trim();
+          if (!text || !want.some(item => text === item || text.startsWith(item))) continue;
+          const el = node.parentElement?.closest("label,.row,.opt,.field,.f,.box,.cat,section,details,li") || node.parentElement;
+          if (!el) continue;
+          for (let box = el.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
+          el.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+          if (el.animate && !calm) el.animate([{ boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)" }, { boxShadow: "0 0 0 2px var(--cc-ac)", background: "rgba(var(--cc-ac-rgb),.14)", offset: .7 }, { boxShadow: "0 0 0 0 transparent", background: "transparent" }], { duration: 2400 });
+          else el.animate?.([{ outline: "2px solid var(--cc-ac)" }, { outline: "2px solid var(--cc-ac)" }], { duration: 2400 });
+          return;
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
   }
 
   /* ---------- overlay host ---------- */
@@ -3082,10 +3250,10 @@ class ControlCenter extends HTMLElement {
       quiet: ["Quiet hours", "compact", null, "mdi:weather-night", "Alerts wait until these hours end", "security"],
       comfort: ["Comfort defaults", "standard", null, "mdi:car-seat-heater", "Temperature, duration, seats and steering wheel", "climate"],
       charge: ["Charge target", "standard", null, "mdi:ev-plug-type2", "Target for the card and the Charger limit", "charge"],
-      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.2&rev=20261213-02")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
-      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.2&rev=20261213-02")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
-      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.2&rev=20261213-02")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
-      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.2&rev=20261213-02")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
+      "charger-setup": ["Charger Setup", "task", async body => (await import("./companion-charger.js?v=2.1.3&rev=20261219-02")).mountCharger(this.page, body), "mdi:ev-station", "Charger, sensors and stop control", "charge"],
+      maintenance: ["Maintenance", "task", async (body, options = {}) => (await import("./companion-maintenance.js?v=2.1.3&rev=20261219-02")).mountMaintenance(this.page, body, { embedded: true, open: kind => this.open(kind), head: over => this.sheetHead(over), view: options.record ? "record" : options.view }), "mdi:wrench-outline", "Service, history and configuration", "service"],
+      activity: ["Car logs", "wide", async body => (await import("./companion-car-log.js?v=2.1.3&rev=20261219-02")).mountCarLog(this.page, body), "mdi:history", "Vehicle activity timeline", "security"],
+      diagnostics: ["Health", "task", async (body, options = {}) => (await import("./companion-health.js?v=2.1.3&rev=20261219-02")).mountHealth(this.page, body, { focus: options.focus }), "mdi:heart-pulse", "System checks, diagnostics and reports", "health"],
       energy: ["Energy", "full", null, "mdi:lightning-bolt", "Charging, costs and session history", "charge"],
       fuel: ["Fuel & Refuelling", "full", null, "mdi:gas-station-outline", "Refuelling, costs and consumption", "neutral"],
       plan: ["Charge Plan", "standard", null, "mdi:clock-outline", "Scheduled charging (vehicle)", "charge"],
@@ -3131,7 +3299,8 @@ class ControlCenter extends HTMLElement {
   headMarkupFor(head, back) {
     return (back ? '<button type="button" class="x back" data-act="' + back + '" aria-label="' + escape(this.t("Back")) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>' : '')
       + '<span class="sh-ico"><ha-icon icon="' + escape(head.icon || "mdi:circle-outline") + '" aria-hidden="true"></ha-icon></span><div class="sh-t"><h2>' + escape(head.title) + '</h2>' + (head.subtitle ? '<p>' + escape(head.subtitle) + '</p>' : '') + '</div>'
-      + '<button type="button" class="x" data-act="dismiss" aria-label="' + escape(this.t("Close")) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>';
+      + (head.gear ? this.locationGear().replace('class="loc-gear"', 'class="x loc-gear"') : '')
+      + '<button type="button" class="x" data-act="dismiss" aria-label="' + escape(this.t((this.sheetStack || []).length ? "Close all windows" : "Close")) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>';
   }
   sheetHeadPlain(head) {
     const header = this.shadowRoot.querySelector(".cc-sheet .sh"); if (!header) return;
@@ -3141,12 +3310,18 @@ class ControlCenter extends HTMLElement {
     const header = this.shadowRoot.querySelector(".cc-sheet .sh"), spec = this.sheetSpec(this.sheetKind);
     if (!header || !spec) return;
     this.sheetBack = over?.back || null;
-    const head = over ? { title: over.title, subtitle: over.subtitle, icon: over.icon || spec.icon } : { title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon };
+    const head = over ? { title: over.title, subtitle: over.subtitle, icon: over.icon || spec.icon } : { title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon, gear: spec.kind === "location" };
     header.innerHTML = this.headMarkupFor(head, over?.back ? "sheet-back" : (this.sheetStack || []).length ? "close" : "");
     header.closest(".cc-sheet").toggleAttribute("data-editor", !!over);
     header.closest(".cc-sheet").setAttribute("aria-label", head.title);
   }
   open(kind) {
+    /* Vehicle location settings: the ONE editor is the Card & appearance Studio (Layout, Vehicle location), on the vehicle
+       and card profile already selected. Every entry point (Settings page, search, the map window, the Overview widget,
+       the card's own window) comes here; nothing else edits the location settings. */
+    if (kind === "location-setup") { this.pendingReveal = { focus: { tab: "layout", section: "Vehicle location", keys: ["location_on"], label: "Enable Vehicle location", head: false } }; return this.openSheet("card"); }
+    if (kind === "alerts-rules") return this.openSheet("alerts", { tab: "rules" });
+    if (kind === "alerts-delivery") return this.openSheet("alerts", { tab: "delivery" });
     if (kind === "alerts" || kind === "quiet" || kind === "comfort" || kind === "schedules" || kind === "protection" || kind === "charge" || kind === "charger-setup" || kind === "maintenance" || kind === "activity" || kind === "diagnostics" || kind === "energy" || kind === "fuel" || kind === "plan" || kind === "attention" || kind === "tariffs" || kind === "data" || kind === "card" || kind === "sessions" || kind === "battery-history" || kind === "location") return this.openSheet(kind);
     if (kind === "record") return this.openSheet("maintenance", { record: true });
     if (kind === "live") return this.openSheet("alerts", { focus: kind });
@@ -3161,10 +3336,11 @@ class ControlCenter extends HTMLElement {
     let parent = null; const wasOpen = this.sheetOpen;
     if (wasOpen) {
       if (this.sheetKind === kind) return;
-      parent = this.parentSheet === kind ? null : { kind: this.sheetKind === "schedule-edit" ? "schedules" : this.sheetKind, options: {} };
+      /* where the reader was in the parent: the control that opened this window and the scroll position come back with it */
+      parent = this.parentSheet === kind ? null : { kind: this.sheetKind === "schedule-edit" ? "schedules" : this.sheetKind, options: {}, act: this.shadowRoot.activeElement?.dataset?.act || "", top: this.shadowRoot.querySelector(".cc-sheet .sh-body")?.scrollTop || 0 };
       this.closeSheet(true, true);
     } else {
-      if (!options.fromStack) this.opener = this.shadowRoot.activeElement;
+      if (!options.fromStack) { this.opener = this.shadowRoot.activeElement; this.openerAct = this.opener?.dataset?.act || ""; }
       this.lockScroll(true);
     }
     if (!wasOpen && !options.fromStack) this.sheetStack = [];
@@ -3176,20 +3352,24 @@ class ControlCenter extends HTMLElement {
     this.sheetOpen = true;
     veil.hidden = false; veil.dataset.size = spec.size;
     this.sheetBack = null;
-    veil.innerHTML = '<div class="cc-sheet" data-kind="' + kind + '" data-size="' + spec.size + '" data-tone="' + spec.tone + '" role="dialog" aria-modal="true" aria-label="' + escape(this.t(spec.title)) + '"><header class="sh">' + this.headMarkupFor({ title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon }, (this.sheetStack || []).length ? "close" : "") + '</header><div class="sh-body" tabindex="-1"></div></div>';
+    veil.innerHTML = '<div class="cc-sheet" data-kind="' + kind + '" data-ppad="' + this.popupPadding() + '" data-size="' + spec.size + '" data-tone="' + spec.tone + '" role="dialog" aria-modal="true" aria-label="' + escape(this.t(spec.title)) + '"><header class="sh">' + this.headMarkupFor({ title: this.t(spec.title), subtitle: this.t(spec.subtitle), icon: spec.icon, gear: kind === "location" }, (this.sheetStack || []).length ? "close" : "") + '</header><div class="sh-body" tabindex="-1"></div></div>';
     const sheet = veil.querySelector(".cc-sheet");
     const body = veil.querySelector(".sh-body");
     veil.querySelector('.x[data-act="dismiss"]').focus({ preventScroll: true });
-    this.sheetEnter(veil);
+    this.sheetEnter(veil, wasOpen || !!options.fromStack);
     if (kind === "energy" || kind === "fuel") {
-      /* the Energy history opens on the current week (shortest useful period); a day picked on the Overview chart keeps
-         the Overview's period so that day is in range */
-      const basePeriod = this.period, keep = this.keepPeriodOnce || this.keepRangeOnce; this.keepPeriodOnce = false; this.keepRangeOnce = false;
+      /* The Energy workspace has its own period. The Overview's period, range and figures are put aside and come back as they
+         were on close. Explore and a day picked on the Overview chart keep the Overview's range; otherwise the workspace
+         opens on the current week, or on its own saved custom range. */
+      const keep = this.keepPeriodOnce || this.keepRangeOnce; this.keepPeriodOnce = false; this.keepRangeOnce = false;
       const view = this.energyView(), tab = kind === "fuel" ? "fuel" : view === "combined" ? "combined" : view === "fuel" ? "fuel" : "charging";
-      /* the Energy sheet has its own saved choice; Explore keeps the range chosen on the Overview */
-      if (!keep && !this.histPrefLoaded) { this.histPrefLoaded = true; await this.restorePreference("history"); }
-      if (!keep && (this.period !== "week" || this.periodOffset)) { this.period = "week"; this.periodOffset = 0; this.load({ silent: true }); }
-      this.energy = { tab, basePeriod, location: "", sort: "newest", rows: [], more: false, next: null, page: null, loading: true, error: "" }; this.paintEnergy(); await this.loadSessions(); return;
+      const shown = this.rangeKey(); this.parkPeriod();
+      if (!keep) {
+        this.period = "week"; this.periodOffset = 0; this.custom = null;
+        if (!this.histPrefLoaded) { this.histPrefLoaded = true; await this.restorePreference("history"); if (!this.sheetOpen || this.sheetKind !== kind) return; this.period = "week"; this.periodOffset = 0; }
+      }
+      if (this.rangeKey() !== shown) this.load({ silent: true, period: true });
+      this.energy = { tab, location: "", sort: "newest", rows: [], more: false, next: null, page: null, loading: true, error: "" }; this.paintEnergy(); await this.loadSessions(); return;
     }
     if (this.nativeKinds().includes(kind)) {
       try { await this.mountNative(kind, body, sheet, options); }
@@ -3200,7 +3380,7 @@ class ControlCenter extends HTMLElement {
        is the same Alert Center limited to its Quiet hours section: one model, one draft, one validation and one save. */
     if (kind === "alerts" || kind === "quiet") {
       try {
-        const handle = await (await import("./companion-alert-center.js?v=2.1.2&rev=20261213-02")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
+        const handle = await (await import("./companion-alert-center.js?v=2.1.3&rev=20261219-02")).mountAlertCenter(this, body, sheet, kind === "quiet" ? { ...options, only: "quiet", onSaved: () => { if (this.sheetOpen && this.sheetKind === "quiet") this.closeSheet(); } } : options);
         if (!this.sheetOpen || this.sheetKind !== kind) { handle?.destroy?.(); return; }
         this.sheetHandle = handle;
       } catch (error) { body.innerHTML = '<p role="alert">' + escape(this.UI?.tError?.(error?.message) || error?.message || String(error)) + '</p>'; }
@@ -3231,32 +3411,40 @@ class ControlCenter extends HTMLElement {
       this.page.status?.(error?.message || String(error), "error");
     }
   }
-  /* The one entrance for every Control Center window (Charge target included): the markup is written with the veil faded
-     out and the sheet a few pixels low (CSS), the browser paints that state, and the next frame the visible state lands, so
-     the transition always runs. A sheet that replaces another one fades back in the same way. */
-  sheetEnter(veil) {
-    const gen = this._sheetGen = (this._sheetGen || 0) + 1;
-    clearTimeout(this._sheetTimer); this._sheetTimer = 0;
-    delete veil.dataset.closing;
-    if (!veil._chain) { /* a wheel on the backdrop must not scroll the page behind the window */
-      veil._chain = true;
-      veil.addEventListener("wheel", (event) => {
-        for (const node of event.composedPath()) {
-          if (node === veil) break;
-          if (!(node instanceof Element)) continue;
-          const oy = getComputedStyle(node).overflowY;
-          if ((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1) return;
-        }
-        if (event.cancelable) event.preventDefault();
-      }, { passive: false });
+  /* The shared popup lifecycle on this layer (drawer in source/ui/ui-tools.js): created once, for every window it shows. */
+  popup(veil) {
+    if (!veil._popup) {
+      veil._popup = this.UI.drawer(veil, { box: () => veil.querySelector(".cc-sheet"), open: () => this.sheetOpen, dismiss: how => this.dismissSheet(how),
+        phone: "(max-width: 700px)", grip: ".sh", close: '[data-act="dismiss"]', skip: '.x:not([data-act="dismiss"])' });
+      this.UI.noChain(veil); /* the wheel and touches on the window never scroll the page behind it */
     }
-    const show = () => { if (gen !== this._sheetGen || veil.hidden || !veil.querySelector(".cc-sheet")) return; veil.dataset.open = "1"; };
-    if (this.reduceMotion() || typeof requestAnimationFrame !== "function") return show();
-    delete veil.dataset.open;
-    void veil.offsetWidth; /* the start state (transparent, low) is computed before the visible one is applied */
-    requestAnimationFrame(show);
+    return veil._popup;
   }
-  reduceMotion() { return !!(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+  /* A window that replaces another one (swap) keeps the backdrop fully on. */
+  sheetEnter(veil, swap) {
+    this._sheetGen = (this._sheetGen || 0) + 1;
+    delete veil.dataset.closing; veil.dataset.open = "1";
+    this.popup(veil).enter({ swap });
+  }
+  /* From the drag: a drifting tap on X closes like X; a flick closes the top window, but never an editor with unsaved work. */
+  dismissSheet(how) {
+    if (how === "close") { this.closeSheet(false, false, true); return true; }
+    if (this.sheetBack || this.sheetHandle?.dirty || this.sheetHandle?.busy) return false;
+    this.closeSheet(); return true;
+  }
+  /* The period the Overview shows, put aside while the Energy workspace uses its own. */
+  rangeKey() { const r = this.custom; return JSON.stringify([this.period, this.periodOffset, r && [r.from, r.to]]); }
+  parkPeriod() {
+    if (this.parked) return;
+    const { charging, fuel, expenses } = this.data;
+    this.parked = { period: this.period, periodOffset: this.periodOffset, custom: this.custom, data: { charging, fuel, expenses } };
+  }
+  unparkPeriod() {
+    const was = this.parked; if (!was) return;
+    this.parked = null; this.periodGen = (this.periodGen || 0) + 1; this.choiceSeq++; /* a late answer or saved choice for the workspace's period is dropped */
+    this.period = was.period; this.periodOffset = was.periodOffset; this.custom = was.custom; this.drOpen = false; this.drEditor = null;
+    for (const [key, value] of Object.entries(was.data)) { if (value === undefined) delete this.data[key]; else this.data[key] = value; delete this.errors[key]; }
+  }
   /* Overview "Record Service": the Maintenance workspace opens straight in its own Record Service editor (one editor, one
      save path); leaving that editor returns to Maintenance, and closing Maintenance returns to the Overview. */
   /* The page behind an open sheet does not scroll or take touches; the saved position comes back on close. */
@@ -3274,25 +3462,21 @@ class ControlCenter extends HTMLElement {
     const handle = this.sheetHandle; this.sheetHandle = null;
     try { handle?.destroy?.(); } catch (_) { /* a closed editor must never block the dashboard */ }
     const veil = this.shadowRoot.querySelector(".cc-veil");
-    /* The window leaves with the same transition it entered with; the layer stays mounted and blocking until it has gone,
-       so a tap during the exit never reaches the dashboard. A newer sheet invalidates this close. */
+    /* The window leaves with the spring it entered with; the layer stays mounted and blocking until it has gone, so a tap
+       during the exit never reaches the dashboard. A newer sheet invalidates this close. */
     const gen = this._sheetGen = (this._sheetGen || 0) + 1;
-    clearTimeout(this._sheetTimer); this._sheetTimer = 0;
-    const animate = !!veil && !replacing && !fromDestroy && !this.reduceMotion();
+    const animate = !!veil && !replacing && !fromDestroy;
     if (veil) {
       delete veil.dataset.open;
       if (animate) veil.dataset.closing = "1";
-      else { veil.hidden = true; veil.replaceChildren(); delete veil.dataset.closing; }
+      else { veil._popup?.reset(); veil.hidden = true; veil.replaceChildren(); delete veil.dataset.closing; }
     }
     try { this.energy?.curve?.destroy?.(); } catch (_) { /* the chart goes with the sheet */ }
     this.dropClimateNow();
     for (const handle of this.healthHandles || []) { try { handle?.destroy?.(); } catch (_) { /* best effort */ } }
     this.healthHandles = [];
-    /* the Overview shows this month or the last 30 days: a week or a past month chosen in the sheet stays in the sheet */
-    if (this.energy && (this.period !== this.energy.basePeriod || this.periodOffset)) { this.period = this.energy.basePeriod === "week" ? "month" : this.energy.basePeriod || "month"; this.periodOffset = 0; }
-    /* the sheet's own choice stays in the sheet: the Overview's saved choice comes back */
-    this.histPrefLoaded = false; this.custom = null; this.drOpen = false; this.drEditor = null;
-    if (!this.embedded) this.restorePreference("insights").then(changed => { if (changed && !this.destroyed) this.load({ silent: true }); }).catch(() => {});
+    /* the workspace's own period stays in the workspace: the Overview's comes back as it was */
+    if (this.energy || this.parked) { this.histPrefLoaded = false; this.unparkPeriod(); }
     this.energy = null; this.fuelMount = null; this.editor = null; this.parentSheet = null; this.sheetBack = null;
     if (replacing) return;
     const settle = () => {
@@ -3300,12 +3484,16 @@ class ControlCenter extends HTMLElement {
       if (veil) { veil.hidden = true; veil.replaceChildren(); delete veil.dataset.closing; delete veil.dataset.open; }
       if (this.embedded) { if (!fromDestroy) this.embeddedDone(); return; }
       this.lockScroll(false);
-      if (!fromDestroy) { try { this.opener?.focus?.({ preventScroll: true }); } catch (_) { /* focus return is best effort */ } }
+      if (!fromDestroy) { try { const back = this.opener?.isConnected ? this.opener : this.openerAct ? this.shadowRoot.querySelector('[data-act="' + CSS.escape(this.openerAct) + '"]') : null; back?.focus?.({ preventScroll: true }); } catch (_) { /* focus return is best effort */ } }
     };
     const stack = this.sheetStack || [];
     if (!fromDestroy && !dismiss && stack.length) {
       const parent = stack.pop(); this.sheetStack = stack;
-      this.openSheet(parent.kind, { ...parent.options, fromStack: true }); return;
+      this.openSheet(parent.kind, { ...parent.options, fromStack: true }).then(() => {
+        const sheet = this.sheetOpen && this.sheetKind === parent.kind ? this.shadowRoot.querySelector(".cc-sheet") : null; if (!sheet) return;
+        const body = sheet.querySelector(".sh-body"); if (body && parent.top) body.scrollTop = parent.top;
+        if (parent.act) sheet.querySelector('[data-act="' + CSS.escape(parent.act) + '"]')?.focus({ preventScroll: true });
+      }); return;
     }
     this.sheetStack = [];
     /* the address and the dashboard's data change at the same moment they always did: only the visible layer waits for its
@@ -3314,14 +3502,16 @@ class ControlCenter extends HTMLElement {
       if (/^#control-center\/./.test(location.hash)) this.page.syncModeHash?.(null); /* the address names the open workspace only while it is open */
       this.load({ silent: true });
     }
-    if (animate) this._sheetTimer = setTimeout(settle, 260);
+    if (animate) this.popup(veil).leave(settle);
     else settle();
   }
   /* Charge plan, read-only fallback (when the plan entities cannot be resolved): what Home Assistant requested beside what
      the car reports. */
   planControls() {
     const UI = window.__DEEPAL_COMPANION_UI; if (!UI?.ChargingControls || !UI.resolveId) return null;
-    const hass = () => this.page?._hass, cfg = () => this.page?.config || {};
+    /* The same Companion backend route as the vehicle card: without it the plan is sent past plan_set and a car without
+       the Until full switch cannot save a plan without an end time. */
+    const hass = () => this.page?._hass && Object.assign(Object.create(this.page._hass), { companionRequest: (op, data) => this.req(op, data) }), cfg = () => this.page?.config || {};
     const id = key => UI.resolveId(hass(), cfg(), key), obj = key => hass()?.states?.[id(key)];
     const noValue = UI.noValue || ["unknown", "unavailable", "none", "None", "null", ""], s = key => { const o = obj(key); return !o || noValue.includes(o.state) ? null : o.state; };
     return new UI.ChargingControls({ hass, id, obj, s, config: cfg, toast: (text, tone) => this.page.status?.(text, tone), failToast: error => this.page.status?.(this.UI?.tError?.(error?.message) || error?.message || String(error), "error"), closeSheet: () => {}, preview: () => false });
@@ -3330,7 +3520,7 @@ class ControlCenter extends HTMLElement {
      zone; below it what the car itself reports. Only what the Deepal plan supports: one daily window. */
   planEditorMarkup(ed) {
     const ctl = this.planCtl, q = ed.draft, locked = ctl.planLocked(), denied = !this.planCan(), dis = locked || denied ? " disabled" : "";
-    const toMin = hhmm => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null; };
+    const toMin = this.UI.toMinutes;
     const open = ctl.planEndless(q), a = toMin(q.start), b = q.full || open ? (a === null ? null : (a + 480) % 1440) : toMin(q.end);
     const seg = (x, y) => '<i style="left:' + (x / 14.4).toFixed(2) + '%;width:' + ((y - x) / 14.4).toFixed(2) + '%"></i>';
     const bar = a === null || b === null ? "" : a <= b ? seg(a, b) : seg(0, b) + seg(a, 1440);
@@ -3342,7 +3532,7 @@ class ControlCenter extends HTMLElement {
       + '<div class="pe-two' + (q.on ? "" : " off") + '"><label class="se-tile"><span><small>' + escape(this.t("Start")) + '</small><input type="time" data-ed="pl-start" value="' + escape(q.start || "") + '"' + dis + '></span></label>'
       + '<div class="se-tile pe-end"><small>' + escape(this.t("End")) + '</small><div class="pe-endrow">' + (q.full ? '<b class="pe-full">' + this.icon("mdi:battery-charging-high") + escape(this.t("Until full")) + '</b>' : '<input type="time" data-ed="pl-end" value="' + escape(q.end || "") + '"' + dis + '>')
       + ('<button type="button" class="pe-fullbtn" data-ed-set="pl-full" data-v="' + (q.full ? 0 : 1) + '" aria-pressed="' + !!q.full + '"' + dis + '>' + escape(this.t("Until full")) + '</button>') + '</div></div></div>'
-      + '<div class="pe-bar' + (q.on ? "" : " off") + '" aria-hidden="true">' + bar + ((q.full || open) && a !== null ? '<em style="left:' + (((a + 480) % 1440) / 14.4).toFixed(2) + '%"></em>' : "") + '</div><div class="qbar-k pe-k2"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>'
+      + '<div class="pe-bar' + (q.on ? "" : " off") + '" aria-hidden="true">' + bar + ((q.full || open) && a !== null ? '<em style="left:' + (((a + 480) % 1440) / 14.4).toFixed(2) + '%"></em>' : "") + '</div><div class="qbar-k pe-k2">' + ['00:00','06:00','12:00','18:00','00:00'].map(v => '<span>' + escape(this.clockValue(v)) + '</span>').join('') + '</div>'
       + (q.full || open ? '<p class="note">' + escape(this.t("No end time: the car charges until the battery is full.")) + '</p>' : "")
       + (tz ? '<p class="pe-tz">' + this.icon("mdi:information-outline") + escape(this.t("Car time zone") + ": " + tz) + '</p>' : "")
       + (mismatch ? '<div class="banner"><ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon><span>' + escape(this.t("The car and Companion disagree whether the plan is on or off.")) + '</span></div>' : "")
@@ -3352,7 +3542,7 @@ class ControlCenter extends HTMLElement {
     const plan = this.data.plan;
     if (!plan) return '<p class="note">' + escape(this.t("The charge plan could not be read.")) + '</p>';
     if (plan.available === false) return '<div class="ed-card"><p class="note">' + escape(this.t("This car does not report a charge plan.")) + '</p></div>';
-    const toMin = hhmm => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null; };
+    const toMin = this.UI.toMinutes;
     const bar = (start, end, on) => {
       const a = toMin(start), b = toMin(end);
       if (a === null || b === null || !on) return "";
@@ -3362,17 +3552,17 @@ class ControlCenter extends HTMLElement {
     const span = (start, end) => { const a = toMin(start), b = toMin(end); return a !== null && b !== null && b < a ? this.t("Overnight") : ""; };
     const view = plan.plan || null, times = plan.times || {}, on = view ? view.enabled === true : plan.switch === "on";
     const noEnd = view && view.until_full === true ? this.t("Until full") : "";
-    const timeBox = (label, value) => '<div class="fld"><span>' + escape(this.t(label)) + '</span><div class="pl-time"><b>' + escape(value || "--:--") + '</b>' + this.icon("mdi:clock-outline") + '</div></div>';
+    const timeBox = (label, value) => '<div class="fld"><span>' + escape(this.t(label)) + '</span><div class="pl-time"><b>' + escape(value ? this.clockValue(value) : "—") + '</b>' + this.icon("mdi:clock-outline") + '</div></div>';
     const requested = '<div class="ed-card ed-hero"><div class="ed-row"><span><strong>' + escape(this.t("Charge plan")) + '</strong><small>' + escape(this.t("Requested schedule")) + '</small></span><span class="chip" data-tone="' + (on ? "ok" : "") + '">' + escape(on ? this.t("On") : this.t("Off")) + '</span></div>'
       + '<div class="pl-two">' + timeBox("Start", view?.start || times.start) + timeBox("End", noEnd || view?.end || times.end) + '</div>'
-      + '<div class="qbar pl-q" aria-hidden="true">' + (noEnd ? "" : bar(view?.start || times.start, view?.end || times.end, on)) + '</div><div class="qbar-k"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>';
+      + '<div class="qbar pl-q" aria-hidden="true">' + (noEnd ? "" : bar(view?.start || times.start, view?.end || times.end, on)) + '</div><div class="qbar-k">' + ['00:00','06:00','12:00','18:00','00:00'].map(v => '<span>' + escape(this.clockValue(v)) + '</span>').join('') + '</div></div>';
     const plans = plan.plans || [], active = plan.active || [];
     const tone = plan.pending ? "" : plan.mismatch ? "warn" : plans.length ? "ok" : "";
     const label = plan.pending ? this.t("Waiting for the car") : plan.mismatch ? this.t("Differs") : plans.length ? this.t("Verified") : this.t("Not reported");
     const rows = plans.map(item => {
       const days = (item.days || []).length ? (item.days || []).map(day => this.t(DOW[day] || "")).join(", ") : "";
       const extra = [span(item.start, item.end), days].filter(Boolean).join(" · ");
-      return '<div class="ed-row"><span><strong>' + escape((item.start || "?") + " – " + (item.end || (view?.full_supported ? this.t("Until full") : this.t("No end reported")))) + '</strong>' + (extra ? '<small>' + escape(extra) + '</small>' : '') + '</span><span class="chip" data-tone="' + (active.includes(item.id) ? "ok" : "") + '">' + escape(active.includes(item.id) ? this.t("On") : this.t("Off")) + '</span></div>';
+      return '<div class="ed-row"><span><strong>' + escape((this.clockValue(item.start) || "?") + " – " + (item.end ? this.clockValue(item.end) : (view?.full_supported ? this.t("Until full") : this.t("No end reported")))) + '</strong>' + (extra ? '<small>' + escape(extra) + '</small>' : '') + '</span><span class="chip" data-tone="' + (active.includes(item.id) ? "ok" : "") + '">' + escape(active.includes(item.id) ? this.t("On") : this.t("Off")) + '</span></div>';
     }).join("");
     const reported = '<div class="ed-card"><div class="ed-row"><span><strong>' + escape(this.t("Vehicle reported plan")) + '</strong></span><span class="chip" data-tone="' + tone + '">' + escape(label) + '</span></div>'
       + (rows || '<p class="note">' + escape(this.t("The car reports no plan.")) + '</p>')
@@ -3445,6 +3635,7 @@ class ControlCenter extends HTMLElement {
     const html = ed.kind === "charge" ? this.chargeEditorMarkup(ed) : ed.kind === "schedules" ? this.schedulesMarkup() : ed.kind === "schedule-edit" ? this.scheduleEditorMarkup(ed) : ed.kind === "protection" ? this.protectionMarkup(ed) : ed.kind === "comfort" ? this.comfortDefaultsMarkup(ed) : ed.kind === "plan" ? this.planEditorMarkup(ed) : "";
     body.innerHTML = html + (ed.error ? '<p class="ed-err" role="alert">' + escape(ed.error) + '</p>' : "");
     if (ed.kind === "schedules") this.mountClimateNow(body);
+    if (ed.kind === "schedule-edit") this.bindIntelligentRange(body);
     body.scrollTop = keep;
     this.applyState();
   }
@@ -3463,7 +3654,7 @@ class ControlCenter extends HTMLElement {
     const sheetKind = this.sheetKind, record = this.pcNow = { host, handle: null };
     slot.replaceWith(host);
     try {
-      const module = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02");
+      const module = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02");
       if (this.pcNow !== record || !this.sheetOpen || this.sheetKind !== sheetKind) return;
       const UI = this.UI;
       record.handle = module.mountPrecondition(inner, { request: (op, data) => this.req(op, data), t: UI.t, loaderHtml: UI.loaderHtml, loaderCss: sheetLoaderCss(), mode: "quick", admin: this.admin(), notify: (message, error) => this.page.status?.(message, error ? "error" : "success"), getHass: () => this.hass, onMore: null });
@@ -3480,8 +3671,8 @@ class ControlCenter extends HTMLElement {
       const lit = on && (i + 0.5) / N <= value / 100;
       segs += '<rect class="sr-seg' + (lit ? ' on' : '') + '" x="' + (cx - 4.2) + '" y="' + (cx - r - 13) + '" width="8.4" height="26" rx="3.2" transform="rotate(' + (i * 360 / N).toFixed(2) + ' ' + cx + ' ' + cx + ')" style="--o:' + (lit ? (0.55 + 0.45 * i / N).toFixed(2) : 1) + '"></rect>';
     }
-    return '<div class="sr" data-on="' + on + '" role="img" aria-label="' + escape(on ? this.t("Configured limit") + " " + this.n(value, 0) + "%" : this.t("No charging target set")) + '"><svg viewBox="0 0 240 240" aria-hidden="true">' + segs + '</svg>'
-      + '<div class="sr-mid">' + this.icon("mdi:battery-charging-outline") + '<b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured limit") : this.t("No charging target set")) + '</span></div></div>';
+    return '<div class="sr" data-on="' + on + '" role="img" aria-label="' + escape(on ? this.t("Configured target") + " " + this.n(value, 0) + "%" : this.t("No charging target set")) + '"><svg viewBox="0 0 240 240" aria-hidden="true">' + segs + '</svg>'
+      + '<div class="sr-mid">' + this.icon("mdi:battery-charging-outline") + '<b>' + (on ? this.n(value, 0) + '<i>%</i>' : escape(this.t("Off"))) + '</b><span>' + escape(on ? this.t("Configured target") : this.t("No charging target set")) + '</span></div></div>';
   }
   chargeInfo(target) {
     const snapshot = this.data.charger || {}, config = snapshot.config || {}, phase = snapshot.phase || "off";
@@ -3490,10 +3681,10 @@ class ControlCenter extends HTMLElement {
     if (target >= 100) return [this.t("A target of 100% means full: the charger is not stopped early."), "ok"];
     if (!config.device_id && !config.control) return [this.t("No charger is configured, so the target is stored but charging is not stopped."), "warn"];
     if (phase === "unavailable") return [this.t("The charger is unavailable: charging cannot be stopped at {0} until it is back online.", pct), "warn"];
-    if (phase === "failed") return [this.t("The last stop command failed. Check Charger Setup before relying on the {0} limit.", pct), "bad"];
+    if (phase === "failed") return [this.t("The last stop command failed. Check Charger Setup before relying on the {0} target.", pct), "bad"];
     if (config.mode === "dry") return [this.t("Dry run: the controller only reports when it would stop at {0}.", pct), "off"];
     if (config.mode !== "live") return [this.t("The controller is off: the {0} target is stored but not enforced.", pct), "warn"];
-    return [this.t("Charging stops at the configured limit ({0}). You can adjust the target at any time.", pct), "ok"];
+    return [this.t("The Charger limit stops charging at the Charge target ({0}). You can adjust the target at any time.", pct), "ok"];
   }
   chargeEditorMarkup(ed) {
     const snapshot = this.data.charger || {}, config = snapshot.config || {};
@@ -3501,10 +3692,10 @@ class ControlCenter extends HTMLElement {
     const avail = phase === "unavailable" ? [this.t("Charger unavailable"), "warn"] : phase === "failed" ? [this.t("Could not stop the charger"), "bad"] : !config.device_id && !config.control ? [this.t("No charger configured"), "off"] : [this.t("Charger available"), "ok"];
     const modeText = { off: this.t("Off"), dry: this.t("Dry run"), live: this.t("Live") }[config.mode || "off"] || this.t("Off");
     const range = this.targetRange(), target = ed.target, legacy = this.chargeTargetLegacy(target);
-    /* The slider is for a new canonical save, so a legacy value starts at the next 5 % step; the ring and the
-       number keep showing the stored value that the charger limit really uses. */
-    const canonical = target === 0 || (target >= 50 && target <= 100 && target % 5 === 0);
-    const clamp = canonical ? target : Math.min(range.max, Math.max(range.min, Math.ceil(target / 5) * 5));
+    /* The slider is for a new canonical save: Off has its own stop below the lowest target (so it never looks like a
+       50 % target), a legacy value starts at the next standard step; the ring and the number keep showing the stored
+       value that the charger limit really uses. */
+    const ui = window.__DEEPAL_COMPANION_UI, pos = ui.chargeTargetSliderValue(target, range), offPos = ui.chargeTargetOffPos(range);
     /* five equal presets: Off/70/80/90, and the full target or a canonical custom value being set */
     const custom = !legacy && target > 0 && ![70, 80, 90, range.max].includes(target) ? target : range.max;
     const presets = [[0, this.t("Off")], [70, "70%"], [80, "80%"], [90, "90%"], [custom, this.n(custom, 0) + "%"]];
@@ -3513,11 +3704,11 @@ class ControlCenter extends HTMLElement {
     const art = new URL("./images/control-center/charge-target-bg.webp" + new URL(import.meta.url).search, import.meta.url).href;
     this.shadowRoot.querySelector('.cc-sheet[data-kind="charge"]')?.style.setProperty("--ct-art", 'url("' + art + '")');
     return '<div class="ct" data-avail="' + avail[1] + '" data-mode="' + escape(config.mode || "off") + '" title="' + escape(avail[0] + " · " + this.t("{0} mode", modeText)) + '"><div class="ct-gauge ed-gauge">' + this.segRing(target) + '</div>'
-      + '<div class="ct-lim"><span>' + escape(this.t("Charge limit")) + '</span><b data-ct-val>' + (target > 0 ? this.n(target, 0) + "%" : escape(this.t("Off"))) + '</b></div>'
-      + '<input class="rng ct-rng" type="range" min="' + range.min + '" max="' + range.max + '" step="' + range.step + '" data-ed="target" value="' + clamp + '" aria-label="' + escape(this.t("Charge limit")) + '"' + dis + ' style="--p:' + (target > 0 ? ((clamp - range.min) / (range.max - range.min) * 100).toFixed(1) : 0) + '%">'
+      + '<div class="ct-lim"><span>' + escape(this.t("Charge target")) + '</span><b data-ct-val>' + (target > 0 ? this.n(target, 0) + "%" : escape(this.t("Off"))) + '</b></div>'
+      + '<input class="rng ct-rng" type="range" min="' + offPos + '" max="' + range.max + '" step="1" data-ed="target" data-off="' + String(target === range.off) + '" value="' + pos + '" aria-label="' + escape(this.t("Charge target")) + '" aria-valuetext="' + escape(target > 0 ? this.n(target, 0) + "%" : this.t("Off")) + '"' + dis + ' style="--p:' + this.targetFill(pos, range) + '%">'
       + '<div class="seg ct-presets" role="group" aria-label="' + escape(this.t("Presets")) + '">' + presets.map(([value, label]) => '<button type="button" data-ed-set="target" data-v="' + value + '" aria-pressed="' + String(target === value || (!target && !value)) + '"' + dis + '>' + escape(label) + '</button>').join("") + '</div>'
       + '<p class="ct-info" data-tone="' + info[1] + '">' + this.icon(info[1] === "ok" || info[1] === "off" ? "mdi:information-outline" : "mdi:alert-outline") + '<span data-ct-info>' + escape(info[0]) + '</span></p>'
-      + (legacy ? '<p class="note" data-ct-legacy>' + escape(this.t("Stored target {0}% from an earlier version is still used. Choose 50–100 in steps of 5 to change it.", this.n(target, 0))) + '</p>' : "")
+      + (legacy ? '<p class="note" data-ct-legacy>' + escape(this.t("Stored target {0}% from an earlier version is still used. Choose a value from 50 to 100 % to change it.", this.n(target, 0))) + '</p>' : "")
       + '<p class="note">' + escape(this.t("This is the Companion charging target. It does not change the car's own charge limit.")) + '</p>'
       + '<button type="button" class="ct-link" data-act="open:charger-setup">' + this.icon("mdi:ev-station") + '<span>' + escape(this.t("Charger Setup")) + '<small>' + escape(this.t("Device mapping and controller mode")) + '</small></span>' + this.icon("mdi:chevron-right") + '</button></div>';
   }
@@ -3533,18 +3724,18 @@ class ControlCenter extends HTMLElement {
       const next = nextOf(item.id);
       const days = item.repeat === "once" ? [] : (item.days || []);
       const big = item.enabled;
-      return '<article class="sc" data-on="' + item.enabled + '"><div class="sc-top"><strong>' + escape(item.name || this.t("Schedule")) + '</strong>' + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy || !admin) + '</div>'
+      return '<article class="sc" data-on="' + item.enabled + '"><div class="sc-top"><strong>' + escape(item.name || this.t("Schedule")) + intelligentMark(item, { master: config.scheduling_enabled === true, t: (k, ...a) => this.t(k, ...a) }) + '</strong>' + this.switchMarkup("sched:" + item.id, item.name || this.t("Schedule"), item.enabled, busy || !admin) + '</div>'
         + (big ? '<div class="nr-main"><div><b class="nr-time">' + escape(item.time || "–") + '</b><small>' + escape([this.t(item.mode === "ready_by" ? "Ready by" : "Start"), this.recurrence(item), next ? this.dayLabel(next * 1000) : ""].filter(Boolean).join(" · ")) + '</small></div></div>'
           + (days.length ? '<div class="wd">' + DOW.map((label, i) => '<span data-on="' + days.includes(i) + '">' + escape(this.t(label).slice(0, 1)) + '</span>').join("") + '</div>' : "")
           : '<small class="sc-sub">' + escape([item.time, this.recurrence(item)].filter(Boolean).join(" · ")) + '</small>')
-        + '<div class="sc-foot"><span>' + escape(this.n(item.temperature, 1) + " °C · " + this.t("{0} min", this.n(item.duration, 0))) + '</span>' + (admin ? '<button type="button" class="lnk" data-act="sched-edit:' + escape(item.id) + '"><span>' + escape(this.t("Edit")) + '</span>' + this.icon("mdi:pencil-outline") + '</button>' : "") + '</div></article>';
+        + '<div class="sc-foot"><span>' + escape((item.intelligent?.enabled ? (item.intelligent.strategy === "auto" ? "" : this.t(item.intelligent.strategy === "heat" ? "Heat" : "Cool") + " · ") + this.n(item.intelligent.target, 1) : this.n(item.temperature, 1)) + " °C · " + this.t("{0} min", this.n(item.duration, 0))) + '</span>' + (admin ? '<button type="button" class="lnk" data-act="sched-edit:' + escape(item.id) + '"><span>' + escape(this.t("Edit")) + '</span>' + this.icon("mdi:pencil-outline") + '</button>' : "") + '</div></article>';
     };
     const protect = config.battery || {};
     /* P5 WS06: manual operation is the card's own quick panel (precondition_start/stop with its battery and freshness
        checks), shown only in this list, never inside a schedule draft; below the list, the last runs in one line each. */
-    const KIND = { start_confirmed: ["mdi:play-circle-outline", "Started", "ok"], stop_confirmed: ["mdi:stop-circle-outline", "Stopped", ""], start_blocked: ["mdi:shield-alert-outline", "Start blocked", "warn"], schedule_skipped: ["mdi:debug-step-over", "Schedule skipped", "warn"], schedule_missed: ["mdi:clock-alert-outline", "Schedule missed", "warn"], start_error: ["mdi:alert-circle-outline", "Start failed", "bad"], stop_error: ["mdi:alert-circle-outline", "Stop failed", "bad"], auto_shutdown: ["mdi:timer-off-outline", "Stopped automatically", ""], battery_stop: ["mdi:battery-alert-variant-outline", "Stopped by battery protection", "warn"] };
+    const KIND = { start_confirmed: ["mdi:play-circle-outline", "Started", "ok"], stop_confirmed: ["mdi:stop-circle-outline", "Stopped", ""], start_blocked: ["mdi:shield-alert-outline", "Start blocked", "warn"], schedule_skipped: ["mdi:debug-step-over", "Schedule skipped", "warn"], schedule_missed: ["mdi:clock-alert-outline", "Schedule missed", "warn"], start_error: ["mdi:alert-circle-outline", "Start failed", "bad"], stop_error: ["mdi:alert-circle-outline", "Stop failed", "bad"], auto_shutdown: ["mdi:timer-off-outline", "Stopped automatically", ""], intelligent_activated: ["mdi:creation-outline", "Intelligent climate", "ok"], intelligent_skipped: ["mdi:creation-outline", "Skipped: cabin temperature within comfort interval", ""], battery_stop: ["mdi:battery-alert-variant-outline", "Stopped by battery protection", "warn"] };
     const runs = (data.history || []).filter(item => KIND[item.kind]).slice(0, 5);
-    const history = '<div class="ed-card cl-hist"><h4>' + escape(this.t("Recent runs")) + '</h4>' + (runs.length ? runs.map(item => { const [icon, label, tone] = KIND[item.kind]; const name = (config.schedules || []).find(sc => sc.id === item.schedule_id)?.name; return '<div class="ed-row" data-kind="' + escape(item.kind) + '"><span class="cl-hrow">' + this.icon(icon) + '<span><strong>' + escape(this.t(label)) + '</strong><small>' + escape([this.when(Number(item.time) * 1000), name || (item.source === "schedule" ? this.t("Schedule") : item.source ? this.t("Manual") : "")].filter(Boolean).join(" · ")) + '</small></span></span>' + (tone ? '<span class="chip" data-tone="' + tone + '">' + escape(this.t(tone === "ok" ? "OK" : tone === "bad" ? "Problem" : "Warning")) + '</span>' : "") + '</div>'; }).join("") : '<p class="note">' + escape(this.t("No runs yet.")) + '</p>') + '</div>';
+    const history = '<div class="ed-card cl-hist"><h4>' + escape(this.t("Recent runs")) + '</h4>' + (runs.length ? runs.map(item => { const [icon, label0, tone] = KIND[item.kind]; const label = item.kind.startsWith("intelligent_") ? (INTEL_LABEL[item.reason] || label0) : label0; const name = (config.schedules || []).find(sc => sc.id === item.schedule_id)?.name; return '<div class="ed-row" data-kind="' + escape(item.kind) + '"><span class="cl-hrow">' + this.icon(icon) + '<span><strong>' + escape(this.t(label)) + '</strong><small>' + escape([this.when(Number(item.time) * 1000), name || (item.source === "schedule" ? this.t("Schedule") : item.source ? this.t("Manual") : "")].filter(Boolean).join(" · ")) + '</small></span></span>' + (tone ? '<span class="chip" data-tone="' + tone + '">' + escape(this.t(tone === "ok" ? "OK" : tone === "bad" ? "Problem" : "Warning")) + '</span>' : "") + '</div>'; }).join("") : '<p class="note">' + escape(this.t("No runs yet.")) + '</p>') + '</div>';
     return '<div class="cl-now" data-pc-now></div><div class="ed-card"><div class="ed-row"><span><strong>' + escape(this.t("Scheduled preconditioning")) + '</strong><small>' + escape(this.t("Master switch")) + '</small></span>' + this.switchMarkup("sched-master", this.t("Scheduled preconditioning"), config.scheduling_enabled === true, busy || !admin) + '</div>'
       + '<div class="ed-row ed-sep"><span class="note">' + escape(this.t(on === 1 ? "{0} enabled schedule" : "{0} enabled schedules", on)) + '</span>' + (admin && list.length < 20 ? '<button type="button" class="btn1 sm" data-act="sched-new">' + this.icon("mdi:plus") + '<span>' + escape(this.t("New schedule")) + '</span></button>' : "") + '</div>'
       + (list.length ? '<div class="sc-list">' + list.map(card).join("") + '</div>' : '<div class="empty">' + this.icon("mdi:calendar-blank-outline") + '<span>' + escape(this.t("No schedules yet.")) + '</span></div>')
@@ -3556,15 +3747,19 @@ class ControlCenter extends HTMLElement {
   }
   async loadComfort() {
     if (this.comfortIcons) return;
-    try { const mod = await import("./companion-precondition.js?v=2.1.2&rev=20261213-02"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
+    try { const mod = await import("./companion-precondition.js?v=2.1.3&rev=20261219-02"); this.comfortIcons = mod.COMFORT_ICON_SVG; this.cycleComfort = mod.cycleComfortLevel; }
     catch (_) { this.comfortIcons = {}; } /* without the module the editor still works, the buttons only lose their glyphs */
   }
   openSchedule(item) {
     const config = this.data.precondition?.config || {};
     const d = new Date(); d.setDate(d.getDate() + 1);
     /* a new schedule starts from the canonical page's own defaults (default temperature and duration from settings) */
-    const draft = item ? structuredClone(item) : { name: "", repeat: "weekdays", mode: "ready_by", date: d.toISOString().slice(0, 10), time: "07:30", duration: config.default_duration, temperature: config.default_temperature, days: [0, 1, 2, 3, 4], enabled: true, comfort: {} };
+    const tomorrow = this.UI?.format?.(this.hass)?.dayIso?.(Date.now(), 1) || `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const draft = item ? structuredClone(item) : { name: "", repeat: "weekdays", mode: "ready_by", date: tomorrow, time: "07:30", duration: config.default_duration, temperature: config.default_temperature, days: [0, 1, 2, 3, 4], enabled: true, comfort: {} };
     if (draft.repeat === "daily") draft.days = [0, 1, 2, 3, 4, 5, 6];
+    /* Intelligent Climate: off by default; a new configuration starts from the Comfort Defaults temperature, and a schedule
+       that never had one is saved without it (it keeps running exactly as before) */
+    draft.intelligent = item?.intelligent ? { ...item.intelligent } : intelligentStart(config.default_temperature);
     this.parentSheet = "schedules";
     this.sheetKind = "schedule-edit";
     this.editor = { kind: "schedule-edit", draft, isNew: !item, error: "" };
@@ -3595,23 +3790,57 @@ class ControlCenter extends HTMLElement {
     const ico = name => '<span class="se-ico">' + this.icon(name) + '</span>';
     const recur = once ? "" : this.recurrence({ ...s, repeat: days.length === 7 ? "daily" : "custom", days });
     return '<div class="se">'
-      + '<label class="se-name"><span>' + escape(this.t("Schedule name")) + '</span><input type="text" maxlength="60" data-ed="name" value="' + escape(s.name || "") + '" placeholder="' + escape(this.t("Schedule")) + '"></label>'
-      + seg("mode", [["ready_by", "Ready by", "mdi:flag-checkered"], ["start", "Start at", "mdi:play-outline"]], s.mode)
-      + '<div class="se-two"><label class="se-tile">' + ico("mdi:clock-outline") + '<span><small>' + escape(this.t(s.mode === "ready_by" ? "Time (ready by)" : "Start time")) + '</small><input type="time" data-ed="time" value="' + escape(s.time || "") + '" required></span></label>'
-      + '<div class="se-tile se-rep">' + ico("mdi:repeat") + seg("once", [["once", "Once"], ["repeat", "Repeat"]], once ? "once" : "repeat") + '</div></div>'
+      + '<div class="se-en" data-on="' + (s.enabled !== false) + '">' + this.icon("mdi:power") + '<span class="se-et"><strong data-en-title>' + escape(this.t(s.enabled !== false ? "Schedule enabled" : "Schedule disabled")) + '</strong><small data-en-sub>' + escape(this.t(s.enabled !== false ? "Ready for scheduled execution" : "Schedule will not run")) + '</small></span>' + this.switchMarkup("ed-enabled", this.t("Schedule enabled"), s.enabled !== false, false) + '</div>'
+      + '<div class="se-tile se-rep">' + ico("mdi:repeat") + seg("once", [["once", "Once"], ["repeat", "Repeat"]], once ? "once" : "repeat") + '</div>'
       + (once ? '<label class="se-tile">' + ico("mdi:calendar-month-outline") + '<span><small>' + escape(this.t("Date")) + '</small><input type="date" data-ed="date" value="' + escape(s.date || "") + '"></span></label>'
         : '<div class="se-days" role="group" aria-label="' + escape(this.t("Days")) + '">' + DOW.map((label, i) => '<button type="button" data-ed-day="' + i + '" aria-pressed="' + days.includes(i) + '">' + escape(this.t(label)) + '</button>').join("") + '</div>'
           + '<p class="note se-rec">' + escape(recur || this.t("Choose at least one weekday")) + '</p>')
-      + this.climateCardsMarkup(s, data, s.mode === "ready_by" ? "Preparation time" : "Duration")
-      + '<div class="se-card se-on">' + ico("mdi:power") + '<strong>' + escape(this.t("Schedule enabled")) + '</strong>' + this.switchMarkup("ed-enabled", this.t("Schedule enabled"), s.enabled !== false, false) + '</div>'
+      + '<label class="se-name"><span>' + escape(this.t("Schedule name")) + '</span><input type="text" maxlength="60" data-ed="name" value="' + escape(s.name || "") + '" placeholder="' + escape(this.t("Schedule")) + '"></label>'
+      + seg("mode", [["ready_by", "Ready by", "mdi:flag-checkered"], ["start", "Start at", "mdi:play-outline"]], s.mode)
+      + '<label class="se-tile">' + ico("mdi:clock-outline") + '<span><small>' + escape(this.t(s.mode === "ready_by" ? "Time (ready by)" : "Start time")) + '</small><input type="time" data-ed="time" value="' + escape(s.time || "") + '" required></span></label>'
+      + this.intelligentMarkup(s, data)
+      + this.climateCardsMarkup(s, data, s.mode === "ready_by" ? "Preparation time" : "Duration", s.intelligent?.enabled === true)
+      + this.batteryReminder(data)
       + (data.config?.scheduling_enabled === false && s.enabled !== false ? '<p class="note se-warn">' + this.icon("mdi:pause-circle-outline") + escape(this.t("Scheduled preconditioning is switched off, so this schedule will not run until it is turned on.")) + '</p>' : "")
       + (s.mode === "ready_by" ? '<p class="note">' + escape(this.t("Starts the preparation time before the ready time. The cabin may not reach the target by then.")) + '</p>' : "")
       + '</div>';
   }
   /* Cabin temperature (stepper and cool-to-warm slider), duration and the car's own comfort buttons: one set of controls
      for a schedule and for the comfort defaults. */
-  climateCardsMarkup(s, data, durTitle) {
-    return climateControls({
+  /* Intelligent Climate: the switch row, and when it is on the cabin target, ONE interactive activation range and what the
+     schedule would do now. The range and the target move in place while dragged; nothing is redrawn or requested until the
+     schedule is saved. An existing Heat-only or Cool-only schedule keeps its behaviour until it is switched to automatic. */
+  intelligentMarkup(s, data) {
+    const cfg = s.intelligent || intelligentStart(data.config?.default_temperature), t = (k, ...a) => this.t(k, ...a), n = (v, d) => this.n(v, d), icon = name => this.icon(name);
+    const cabin = { temperature: data.cabin?.temperature, status: data.cabin?.status || "unavailable" };
+    const reveal = !!this.editor?.reveal; if (this.editor) this.editor.reveal = false;
+    /* the cabin target is the same cool-to-warm temperature bar as everywhere else, bound to the intelligent target */
+    const targetHtml = cfg.enabled ? climateControls({ t, n, icon, temperature: Number(cfg.target), temperatureOnly: true, temperatureTitle: "Cabin target", tempAttr: 'data-ed="int-target"', durAttr: "", stepAttr: (field, delta) => 'data-ed-step="int:target" data-v="' + delta + '"' }) : "";
+    return intelligentControls({ t, n, icon, cfg, cabin, reveal, targetHtml, switchHtml: this.switchMarkup("ed-intelligent", t("Intelligent Climate"), cfg.enabled === true, false),
+      convertAttr: v => 'data-ed-set="int-strategy" data-v="' + v + '"', problem: intelligentProblem(cfg) })
+      + (cfg.enabled ? intelligentPreview({ t, n, icon, cfg, cabin }) : "");
+  }
+  /* The preview of the open schedule, replaced alone (the editor is never redrawn while a handle or the target moves). */
+  liveIntelligent() {
+    const ed = this.editor, prev = this.shadowRoot.querySelector(".cc-sheet .ic-prev"); if (!ed || ed.kind !== "schedule-edit" || !prev) return;
+    const data = this.data.precondition || {}, cfg = ed.draft.intelligent; if (!cfg?.enabled) return;
+    const cabin = { temperature: data.cabin?.temperature, status: data.cabin?.status || "unavailable" };
+    const html = intelligentPreview({ t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d), icon: name => this.icon(name), cfg, cabin });
+    if (prev.outerHTML !== html) prev.outerHTML = html;
+  }
+  /* Wires the range handles of the open editor. Called after every full paint; the old handles die with their markup. */
+  bindIntelligentRange(body) {
+    const ed = this.editor, box = body.querySelector(".ir"); if (!box || ed?.kind !== "schedule-edit") return;
+    bindIntelligentRange(box, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d), cfg: () => ed.draft.intelligent,
+      apply: next => { ed.draft.intelligent = next; }, live: () => this.liveIntelligent(), done: () => this.liveIntelligent() });
+  }
+  /* The existing Battery protection setting, as a one-line reminder; it still applies to every start. */
+  batteryReminder(data) {
+    const b = data.config?.battery || {};
+    return '<div class="ic-prot">' + this.icon(b.enabled ? "mdi:shield-check-outline" : "mdi:shield-off-outline") + '<span>' + escape(this.t("Battery protection")) + '</span><b>' + escape(b.enabled ? this.n(b.min_soc, 0) + "%" : this.t("Off")) + '</b></div>';
+  }
+  climateCardsMarkup(s, data, durTitle, hideTemperature = false) {
+    return climateControls({ hideTemperature,
       t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d), icon: name => this.icon(name),
       temperature: Number(s.temperature), duration: Number(s.duration), maxDuration: Number(data.max_minutes) || 15, durationTitle: durTitle,
       tempAttr: 'data-ed="temperature"', durAttr: 'data-ed="duration"', stepAttr: (field, delta) => 'data-ed-step="' + field + '" data-v="' + delta + '"',
@@ -3662,7 +3891,17 @@ class ControlCenter extends HTMLElement {
       if (final) this.paintEditor(); else { const sub = this.shadowRoot.querySelector(".cc-sheet [data-pe-sub]"); if (sub) sub.textContent = this.planCtl.planSub(ed.draft); const apply = this.shadowRoot.querySelector('.cc-sheet [data-act="sheet:apply"]'); if (apply) apply.disabled = !this.planCtl.planOk(ed.draft) || !this.planCtl.planChanged(ed.draft); }
       return true;
     }
-    if (ed.kind === "charge" && key === "target") { ed.target = Number(target.value); if (final) this.paintEditor(); else this.liveGauge(ed.target, target); return true; }
+    if (ed.kind === "charge" && key === "target") {
+      /* The slider moves by 1 %, but a new save uses the canonical steps (standard up to the fine boundary, then fine):
+         the draft and every readout take the nearest accepted value. While the finger or mouse is down the input's own
+         value is NOT rewritten (writing it during the gesture makes touch dragging jump); the thumb is placed on the
+         accepted value once the gesture ends (change). The keyboard has its own steps (onKey). */
+      const ui = window.__DEEPAL_COMPANION_UI, range = this.targetRange(), value = ui.chargeTargetSnap(Number(target.value), range);
+      ed.target = value;
+      if (final) { target.value = String(ui.chargeTargetSliderValue(value, range)); this.paintEditor(); }
+      else this.liveGauge(ed.target, target, Number(target.value));
+      return true;
+    }
     /* the range is never replaced during a drag: the same element shows the value; the draft is kept on every step and
        the editor is redrawn once the gesture ends (change) */
     if (ed.kind === "comfort" && (key === "temperature" || key === "duration")) { ed.draft[key] = Number(target.value); liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); this.applyState(); return true; }
@@ -3673,6 +3912,12 @@ class ControlCenter extends HTMLElement {
       else if (key === "date") s.date = target.value;
       else if (key === "temperature") s.temperature = Number(target.value);
       else if (key === "duration") s.duration = Number(target.value);
+      if (key === "int-target") {
+        /* the target stays inside the interval the activation range allows; only the dragged value is held back */
+        const next = intelligentSet(s.intelligent, "target", Number(target.value)); s.intelligent = next;
+        if (Number(target.value) !== next.target) target.value = String(next.target);
+        liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); this.liveIntelligent(); return true;
+      }
       if (key === "temperature" || key === "duration") { liveClimate(target, { t: (k, ...a) => this.t(k, ...a), n: (v, d) => this.n(v, d) }); return true; }
       if (key !== "name" && final) this.paintEditor();
       return true;
@@ -3683,11 +3928,14 @@ class ControlCenter extends HTMLElement {
     }
     return false;
   }
-  liveGauge(value, range) {
+  liveGauge(value, range, pos) {
     const box = this.shadowRoot.querySelector(".cc-sheet .ed-gauge"); if (!box) return;
     box.innerHTML = this.segRing(value);
-    const lim = this.targetRange();
-    range.style.setProperty("--p", ((Math.min(lim.max, Math.max(lim.min, value)) - lim.min) / (lim.max - lim.min) * 100).toFixed(1) + "%");
+    const lim = this.targetRange(), ui = window.__DEEPAL_COMPANION_UI;
+    /* the fill follows the thumb while it is dragged, and the accepted value when it is placed (keys, presets) */
+    range.style.setProperty("--p", this.targetFill(pos ?? ui.chargeTargetSliderValue(value, lim), lim) + "%");
+    range.dataset.off = String(value === lim.off);
+    range.setAttribute("aria-valuetext", value > 0 ? this.n(value, 0) + "%" : this.t("Off"));
     const val = this.shadowRoot.querySelector(".cc-sheet [data-ct-val]"); if (val) val.textContent = value > 0 ? this.n(value, 0) + "%" : this.t("Off");
     const info = this.shadowRoot.querySelector(".cc-sheet [data-ct-info]"); if (info) { const [text, tone] = this.chargeInfo(value); info.textContent = text; info.parentElement.dataset.tone = tone; }
     for (const button of this.shadowRoot.querySelectorAll('.cc-sheet [data-ed-set="target"]')) button.setAttribute("aria-pressed", String(Number(button.dataset.v) === value));
@@ -3700,6 +3948,7 @@ class ControlCenter extends HTMLElement {
       if (ed.kind === "charge") ed.target = Number(v);
       else if (ed.kind === "plan" && field === "pl-full") ed.draft.full = v === "1";
       else if (ed.kind === "schedule-edit" && field === "mode") ed.draft.mode = v;
+      else if (ed.kind === "schedule-edit" && field === "int-strategy") ed.draft.intelligent = { ...ed.draft.intelligent, strategy: v };
       else if (ed.kind === "schedule-edit" && field === "once") { ed.draft.repeat = v === "once" ? "once" : "custom"; if (v !== "once" && !(ed.draft.days || []).length) ed.draft.days = [0, 1, 2, 3, 4]; }
       this.paintEditor(); return true;
     }
@@ -3707,6 +3956,10 @@ class ControlCenter extends HTMLElement {
       const day = Number(button.dataset.edDay), days = new Set(ed.draft.days || []);
       days.has(day) ? days.delete(day) : days.add(day);
       ed.draft.days = [...days].sort((a, b) => a - b); ed.draft.repeat = "custom"; this.paintEditor(); return true;
+    }
+    if (button.dataset.edStep && button.dataset.edStep.startsWith("int:")) {
+      ed.draft.intelligent = intelligentStep(ed.draft.intelligent, button.dataset.edStep.slice(4), Number(button.dataset.v));
+      this.paintEditor(); return true;
     }
     if (button.dataset.edStep) {
       const s = ed.draft, next = Math.round((Number(s.temperature) + Number(button.dataset.v)) * 2) / 2;
@@ -3726,7 +3979,14 @@ class ControlCenter extends HTMLElement {
   }
   onEditorToggle(key, on, input) {
     const ed = this.editor; if (!ed) return false;
-    if (key === "ed-enabled") { ed.draft.enabled = on; return true; }
+    if (key === "ed-enabled") {
+      /* only the draft and the row itself change: no repaint, so focus and scroll stay where they are; Save schedule persists it */
+      ed.draft.enabled = on;
+      const row = input?.closest?.(".se-en");
+      if (row) { row.dataset.on = String(on); row.querySelector("[data-en-title]").textContent = this.t(on ? "Schedule enabled" : "Schedule disabled"); row.querySelector("[data-en-sub]").textContent = this.t(on ? "Ready for scheduled execution" : "Schedule will not run"); }
+      return true;
+    }
+    if (key === "ed-intelligent") { ed.draft.intelligent = { ...ed.draft.intelligent, enabled: on }; ed.reveal = on; this.paintEditor(); return true; }
     if (key === "pl-on" && ed.kind === "plan") { ed.draft.on = on; this.paintEditor(); return true; }
     if (key === "ed-wheel") { const c = { ...(ed.draft.comfort || {}) }; if (on) c.steering_wheel = "on"; else delete c.steering_wheel; ed.draft.comfort = c; return true; }
     if (key.startsWith("pr:")) { ed.battery[key.slice(3)] = on; this.paintEditor(); return true; }
@@ -3753,6 +4013,9 @@ class ControlCenter extends HTMLElement {
         const item = { ...ed.draft }; const config = this.data.precondition?.config || {};
         if (item.repeat !== "once") { const days = item.days || []; item.repeat = days.length === 7 ? "daily" : "custom"; }
         if (!this.data.precondition?.comfort_options) delete item.comfort;
+        /* a schedule that never had Intelligent Climate and does not use it is sent without it, so it stays exactly as it was */
+        const had = item.id && (config.schedules || []).find(x => x.id === item.id)?.intelligent;
+        if (!had && item.intelligent?.enabled !== true) delete item.intelligent;
         const list = item.id ? (config.schedules || []).map(s => s.id === item.id ? item : s) : [...(config.schedules || []), item];
         this.data.precondition = await this.req("precondition_set", { value: { schedules: list } });
         this.page.status?.(this.t("Schedule saved."), "success");
@@ -3783,6 +4046,7 @@ class ControlCenter extends HTMLElement {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(s.time || ""))) return fail("Choose a start time");
     if (s.repeat === "once" && !s.date) return fail("Choose a date for a one-time schedule");
     if (s.repeat !== "once" && !(s.days || []).length) return fail("Choose at least one weekday");
+    const problem = intelligentProblem(s.intelligent); if (problem) return fail(problem);
     ed.error = ""; return true;
   }
   backToSchedules() {
@@ -3951,7 +4215,7 @@ class ControlCenter extends HTMLElement {
   combinedWorkspace(range) {
     const cost = this.combinedMetric() === "cost";
     return '<div class="en-cmb">' + this.combinedHero() + '<section class="en-card en-chart"><header><h3>' + escape(this.t(cost ? "Recorded expenses per day" : "Energy per day")) + '</h3>' + this.metricSeg("combined", cost ? "cost" : "energy", [["energy", "Energy"], ["cost", "Cost"]]) + '</header>' + (cost ? this.combinedChart(range) : this.combinedEnergyChart(range))
-      + '<div class="legend">' + (cost ? '<span><i style="background:rgb(var(--pc-charge))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
+      + '<div class="legend">' + (cost ? '<span><i style="background:var(--chart-accent, rgb(var(--pc-charge)))"></i>' + escape(this.t("Electricity")) + '</span><span><i style="background:var(--c-paid)"></i>' + escape(this.t("Fuel")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced (not in the bars)")) + '</span>'
         : '<span><i class="k-free"></i>' + escape(this.t("Free")) + '</span><span><i class="k-paid"></i>' + escape(this.t("Paid")) + '</span><span><i class="k-unpriced"></i>' + escape(this.t("Not priced")) + '</span>') + '</div></section>'
       + '<div class="en-foot"><button type="button" class="ghost" data-eact="tab:charging">' + this.icon("mdi:ev-station") + escape(this.t("Charging sessions")) + '</button><button type="button" class="ghost" data-eact="tab:fuel">' + this.icon("mdi:gas-station-outline") + escape(this.t("Refuellings")) + '</button></div></div>';
   }
@@ -4170,7 +4434,7 @@ class ControlCenter extends HTMLElement {
   async mountSessionCurve(row) {
     const state = this.energy;
     try {
-      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.2&rev=20261213-02"), this.req("session_curve", { session_id: row.id })]);
+      const [module, data] = await Promise.all([import("./charging-curve.js?v=2.1.3&rev=20261219-02"), this.req("session_curve", { session_id: row.id })]);
       if (!this.energy || this.energy.detail !== row) return;
       const box = this.shadowRoot.querySelector(".cc-sheet [data-curve]"); if (!box) return;
       box.replaceChildren();
@@ -4240,12 +4504,10 @@ class ControlCenter extends HTMLElement {
     mark.setAttribute("data-sel", "true"); tip.textContent = mark.getAttribute("data-tip") || "";
     /* the Overview chart offers the day's sessions in the Energy workspace */
     if (!mark.closest(".cc-sheet") && chart.closest(".w") && mark.dataset.day) { const open = document.createElement("button"); open.type = "button"; open.className = "c-tip-go"; open.dataset.act = "day:" + mark.dataset.day; open.textContent = this.t("Sessions of this day"); tip.append(" ", open); }
-    /* in the Energy workspace a day also marks its charges in the list beside the chart */
+    /* in the Energy workspace a day also marks its charges in the list beside the chart; the chart and its tooltip stay in view (no automatic scroll) */
     const list = mark.closest(".cc-sheet")?.querySelector(".en-list");
     if (list) {
-      let first = null;
-      for (const row of list.querySelectorAll(".en-row")) { const on = row.dataset.day === mark.dataset.day; row.toggleAttribute("data-day-sel", on); if (on && !first) first = row; }
-      first?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      for (const row of list.querySelectorAll(".en-row")) { const on = row.dataset.day === mark.dataset.day; row.toggleAttribute("data-day-sel", on); }
     }
   }
   /* ---------- Customize dashboard (inline, inside the Overview) ---------- */
@@ -4326,7 +4588,7 @@ class ControlCenter extends HTMLElement {
     if (!this.sortableLoad) {
       this.sortableLoad = new Promise((resolve, reject) => {
         const script = document.createElement("script");
-        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.2&rev=20261213-02";
+        script.src = "/deepal_companion/frontend/sortable.min.js?v=2.1.3&rev=20261219-02";
         script.onload = () => window.Sortable ? resolve(window.Sortable) : reject(Error("The drag engine did not start"));
         script.onerror = () => reject(Error("The drag engine could not be loaded"));
         document.head.append(script);
@@ -4601,12 +4863,14 @@ class ControlCenter extends HTMLElement {
     if (edButton && !edButton.disabled && this.onEditorClick(edButton)) return;
     const energyButton = event.target.closest("[data-eact]");
     if (energyButton && energyButton.tagName !== "SELECT") { this.onEnergy(energyButton); return; }
+    if (event.target.closest?.("[data-st-clear]")) { this.clearSettingsSearch(); return; }
     const button = event.target.closest("[data-act]");
     if (!button) return;
     const action = button.dataset.act || "";
+    this.pendingReveal = button.dataset.sr ? this.searchById?.get(button.dataset.sr) || null : null;
     try {
       if (action === "customize") { this.beginEdit(); return; }
-      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.2&rev=20261213-02").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
+      if (action === "add-dashboard") { import("./companion-dashboard.js?v=2.1.3&rev=20261219-02").then(module => module.showDashboardAdd(this.page)).catch(error => this.page.status?.(error?.message || String(error), "error")); return; }
       if (action.startsWith("view:")) { this.go(action.slice(5)); return; }
       if (action === "close" || action === "sheet:cancel") { this.closeSheet(); return; }
       if (action === "dismiss") { this.closeSheet(false, false, true); return; }
@@ -4645,7 +4909,7 @@ class ControlCenter extends HTMLElement {
         const kind = action.slice(5);
         /* Explore opens the detailed workspace on the range chosen here */
         if ((kind === "energy" || kind === "fuel") && this.custom && !this.drOpen) this.keepRangeOnce = true;
-        this.open(kind).catch(error => this.page.status?.(error?.message || String(error), "error"));
+        this.open(kind).then(() => this.revealPending()).catch(error => this.page.status?.(error?.message || String(error), "error"));
         return;
       }
     } catch (error) { this.page.status?.(error?.message || String(error), "error"); }
@@ -4667,7 +4931,7 @@ class ControlCenter extends HTMLElement {
       if (next === (Number(this.periodOffset) || 0)) return;
       this.periodOffset = next;
       state.rows = []; state.next = null; state.more = false; state.loading = true;
-      this.paintEnergy(); this.load({ silent: true }); this.loadSessions(); return;
+      this.paintEnergy(); this.load({ silent: true, period: true }); this.loadSessions(); return;
     }
     const value = control.dataset.value || control.value;
     if (act === "period") {
@@ -4679,8 +4943,8 @@ class ControlCenter extends HTMLElement {
       this.saveRangePreference("history", this.rangeChoice("history", { mode: value }));
       /* "busy" is the in-flight marker loadSessions itself sets; anything else would block the reload */
       state.rows = []; state.next = null; state.more = false; state.loading = true;
-      this.paintEnergy(); this.paint();
-      this.load({ silent: true }); this.loadSessions(); return;
+      this.paintEnergy();
+      this.load({ silent: true, period: true }); this.loadSessions(); return;
     }
     if (act === "location" || act === "sort") {
       if (value === state[act]) return; state[act] = value;
@@ -4713,6 +4977,18 @@ class ControlCenter extends HTMLElement {
     }
   }
   onKey(event) {
+    if (this.onSettingsSearchKey(event)) return;
+    /* The charge limit slider has two step sizes (5 % up to 95, then 1 %): its arrow keys use the same rule as the
+       steppers, so the coarse part cannot trap the keyboard on one value. */
+    if (this.editor?.kind === "charge" && event.target.closest?.('input[data-ed="target"]')) {
+      const dir = event.key === "ArrowRight" || event.key === "ArrowUp" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1 : 0;
+      if (dir) {
+        event.preventDefault();
+        const ui = window.__DEEPAL_COMPANION_UI, range = this.targetRange(), next = ui?.chargeTargetStep?.(this.editor.target, dir, range), rng = event.target;
+        if (next !== undefined) { this.editor.target = next; rng.value = String(ui.chargeTargetSliderValue(next, range)); this.liveGauge(next, rng); }
+        return;
+      }
+    }
     const handle = event.target.closest?.(".drag-handle");
     if (handle && this.edit?.active && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       event.preventDefault();
@@ -4741,7 +5017,7 @@ class ControlCenter extends HTMLElement {
       if (this.page?.shadowRoot?.querySelector("dialog[open]") || this.shadowRoot.querySelector("dialog[open]") || this.canonRoot?.querySelector("dialog[open]") || document.querySelector("dialog[open]")) return; /* a nested editor closes itself first */
       event.preventDefault(); event.stopPropagation();
       if (this.sheetBack) { const back = this.sheetBack; this.sheetBack = null; back(); return; } /* Escape leaves a module editor first */
-      this.closeSheet(false, false, true); return;
+      this.closeSheet(); return; /* only the top window: its parent comes back */
     }
     if (event.key !== "Tab") return;
     const veil = this.shadowRoot.querySelector(".cc-veil"); if (!veil) return;

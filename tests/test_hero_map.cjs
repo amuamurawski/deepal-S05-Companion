@@ -229,7 +229,7 @@ const ok = (name, cond, extra) => { console.log(cond ? "ok  " : "FAIL", name, co
       meta: (sr.querySelector(".hmap-info [data-loc-meta]") || {}).textContent || "",
       kicker: (sr.querySelector("[data-loc-kicker]") || {}).textContent || "",
       text: (info || {}).textContent || "",
-      buttonOn: !!btn && btn.classList.contains("on"),
+      buttonOn: !!btn && btn.getAttribute("aria-pressed") === "true" && !btn.classList.contains("on"), /* the open map shows an X with no ring: it is pressed for assistive tech and carries no "on" ring class */
       actionHtml: action ? action.innerHTML : "",
       actions: [...sr.querySelectorAll(".hmap-open, .foot")].filter((e) => { const s = getComputedStyle(e), b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && s.visibility !== "hidden" && s.display !== "none"; }).length,
       hostBg: host ? getComputedStyle(host).backgroundColor : "",

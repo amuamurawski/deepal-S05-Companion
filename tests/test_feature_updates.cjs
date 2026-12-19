@@ -56,7 +56,7 @@ module.exports=async page=>{
  const chargingControls=await page.evaluate(()=>{
    const card=document.getElementById('curve-qa-card'),ui=window.__DEEPAL_COMPANION_UI;
    ui.updatePreview(card,{prefix:'s05',hero_style:'carview',hidden:['charge','costs','curve']});card._hview='iso';ui.applyPreview(card,window.testHass,'ac',true);card._force();
-   const styles={};for(const style of ['line','text','big','beside']){card._c.charge_style=style;card._force();styles[style]={shown:!card._el.chgbox.hidden,text:card._el.chgbox.textContent};}
+   const styles={};for(const style of ['above','beside','split','icons']){card._c.charge_style=style;card._force();styles[style]={shown:!card._el.chgbox.hidden,text:card._el.chgbox.textContent};}
    const rowHidden=card._el.charge.hidden,buttonVisible=!card._el.vtg.hidden;card._el.vtg.click();const topVisible=!card._el.cvt.hidden;card._el.vtg.click();const chargingVisible=!card._el.cvi.hidden&&card._el.cv.classList.contains('chg');
    const widget=document.createElement(ui.settingsTag);widget.hass=window.testHass;widget.cfg=ui.normalize({prefix:'s05'});widget.tab='charging';document.body.append(widget);const html=widget._tabCharge(widget.cfg||widget._cfg);widget.remove();
    return {styles,rowHidden,buttonVisible,topVisible,chargingVisible,duplicate:html.includes('data-tgl="charge_curve"')};

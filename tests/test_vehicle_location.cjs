@@ -13,7 +13,7 @@ function loadModel() {
     effPrefix: () => "s05",
   };
   vm.createContext(ctx);
-  vm.runInContext(code + "\nthis.api={LOCATION_MODES,locMode,locNum,locCoord,locEntityAuto,locEntity,locZones,locHome,locZoneAt,locZoneNamed,locDistance,locRead,locView,locAction,locActionView,locSig,locAgo};", ctx, { filename: "location-model.js" });
+  vm.runInContext(code + "\nthis.api={LOCATION_MODES,locMode,locNum,locCoord,locEntityAuto,locEntity,locZones,locHome,locZoneAt,locZoneNamed,locDistance,locRead,locView,locAction,locActionView,locSig,locAgo,locHeading,locBearing,locStep,locHistoryHeading};", ctx, { filename: "location-model.js" });
   return ctx.api;
 }
 const M = loadModel();
@@ -142,6 +142,49 @@ assert.strictEqual(M.locAgo(20 * 1000), "just now", "seconds read as just now");
 assert.strictEqual(M.locAgo(5 * 60000), "5 min ago", "minutes are counted");
 assert.strictEqual(M.locAgo(3 * 3600000), "3 h ago", "hours are counted");
 assert.strictEqual(M.locAgo(NaN), "", "an unknown age prints nothing");
+
+// ── direction of the car ────────────────────────────────────────────────────
+assert.strictEqual(M.locHeading(0), null, "0 is what a parked car sends, not a direction");
+assert.strictEqual(M.locHeading("90"), 90, "a heading from the tracker is used");
+assert.strictEqual(M.locHeading(361), null, "a heading out of range is ignored");
+assert.ok(Math.abs(M.locBearing({ lat: 0, lon: 0 }, { lat: 0, lon: 1 }) - 90) < 0.01, "due east is 90 degrees");
+const t0 = M.locStep(null, { lat: 0, lon: 0 }, null);
+assert.strictEqual(t0.heading, null, "one position gives no direction");
+assert.strictEqual(M.locStep(t0, { lat: 0, lon: 0.0001 }, null), t0, "GPS wander under 25 m never turns the car");
+const t1 = M.locStep(t0, { lat: 0, lon: 0.001 }, null);
+assert.ok(Math.abs(t1.heading - 90) < 0.01, "a real move gives the direction");
+assert.strictEqual(M.locStep(t1, { lat: 0, lon: 0.001 }, null).heading, t1.heading, "a parked car keeps its direction");
+assert.strictEqual(M.locStep(t1, { lat: 0, lon: 0.001 }, 200).heading, 200, "the tracker's own heading wins");
+const rows = [{ a: { latitude: 0, longitude: 0 } }, { a: {} }, { a: { latitude: 0.001, longitude: 0 } }];
+assert.ok(Math.abs(M.locHistoryHeading(rows)) < 0.01, "history gives a parked car its last direction (north here)");
+assert.strictEqual(M.locHistoryHeading([]), null, "no history, no direction");
+
+/* ── the car on the map: home with a red mark without a position, turned the short way, nothing on an old engine ── */
+{
+  const node = () => ({ style: {}, attrs: {}, getAttribute(k) { return this.attrs[k] ?? null; }, setAttribute(k, v) { this.attrs[k] = v; } });
+  const env = { window: {}, customElements: { get: () => undefined }, document: { createElement: () => { const img = node(), mark = node(); return { style: {}, querySelector: (s) => (s === "img" ? img : mark) }; } },
+    carMarkerUrl: (color) => "marker/" + color, locStep: M.locStep, locHistoryHeading: M.locHistoryHeading, DeepalS05Card: function () {}, registerCardComponent: () => {} };
+  vm.createContext(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "source/companion-location.js"), "utf8") + "\nthis.Part = CompanionLocationPart;", env);
+  const part = new env.Part({ config: () => ({ car_color: "blue" }), hass: () => null, preview: () => false });
+  const map = { editableLocations: [], entities: [1] };
+  const record = { el: map, car: null, sig: "", angle: 0, m: { mapped: false, entity: "t", home: { lat: 1, lon: 2 }, accuracy: null } };
+  part.paintCar(record);
+  const mark = record.car.querySelector("span"), img = record.car.querySelector("img");
+  assert.strictEqual(JSON.stringify(map.editableLocations[0].location), "[1,2]", "without a position the car stands at home");
+  assert.strictEqual(mark.style.display, "grid", "and carries the red mark");
+  assert.strictEqual(img.attrs.src, "marker/blue", "in the chosen paint colour");
+  assert.strictEqual(map.entities.length, 0, "the standard marker is not drawn under it");
+  const drive = (heading) => { record.m = { mapped: true, entity: "t", coord: { lat: 3, lon: 4 }, heading, accuracy: null }; part.track(record.m); part.paintCar(record); };
+  drive(350);
+  assert.strictEqual(mark.style.display, "none", "a real position has no mark");
+  drive(10);
+  assert.strictEqual(((record.angle % 360) + 360) % 360, 10, "the car points to the new heading");
+  assert.ok(record.angle === 10 || record.angle === 370, "turned the short way");
+  const old = { el: { entities: [1] }, m: record.m, car: null, sig: "", angle: 0 };
+  part.paintCar(old);
+  assert.strictEqual(old.el.entities.length, 1, "an engine without editableLocations keeps the standard marker");
+}
 
 // ── Quick Action gating ─────────────────────────────────────────────────────
 assert.strictEqual(M.locAction(hassFixture({ "device_tracker.s05_location": tracker("home", { latitude: 1, longitude: 2 }) }, {}), { ...base, location_mode: "popup" }), true, "Popup mode shows the Quick Action");
@@ -294,11 +337,16 @@ assert.ok(bundle.includes("loc-map-demo") && bundle.includes("Map preview"), "th
 assert.ok(/this\._tg\("location_on"/.test(bundle), "the Appearance Studio has the on/off switch");
 assert.ok(/this\._tg\("location_hide"/.test(bundle) && bundle.includes('data-set="location_entity"'), "the Appearance Studio has the entity field and the hide choice");
 assert.ok(bundle.includes('node.style.order = String(Math.max(0, (c.order || []).indexOf("location")))'), "the section follows the saved widget order");
-assert.ok(bundle.includes("location_hide: true"), "hiding is on by default");
+assert.ok(bundle.includes("location_hide: false"), "hiding is off by default: the car stays on the map");
+assert.ok(bundle.includes("editableLocations") && bundle.includes("images/marker/"), "the car is drawn with its own top view");
+/* Settings Accessibility: the window's gear opens the one editor, only for an administrator, never in the preview; the section list never writes location_on. */
+assert.ok(bundle.includes("data-loc-settings") && bundle.includes("canSettings:") && bundle.includes("#control-center/location-setup"), "the card's location window has a settings gear that opens the Vehicle location settings");
+assert.ok(/canSettings: \(\) => !!\(this\._rawHass \|\| this\._hass\)\?\.user\?\.is_admin/.test(bundle), "the gear is for administrators, like the card's Settings button");
+assert.ok(!/hidden:[^;]*location_on/.test(bundle.slice(bundle.indexOf("if (d.vis)"), bundle.indexOf("if (d.vis)") + 900)), "showing or hiding a section never changes location_on");
 
 const front = (name) => fs.readFileSync(path.join(ROOT, "custom_components/deepal_companion/frontend", name), "utf8");
 const panel = front("companion-panel.js");
-for (const preset of ["loc-home", "loc-work", "loc-zone", "loc-away", "loc-unknown"]) assert.ok(panel.includes("'" + preset + "'"), "the Appearance Studio preview offers " + preset);
+for (const preset of ["loc-home", "loc-work", "loc-zone", "loc-away", "loc-unknown"]) assert.ok(!panel.includes("'" + preset + "'"), "the Appearance Studio preview offers " + preset);
 const cc = front("companion-control-center.js");
 assert.ok(/case "location": return this\.locationMarkup\(\)/.test(cc), "the Control Center renders the location widget");
 assert.ok(/widgetShown\(id\)/.test(cc) && cc.includes('id !== "location"'), "the widget is gated on the saved configuration");

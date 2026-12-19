@@ -37,6 +37,22 @@ def summary(period=PERIOD, chart=CHART, fuel=FUEL, has_fuel=True, zone=ATHENS, c
     return pricing.expense_summary(period, chart, fuel, start, end, zone, currency, has_fuel)
 
 
+class OdometerDistance(unittest.TestCase):
+    """The distance behind the cost per km: last known reading at the end minus the one at the start."""
+
+    def test_readings_before_inside_and_after_the_period(self):
+        of = pricing.odometer_distance
+        self.assertEqual(of([(50, 1000), (120, 1040), (180, 1100), (250, 1300)], 100, 200), 100)  # the reading before the start counts, the later one does not
+        self.assertEqual(of([(120, 1040), (180, 1100)], 100, 200), 60)  # nothing known before: from the first reading
+        self.assertEqual(of([(180, 1100), (50, 1000), (120, 1040)], 100, 200), 100)  # the order does not matter
+        self.assertEqual(of([(50, 1000), (150, 1000)], 100, 200), 0)  # a car that did not move
+
+    def test_unknown_is_none_never_zero(self):
+        of = pricing.odometer_distance
+        for readings in ([], [(50, 1000)], [(50, None), (60, None)], [(50, 1000), (150, 900)], [(250, 1000), (260, 1010)]):
+            self.assertIsNone(of(readings, 100, 200), readings)
+
+
 class Reconciliation(unittest.TestCase):
     def test_the_figures_of_the_fixture(self):
         out = summary()

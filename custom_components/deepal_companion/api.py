@@ -15,7 +15,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
-from .const import (CAR_LOG_SIGNAL, CARD_PANEL_URL, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SETTING_CONSTRAINTS,
+from .const import (CAR_LOG_SIGNAL, CARD_PANEL_URL, CHARGE_TARGET_FINE_FROM, CHARGE_TARGET_FINE_STEP, CHARGE_TARGET_MAX,
+                    CHARGE_TARGET_MIN, CHARGE_TARGET_STEP, DEFAULT_PROFILES, DOMAIN, PLAN_SIGNAL, RANGES, SETTING_CONSTRAINTS,
                     SHARED_KEYS, SIGNAL, legacy_charge_target, valid_charge_target)
 from .database import UNDO_DAYS
 from .pricing import charge_day_totals, expense_summary, refuel_day_totals
@@ -278,7 +279,8 @@ MAX_PERIOD_SLACK = 2 * 3600
 async def expenses_request(hass, runtime, vehicle, data):
     """The recorded expenses of a period (electricity, fuel and the total, the daily amounts and the average prices), the one
     place these figures are computed; the cards only format and draw them. Reads are open to every user of the vehicle.
-    The optional previous_start_time/previous_end_time give the same figures for the period to compare with (no daily list)."""
+    The optional previous_start_time/previous_end_time give the same figures for the period to compare with (no daily list).
+    With distance: true the total also carries the odometer distance and the cost per km."""
     hub = hass.data[DOMAIN]
     zone, currency = ha_zone(hass), getattr(getattr(hass, "config", None), "currency", None) or "EUR"
     has_fuel = _has_fuel(runtime)
@@ -288,7 +290,8 @@ async def expenses_request(hass, runtime, vehicle, data):
             raise ValueError("Choose a period of up to 366 days")
         dashboard = await runtime.charging_dashboard(start, end)
         rows = await hub.read_db(lambda snap: snap.refuels(vehicle, start, end)) if has_fuel else []
-        out = expense_summary(dashboard["period"], dashboard["chart_rows"], rows, start * 1000, end * 1000, zone, currency, has_fuel)
+        distance = await runtime.odometer_distance(start, end) if daily and data.get("distance") is True else None
+        out = expense_summary(dashboard["period"], dashboard["chart_rows"], rows, start * 1000, end * 1000, zone, currency, has_fuel, distance)
         if not daily:
             out.pop("days")
         return out
@@ -627,7 +630,8 @@ async def request(hass, connection, msg):
                 if key in patch and (isinstance(patch[key], bool) or not isinstance(patch[key], (int, float)) or not low <= patch[key] <= high):
                     raise ValueError("%s must be between %s and %s" % (key.replace("_", " "), low, high))
             if "charge_target" in patch and not valid_charge_target(patch["charge_target"]):
-                raise ValueError("The charge target must be 0 (off) or 50 to 100 in steps of 5")
+                raise ValueError("The charge target must be 0 (off), or %d to %d: steps of %d up to %d, then steps of %d" % (
+                    CHARGE_TARGET_MIN, CHARGE_TARGET_MAX, CHARGE_TARGET_STEP, CHARGE_TARGET_FINE_FROM, CHARGE_TARGET_FINE_STEP))
             if "refuel_detection" in patch and not isinstance(patch["refuel_detection"], bool):
                 raise ValueError("Refuelling detection must be on or off")
             if "refuel_source" in patch and patch["refuel_source"] not in ("level", "volume"):
@@ -635,6 +639,9 @@ async def request(hass, connection, msg):
             for key in patch:
                 if key.startswith("notify_") and key.endswith("_level") and patch[key] not in ("red", "orange", "yellow", "green"):
                     raise ValueError("Choose red, orange, yellow or green")
+            for key, label in (("card_padding", "Card margins"), ("popup_padding", "Popup margins")):
+                if key in patch and patch[key] not in ("none", "half", "normal"):
+                    raise ValueError("%s must be none, half or normal" % label)
             expected_revision = data.get("expected_revision")
             if not isinstance(expected_revision, list) or len(expected_revision) != 2 or any(isinstance(n, bool) or not isinstance(n, int) for n in expected_revision):
                 raise ValueError("Settings revision missing. Reload before saving.")

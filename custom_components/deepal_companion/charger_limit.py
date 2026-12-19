@@ -96,7 +96,7 @@ STOP_WORDS = re.compile(r"lock|block|bloque|disabl|paus|stop|inhibit|sperr|blocc
 # Spanish "carga" counts as a whole word only (not "cargador" or "descarga"); "_" separates words, as in entity ids.
 ALLOW_WORDS = re.compile(r"charg(?:e|ing)|enabl|allow|start|(?<![^\W\d_])(?:re)?carga(?![^\W\d_])|cargar|laden|ricarica|power|activ")
 ACTIVITY = {
-    "stopped": ("Charge limit reached · {0}%", "info", "mdi:battery-charging-high"),
+    "stopped": ("Charge target reached · {0}%", "info", "mdi:battery-charging-high"),
     "would_stop": ("Dry run: would stop charging at {0}%", "info", "mdi:battery-charging-high"),
     "released": ("Charger released", "info", "mdi:power-plug"),
     "paused": ("Charging limit paused", "info", "mdi:pause-circle-outline"),
@@ -844,7 +844,7 @@ class ChargerLimit:
         return self.hass.states.get(entity) if entity else None
 
     def target(self):
-        """The stored target. A legacy value (45, 77, 97, …) keeps the enforcement it had before the upgrade;
+        """The stored target. A legacy value (45, 77, 91, …) keeps the enforcement it had before the upgrade;
         only an invalid value (negative, over 100, fractional, text) reads as 0 (off)."""
         try:
             return normalise_charge_target(float(self.runtime.config.get("charge_target") or 0))

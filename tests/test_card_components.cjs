@@ -22,8 +22,9 @@ ctx.run({ n: 1 }, "update"); ctx.run({ n: 1 }, "mount"); ctx.run({ n: 1 }, "dest
 assert.deepStrictEqual(log, ["u:design:1", "u:charge-prompt:1", "u:refuel:1", "u:charge-curve:1", "u:charge-cost:1", "u:location:1", "d:location", "d:charge-cost", "d:charge-curve", "d:refuel", "d:design"]); checks++;
 
 /* Cleanup order: component destroys run first in the card's own disconnectedCallback, while _el and the DOM are intact; the
-   bridge teardown (save, unsubscribe) wraps it and runs before. Destroys use only their own state, so that order is safe. */
-ok(/  disconnectedCallback\(\) \{\n    runCardComponents\(this, "destroy"\);\n    clearTimeout\(this\._pendTick\)/.test(bundle), "component destroys run first in the base disconnect");
+   Energy panel cleanup follows, then timers; the bridge teardown (save, unsubscribe) wraps it and runs before. Destroys use only
+   their own state, so that order is safe. */
+ok(/  disconnectedCallback\(\) \{\n    runCardComponents\(this, "destroy"\);\n    const en = this\._enEl; this\._enEl = null; en\?\.energyCleanup\?\.\(\);\n    clearTimeout\(this\._pendTick\)/.test(bundle), "component destroys run first in the base disconnect");
 ok(/  connectedCallback\(\) \{[\s\S]*?runCardComponents\(this, "mount"\);\n  \}/.test(bundle), "component mounts run in the base connect");
 
 /* Statistics live in their own component; the card keeps only thin adapters. */

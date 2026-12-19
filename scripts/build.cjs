@@ -38,7 +38,8 @@ function expandIncludes(src,base="source"){
 // tests/test_build_incremental.cjs and tests/test_card_components.cjs load these helpers without running the build.
 if(require.main!==module){module.exports={writeIfChanged,finishFrontend,writes,expandIncludes};return;}
 const version=JSON.parse(fs.readFileSync(root+"/manifest.json","utf8")).version;
-const revision=fs.readFileSync(root+"/const.py","utf8").match(/FRONTEND_REVISION = "([^"]+)"/)[1];
+// The one source of the revision is const.py. Whitespace and quote style around the value do not matter.
+const revision=fs.readFileSync(root+"/const.py","utf8").match(/^FRONTEND_REVISION\s*=\s*["']([^"']+)["']/m)[1];
 cp.execFileSync(process.execPath,["scripts/build-tokens.cjs"],{stdio:"inherit"});
 cp.execFileSync(process.execPath,["scripts/build-cost-design.cjs"],{stdio:"inherit"});
 // Required replacement anchors: fail the build when one is missing, or repeated where exactly one is required. first:true keeps String.replace first-match semantics.
@@ -67,7 +68,7 @@ const modelHook="      const m = model(raw, tEnd, cap, t0, nDS, cur, K.haFmt(has
 energy=req(energy,"source/energy.js",modelHook,modelHook+"\n"+fs.readFileSync("source/companion-energy-hook.js","utf8"));
 energy=req(energy,"source/energy.js",'this.cacheKey=this.key+"_"+(card._hass?.user?.id||"local");','this.cacheKey=this.key+"_"+(card._hass?.user?.id||"local")+"_"+(card._companion?.vehicle_id||"");');
 // ChargingCosts.history in source/energy.js reads the backend sessions (pricing and Per day totals) and handles a failed read; result(g) shows only that backend pricing, no browser fallback.
-energy=req(energy,"source/energy.js",'const LOAD = () => K.loaderHtml("bolt");','EN.ChargingCosts = ChargingCosts;\nEN.styles = PCSS;\nconst LOAD = () => K.loaderHtml("bolt");');
+energy=req(energy,"source/energy.js",'const LOAD = () => K.loaderHtml("bolt");','EN.ChargingCosts = ChargingCosts;\nEN.styles = (window.__DEEPAL_COMPANION_UI?.controlsCss || "") + PCSS;\nconst LOAD = () => K.loaderHtml("bolt");');
 energy=req(energy,"source/energy.js",'  let off = 0, period = 7, reqId = 0, limitT = null;','  let off = 0, period = 7, reqId = 0, limitT = null;\n  let costView=false,lastEnergyModel=null;');
 energy=req(energy,"source/energy.js",'EN.panel = (d, card, options = {}) => {',fs.readFileSync("source/charging-history.js","utf8")+"\n"+fs.readFileSync("source/charging-chart.js","utf8")+"\n"+fs.readFileSync("source/charging-cost-view.js","utf8")+'\nEN.panel = (d, card, options = {}) => {');
 energy=req(energy,"source/energy.js",'      const t0 = wkStart(off,real), tEnd =',fs.readFileSync("source/charging-cost-run.js","utf8")+'\n      const t0 = wkStart(off,real), tEnd =');
@@ -80,7 +81,7 @@ energy=energy.replace('if(g.pricing&&JSON.stringify(g.assignment||null)===JSON.s
 built["energy/energy.js"]=energy.replace(/\r\n/g,"\n");
 for(const file of ["charging-curve.js","precondition-controls.js","companion-precondition.js","companion-card.js","energy/energy.js","notification-rules.js","companion-panel.js","companion-dashboard.js","companion-health.js","companion-charger.js","companion-car-log.js","companion-maintenance.js","companion-live.js","companion-card-panel.js","profile-field.js","notification-activity.js","cost-design.js","companion-cost-design.js","loader.js","companion-control-center.js","companion-alert-center.js","notification-model.js",...fs.readdirSync(front+"/lang").filter(x=>x.endsWith(".js")).map(x=>"lang/"+x)]){
  if(file.startsWith("lang/"))writeIfChanged(front+"/"+file,fs.readFileSync(front+"/"+file,"utf8").replaceAll("__DEEPAL_S05_","__DEEPAL_COMPANION_"));
- writeIfChanged(front+"/"+file,(built[file]??fs.readFileSync(front+"/"+file,"utf8")).replace(/\?v=\d+\.\d+\.\d+(?:-[\w.]+)?(?:&rev=[\w.-]+)?/g,'?v='+version+'&rev='+revision).replaceAll('?v=${CARD_VERSION}', '?v=${CARD_VERSION}&rev='+revision));
+ writeIfChanged(front+"/"+file,(built[file]??fs.readFileSync(front+"/"+file,"utf8")).replace(/\?v=\d+\.\d+\.\d+(?:-[\w.]+)?(?:&rev=[\w.-]+)?/g,'?v='+version+'&rev='+revision).replace(/\?v=\$\{CARD_VERSION\}(?:&rev=[\w.-]+)?/g,'?v=${CARD_VERSION}&rev='+revision));
  cp.execFileSync(process.execPath,["--check",front+"/"+file]);
  writeIfChanged(front+"/"+file+".gz",z.gzipSync(fs.readFileSync(front+"/"+file)));
 }

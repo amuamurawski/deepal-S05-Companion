@@ -105,8 +105,8 @@ The preview shows the actions selected for that alert. Lock sends a real vehicle
 
 ## Alerts and the Charger limit
 
-- **Charge limit reached** follows **Charge limit** (Charger setup). The alert shows "Follows Charge limit (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
-- While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charge limit reached** is not sent while the limit is about to stop or has stopped. The limit sends one message instead ("Charge limit reached · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
+- **Charge target reached** follows the **Charge target**. The alert shows "Follows Charge target (N %)" and uses the current target without being saved again. Its own number is used only while the target is Off or 100 %.
+- While the Charger limit has the charger stopped on purpose, **Charging complete**, **Charging interrupted** and **Plugged in, but not charging** do not fire, and **Charge target reached** is not sent while the limit is about to stop or has stopped. The Charger limit sends one message instead ("Charge target reached · N%"). This applies only when the limit is Live and can reach a phone (the master switch is on and an enabled alert has a device). In Dry run or Off, or without a phone, the alerts work as usual.
 - The limit's stopped, would-stop, released and paused messages are silent during the quiet hours of the first enabled alert that has quiet hours. A failure to stop or release is always loud.
 
 ## Set quiet hours
@@ -122,7 +122,7 @@ Critical alerts are exempt from quiet hours. Under the overview’s **Advanced**
 ## Test a notification
 
 1. Select at least one phone under **Devices to notify**.
-2. Open an alert and choose **Send a test of this notification**, or use the overview test.
+2. Open an alert and choose **Send test**, or use the overview test (**Send test notification**).
 3. Check the result message in Companion.
 4. Confirm receipt on the selected phone.
 5. Save any settings you want to keep.
@@ -187,6 +187,12 @@ The **LIVE** tag next to each name is yellow while that notification is on and g
 3. Choose **End test** when finished.
 
 A test uses a separate notification from a real one, and ending it leaves your real notification unchanged. If a normal test notification works but a live test does not, check live-activity permissions, the app version and the connection to Home Assistant.
+
+## What to expect
+
+- **Companion's alerts are its own.** They are created by Companion from the car's Home Assistant entities and the rules you set here. They are separate from any alerts that the Deepal app or the car itself sends.
+- **Alerts follow the car's data.** A car that sleeps reports late, so an alert can arrive later than the event. Companion cannot guarantee delivery: your phone, its network and the Companion App also play a part. Use **Send test** (see [Test a notification](#test-a-notification)) to check your setup.
+- **Numbers in alert texts.** Alert and activity texts are written on the Home Assistant server, which has no number-format preference for each recipient. They use plain numbers (for example `1234.5`), even if your own pages show `1.234,5`. Their language and dates follow your **Notification language** (see the settings reference).
 
 ## Language
 

@@ -9,7 +9,7 @@ const SECTION_LABELS = {
   actions: "Control buttons",
   status: "Status (on the image)",
   stats: "Temperature & battery",
-  location: "Vehicle location",
+  location: "Location section",
   info: "Info",
   charge: "Charging (when plugged in)",
   costs: "Charging costs",
@@ -38,6 +38,9 @@ const BUTTON_LABELS = {
 };
 
 const AUTO_FUEL_RANGE = 940;
+/* Card and Popup margins: the supported choices and the one effective-value fallback (mergeConfig, the card and the settings). */
+const SPACING_CHOICES = ["none", "half", "normal"];
+const spacingChoice = (value) => (SPACING_CHOICES.includes(value) ? value : "none");
 const DEFAULTS = {
   prefix: "s05",
   name: "", // empty → device name from the integration (otherwise "Deepal S05")
@@ -72,7 +75,7 @@ const DEFAULTS = {
   location_on: false, // Vehicle location: off by default, so an existing card never changes
   location_entity: "", // device_tracker of the car; empty = automatic discovery of the vehicle's own tracker
   location_mode: "expand", // embed (compact ambient map) | expand (compact location strip) | popup (Quick Action + window) | hero (the map replaces the vehicle in the hero)
-  location_hide: true, // hide the section or the Quick Action while there is no usable position
+  location_hide: false, // hide the section or the Quick Action while there is no usable position
   info_custom: [], // [{entity, label, icon, unit, tap_action}]; long press always opens more-info
   entities: {},
   images: {},
@@ -87,8 +90,8 @@ const DEFAULTS = {
   hero_sky: "off", // Car View background: off (plain black) · auto (sun/moon/clouds by time of day; sun.sun if present) · neon (automatic Neon city photo) · neon-day · neon-afternoon · neon-night · morning · afternoon · evening · night
   car_side: "auto", // Car View 3/4 side: auto (shows the passenger side while only passenger-side doors/windows are open) | driver | passenger
   iso_wheels: "cover", // wheels in Car View: cover (20" with caps) · open (20" without caps) · pro (18")
-  charge_style: "beside", // line · text · big · beside
-  charge_target: 0, // Companion charging target in percent: 0 = off, 50–100 in 5 % steps. The card shows it; with the Charger limit on, the backend stops the charger at it. 100 = full and never an early stop. It never changes the car's own limit
+  charge_style: "split", // above · beside · split · icons
+  charge_target: 0, // Companion charging target in percent: 0 = off, 50–95 in 5 % steps and 96–100 in 1 % steps. The card shows it; with the Charger limit on, the backend stops the charger at it. 100 = full and never an early stop. It never changes the car's own limit
   charge_curve_gap: 15, // minutes: in the live curve a stop longer than this starts a new charge
   charge_curve_refresh: 5, // minutes: while charging, the end of the charging curve moves to now at least this often when the car reports nothing new
   charge_curve_missing: true, // Highlight Missing Data: lighter line and a tooltip across gaps between readings; false keeps one plain line
@@ -109,8 +112,8 @@ const DEFAULTS = {
   pending_fx: "arc", // effect on a control button while it waits for the car: arc | pulse | neon
   charge_fx: "flow_port", // charging effect on the car: flow_port | flow | port | sweep | none
   toasts: true, // messages on the screen
-  card_padding: "half", // normal | half | none (edge-to-edge image)
-  popup_padding: "half", // normal | half | none
+  card_padding: "none", // normal | half | none (edge-to-edge image)
+  popup_padding: "none", // normal | half | none
   target_style: "wheel", // temperature selector in Climate: wheel | bar
   accent_color: "green", // green | blue | violet | amber | rose | cyan | lime | coral | orange: theme colour of the whole card
   toast_position: "bottom", // on the image: bottom | top (capsule)

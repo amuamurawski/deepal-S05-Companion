@@ -139,6 +139,18 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         data = {"start_time": 1_779_900_000, "end_time": 1_780_100_000}
         ev = (await self.request("expenses_get", data)).results[0]
         self.assertEqual((ev["fuel"], ev["total"]["amount"], ev["total"]["state"]), (None, 1.72, "priced"))
+        self.assertIsNone(ev["total"]["cost_per_km"], "the distance is only read when it is asked for")
+        asked = []
+        async def distance(start, end):
+            asked.append((start, end)); return 100
+        runtime.entities = {**getattr(runtime, "entities", {}), "odo": "sensor.odo"}
+        runtime.odometer_distance = distance
+        per_km = (await self.request("expenses_get", {**data, "distance": True, "previous_start_time": 1_779_700_000})).results[0]
+        self.assertEqual((per_km["total"]["distance_km"], per_km["total"]["cost_per_km"]), (100, 0.0172))
+        self.assertEqual(len(asked), 1, "the compared period reads no distance")
+        runtime.entities["odo"] = "sensor.secret"
+        self.assertTrue((await self.request("expenses_get", {**data, "distance": True}, Connection(admin=False))).errors, "a user who may not read the odometer gets no answer at all, as before")
+        runtime.entities["odo"] = "sensor.odo"
         runtime.has_fuel = lambda: True
         self.db.create_refuel("car", 1_780_000_000_000, 25, 50.0, "EUR", True)
         phev = await self.request("expenses_get", {**data, "previous_start_time": 1_779_700_000, "previous_end_time": 1_779_900_000}, Connection(admin=False))
@@ -353,20 +365,48 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plain.results[0]["integration"]["can_edit"])
 
     async def test_charge_target_accepts_goals_and_rejects_out_of_range(self):
-        # The one product rule: 0 (off), or 50–100 in steps of 5. 100 is a valid full target, not off.
-        for good in (0, 50, 80, 100):
+        # The one product rule: 0 (off), 50–95 in steps of 5, then 96–100 in steps of 1. 100 is a valid full target.
+        for good in (0, 50, 80, 95, 96, 97, 100):
             accepted = await self.request('config_patch', {'patch': {'charge_target': good}})
             self.assertTrue(accepted.results, accepted.errors)
             self.assertTrue(accepted.results and not accepted.errors, 'charge_target %r must be accepted' % (good,))
-        for bad in (45, 49, 51, 97, 75.5, 101, -1, True):
+        for bad in (45, 49, 51, 91, 94, 75.5, 101, -1, True):
             rejected = await self.request('config_patch', {'patch': {'charge_target': bad}})
             self.assertTrue(rejected.errors, 'charge_target %r must be refused' % (bad,))
 
+    async def test_margin_settings_accept_only_supported_values_per_profile(self):
+        self.hub.setting_keys = {*self.hub.setting_keys, "card_padding", "popup_padding"}
+        for key, label in (("card_padding", "Card margins"), ("popup_padding", "Popup margins")):
+            for good in ("none", "half", "normal"):
+                saved = await self.request("config_patch", {"patch": {key: good}})
+                self.assertFalse(saved.errors, (key, good, saved.errors))
+                self.assertEqual(saved.results[0]["config"][key], good)
+            before = self.db.config("car", self.view)["config"]
+            for bad in ("None", "HALF", "wide", "", None, 0, True, [], {}):
+                rejected = await self.request("config_patch", {"patch": {key: bad}})
+                self.assertTrue(rejected.errors, (key, bad))
+                self.assertEqual(rejected.errors[0][0], "invalid_format")
+            # A rejected value writes nothing, not even a valid value in the same patch.
+            other = "popup_padding" if key == "card_padding" else "card_padding"
+            mixed = await self.request("config_patch", {"patch": {key: "half", other: "wide"}})
+            self.assertTrue(mixed.errors)
+            self.assertEqual(self.db.config("car", self.view)["config"], before)
+            # Only an administrator can change a margin, and another profile keeps its own choice.
+            other_view = self.db.view("car", "create", name="Other")["view_id"]
+            self.db.patch_config("car", other_view, {other: "normal"})
+            changed = await self.request("config_patch", {"patch": {key: "normal"}})
+            self.assertFalse(changed.errors)
+            forbidden = await self.request("config_patch", {"patch": {key: "half"}}, Connection(admin=False))
+            self.assertEqual(forbidden.errors[0][0], "unauthorized")
+            self.assertEqual(self.db.config("car", self.view)["config"][key], "normal")
+            self.assertEqual(self.db.config("car", other_view)["config"][other], "normal")
+            self.assertNotIn(key, self.db.config("car", other_view)["config"])
+
     async def test_config_get_marks_a_stored_legacy_target_and_keeps_the_new_save_range(self):
-        self.db.patch_config("car", self.view, {"charge_target": 97})
+        self.db.patch_config("car", self.view, {"charge_target": 91})
         result = await self.request("config_get")
         config = result.results[0]["config"]
-        self.assertEqual(config["charge_target"], 97, "the stored value is shown as it is")
+        self.assertEqual(config["charge_target"], 91, "the stored value is shown as it is")
         self.assertTrue(config["charge_target_legacy"])
         self.assertEqual(config["constraints"]["charge_target"]["min"], 50)
         self.db.patch_config("car", self.view, {"charge_target": 80})

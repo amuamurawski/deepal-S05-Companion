@@ -4,8 +4,9 @@ const fs = require("fs"), assert = require("assert"), path = require("path");
 const root = path.resolve(__dirname, "..");
 const card = fs.readFileSync(path.join(root, "custom_components/deepal_companion/frontend/companion-card.js"), "utf8");
 const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
-const revision = fs.readFileSync(path.join(root, "custom_components/deepal_companion/const.py"), "utf8")
-  .match(/FRONTEND_REVISION = "([^"]+)"/)[1];
+const constPy = fs.readFileSync(path.join(root, "custom_components/deepal_companion/const.py"), "utf8");
+/* The one source of the revision. Spacing and quote style around the value do not matter. */
+const revision = constPy.match(/^FRONTEND_REVISION\s*=\s*["']([^"']+)["']/m)[1];
 const line = card.match(/^const assetUrl = .*;$/m);
 assert.ok(line, "the built card defines assetUrl");
 const expr = line[0].replace(/^const assetUrl = /, "").replace(/;$/, "");
@@ -76,9 +77,14 @@ assert.deepStrictEqual(layerBuilders, [], "every car-layer URL that reaches the 
    URLs must carry the revision too. A version-only URL kept an old loader (and with it an old card) after a revision
    change inside one version. */
 const setup = fs.readFileSync(path.join(root, "custom_components/deepal_companion/__init__.py"), "utf8");
-const setupUrls = [...setup.matchAll(/FRONTEND_URL \+ "([^"]+)"(?: *\+ *FRONTEND_VERSION)?/g)].map(m => m[1]);
-assert.ok(setupUrls.length >= 4, "the integration registers the loader, two panels and the Lovelace resource");
-const bare = setupUrls.filter(pathOnly => !setup.includes(`FRONTEND_URL + "${pathOnly}" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION`));
-assert.deepStrictEqual(bare, [], "every Python-registered frontend URL carries version and revision:\n" + bare.join("\n"));
+assert.ok(new RegExp('^FRONTEND_QUERY\\s*=\\s*f"\\?v=\\{VERSION\\}&rev=\\{FRONTEND_REVISION\\}"', "m").test(constPy), "const.py builds the one query from VERSION and FRONTEND_REVISION");
+/* Every URL of a bundled file that Python registers (loader, both panels, Lovelace resources) ends in FRONTEND_QUERY. */
+const setupUrls = [...setup.matchAll(/FRONTEND_URL\s*\+\s*"(\/[^"]+)"(\s*\+\s*FRONTEND_QUERY)?/g)];
+assert.ok(setupUrls.length >= 3, "the integration registers the loader and two panels");
+const bare = setupUrls.filter(m => !m[2]).map(m => m[1]);
+assert.deepStrictEqual(bare, [], "every Python-registered frontend URL carries the version and revision query:\n" + bare.join("\n"));
+assert.ok(!/FRONTEND_VERSION/.test(setup + constPy), "the old double-revision constant is gone");
+/* The Lovelace resource update writes the same query for Companion's own loader and card. */
+assert.ok(/path \+ FRONTEND_QUERY/.test(setup) && /base \+ "loader\.js" \+ FRONTEND_QUERY/.test(setup), "the Lovelace resource update uses FRONTEND_QUERY");
 console.log(`PASS: bundled artwork carries ?v=${version}&rev=${revision}; ${url}`);
 console.log(`PASS: every served frontend asset URL carries the revision query (${served.size} files); ${unversioned.length} without it`);

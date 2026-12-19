@@ -24,6 +24,17 @@ class SessionCurves(unittest.TestCase):
         self.assertEqual([point['s'] for point in curve['series']['ac']],[8,16])
         self.assertNotIn('curve',reopened.sessions('car')[0])
         self.assertNotIn('curve',reopened.session_page('car')['rows'][0])
+    def test_a_session_with_a_data_gap_tells_the_curve_so(self):
+        self.db.import_sessions('car',[self.row])
+        ident=self.db.sessions('car')[0]['id']
+        with self.db.connect() as conn:
+            saved=json.loads(conn.execute('SELECT data FROM sessions WHERE id=?',(ident,)).fetchone()['data'])
+            conn.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps({**saved,'gap':True}),ident))
+        self.assertTrue(self.db.session_curve('car',ident,{})['gap'])
+    def test_a_normal_session_has_no_gap_flag_in_its_curve(self):
+        self.db.import_sessions('car',[self.row])
+        ident=self.db.sessions('car')[0]['id']
+        self.assertNotIn('gap',self.db.session_curve('car',ident,{}))
     def test_enrichment_preserves_existing_session_identity_and_price(self):
         row={**self.row};row.pop('curve')
         self.db.import_sessions('car',[row]);before=self.db.sessions('car')[0]

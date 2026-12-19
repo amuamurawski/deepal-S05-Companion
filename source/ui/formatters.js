@@ -17,11 +17,34 @@ function moneyValue(value) {
   if (value === null || value === undefined || value === "") return NaN;
   return Number(value);
 }
+/* Shared Home Assistant locale facts. hass.locale is the profile: language, number/date/time format and time-zone
+   choice. hass.language and hass.config.time_zone are only fallbacks when a profile value is missing. */
+function haLocaleInfo(hass) {
+  const l = (hass && hass.locale) || {};
+  const lang = l.language || (hass && hass.language) || "en";
+  return { lang, locale: lang === "el" ? "el-GR" : lang };
+}
+function haDateFormat(hass) {
+  return (hass && hass.locale && hass.locale.date_format) || "language";
+}
+function haTimeFormat(hass) {
+  return (hass && hass.locale && hass.locale.time_format) || "language";
+}
+/* Home Assistant's own 12/24-hour decision (frontend use_am_pm): explicit 12 or 24 wins; otherwise the language's
+   (or, for "system", the browser's) resolved hour cycle decides. */
+function haUseAmPm(hass) {
+  const tf = haTimeFormat(hass);
+  if (tf === "12") return true;
+  if (tf === "24") return false;
+  const testLanguage = tf === "language" ? haLocaleInfo(hass).locale : undefined;
+  try { return !!new Intl.DateTimeFormat(testLanguage, { hour: "numeric" }).resolvedOptions().hour12; }
+  catch (_) { return false; }
+}
 /* Home Assistant's number-formatting preference as an Intl locale: a user may format numbers differently from the
    interface language (1,234.56 or 1.234,56), and every number this card prints follows that choice. */
 function haNumberLocale(hass, fallback = "en") {
   const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || fallback;
-  const kinds = { comma_decimal: "en-US", decimal_comma: "de-DE", space_comma: "fr-FR", apostrophe_decimal: "de-CH" };
+  const kinds = { comma_decimal: "en-US", decimal_comma: "de-DE", space_comma: "fr-FR", apostrophe_decimal: "de-CH", quote_decimal: "de-CH" };
   return kinds[l.number_format] || (lang === "el" ? "el-GR" : lang);
 }
 /* A number as Home Assistant formats numbers (same value, only the presentation changes). */
@@ -31,22 +54,86 @@ function haNumber(hass, value, digits = 0, min = 0) {
   try { return new Intl.NumberFormat(haNumberLocale(hass), { minimumFractionDigits: min, maximumFractionDigits: digits }).format(num); }
   catch (_) { return String(num); }
 }
-/* A calendar date (YYYY-MM-DD) shown as the day it names: it is never parsed as a UTC instant, so a maintenance date of
-   4 December stays 4 December in every time zone and browser. The order follows the Home Assistant date format, even when
-   that differs from the interface language (an English interface with a DD/MM/YYYY preference). */
+/* Parse a calendar day (YYYY-MM-DD) without turning it into a UTC instant. Returns null for a missing or invalid day. */
+function haIsoDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso ?? "").trim());
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const stamp = new Date(Date.UTC(y, mo - 1, d));
+  if (stamp.getUTCFullYear() !== y || stamp.getUTCMonth() !== mo - 1 || stamp.getUTCDate() !== d) return null;
+  return { y, mo, d, stamp };
+}
+/* A calendar date (YYYY-MM-DD) shown as the day it names: it is never parsed as UTC instant, so a maintenance date of
+   4 December stays 4 December in every time zone and browser. The order follows the Home Assistant date format, even
+   when that differs from the interface language (an English interface with a DD/MM/YYYY preference). */
 function haDateOnly(iso, hass, long = false) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
-  if (!m) return "";
-  const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", df = l.date_format || "language";
-  const locale = lang === "el" ? "el-GR" : lang, day = m[3], month = m[2], year = m[1];
-  const pad = (value) => String(Number(value)).padStart(2, "0");
+  const day = haIsoDay(iso);
+  if (!day) return "";
+  const { locale: langLocale } = haLocaleInfo(hass), df = haDateFormat(hass);
+  if (long) return haDateLabel(iso, hass, { month: "long", year: true });
+  if (df === "DMY" || df === "MDY" || df === "YMD") {
+    const pad = (value) => String(Number(value)).padStart(2, "0");
+    if (df === "DMY") return `${pad(day.d)}/${pad(day.mo)}/${String(day.y).padStart(4, "0")}`;
+    if (df === "MDY") return `${pad(day.mo)}/${pad(day.d)}/${String(day.y).padStart(4, "0")}`;
+    return `${String(day.y).padStart(4, "0")}/${pad(day.mo)}/${pad(day.d)}`;
+  }
   try {
-    if (!long && df === "DMY") return `${pad(day)}/${pad(month)}/${year}`;
-    if (!long && df === "MDY") return `${pad(month)}/${pad(day)}/${year}`;
-    if (!long && df === "YMD") return `${year}/${pad(month)}/${pad(day)}`;
-    const stamp = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-    return new Intl.DateTimeFormat(locale, { day: "numeric", month: long ? "long" : "numeric", year: "numeric", timeZone: "UTC" }).format(stamp);
-  } catch (_) { return `${pad(day)}/${pad(month)}/${year}`; }
+    const locale = df === "system" ? undefined : langLocale;
+    return new Intl.DateTimeFormat(locale, { day: "numeric", month: "numeric", year: "numeric", timeZone: "UTC" }).format(day.stamp);
+  } catch (_) { return `${String(day.d).padStart(2, "0")}/${String(day.mo).padStart(2, "0")}/${day.y}`; }
+}
+/* A named calendar date label (short or long month, optional weekday/year), used by compact lists, schedules and
+   date-range controls. The day never shifts. Explicit DMY/MDY/YMD orders are kept even when they differ from the
+   language; a YMD label carries the year so its order is clear. */
+function haDateLabel(iso, hass, opts = {}) {
+  const day = haIsoDay(iso);
+  if (!day) return "";
+  const { locale: langLocale } = haLocaleInfo(hass), df = haDateFormat(hass);
+  const month = opts.month || "short", withYear = !!opts.year, weekday = opts.weekday || "";
+  const weekdayFmt = weekday ? new Intl.DateTimeFormat(langLocale, { weekday, timeZone: "UTC" }) : null;
+  const monthFmt = new Intl.DateTimeFormat(langLocale, { month, timeZone: "UTC" });
+  const dayFmt = new Intl.DateTimeFormat(langLocale, { day: "numeric", timeZone: "UTC" });
+  const yearFmt = new Intl.DateTimeFormat(langLocale, { year: "numeric", timeZone: "UTC" });
+  const wd = weekdayFmt ? weekdayFmt.format(day.stamp) : "";
+  if (df === "DMY" || df === "MDY" || df === "YMD") {
+    const d = dayFmt.format(day.stamp), m = monthFmt.format(day.stamp), y = yearFmt.format(day.stamp);
+    const core = df === "DMY" ? `${d} ${m}${withYear ? ` ${y}` : ""}` : df === "MDY" ? `${m} ${d}${withYear ? `, ${y}` : ""}` : `${y} ${m} ${d}`;
+    return wd ? `${wd}, ${core}` : core;
+  }
+  try {
+    const locale = df === "system" ? undefined : langLocale;
+    return new Intl.DateTimeFormat(locale, { day: "numeric", month, ...(withYear ? { year: "numeric" } : {}), ...(weekday ? { weekday } : {}), timeZone: "UTC" }).format(day.stamp);
+  } catch (_) { return wd ? `${wd}, ${day.d} ${month}` : `${day.d} ${month}`; }
+}
+/* A stored time of day ("HH:MM") shown in the Home Assistant time format, language and 12/24-hour choice. No zone
+   conversion is applied: a schedule time is a wall-clock value in the Home Assistant time zone. */
+function haClock(hhmm, hass) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || "").trim());
+  if (!m) return "";
+  const h = Number(m[1]), mi = Number(m[2]);
+  if (h > 23 || mi > 59) return "";
+  const { locale: langLocale } = haLocaleInfo(hass), ampm = haUseAmPm(hass);
+  const o = { hour: ampm ? "numeric" : "2-digit", minute: "2-digit", hourCycle: ampm ? "h12" : "h23", timeZone: "UTC" };
+  try { return new Intl.DateTimeFormat(langLocale, o).format(new Date(Date.UTC(2026, 0, 1, h, mi))); }
+  catch (_) { return String(hhmm); }
+}
+/* The calendar day of a timestamp in the Home Assistant configured zone, as YYYY-MM-DD (machine-readable value). */
+function haDayIso(t, hass, offset = 0) {
+  const time = Number(t);
+  if (!Number.isFinite(time)) return "";
+  const zone = hass && hass.config && hass.config.time_zone;
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(time)).map((x) => [x.type, x.value]));
+    const d = new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day) + offset));
+    if (!Number.isFinite(d.getTime())) return "";
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  } catch (_) {
+    const d = new Date(time);
+    if (!Number.isFinite(d.getTime())) return "";
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
 }
 /* Money in the Home Assistant currency, or in a currency recorded with an older amount (never relabelled). The symbol and its
    placement come from the currency itself and the precision from the amount's kind, so no screen has a fixed sign. */
@@ -70,22 +157,61 @@ function haDisplayZone(hass) {
   try { new Intl.DateTimeFormat("en", { timeZone: choice }); return choice; } catch (_) { return server; }
 }
 function haFmt(hass) {
-  const l = (hass && hass.locale) || {}, lang = l.language || (hass && hass.language) || "en", tf = l.time_format || "language", df = l.date_format || "language";
+  const { locale: langLocale } = haLocaleInfo(hass), df = haDateFormat(hass), tf = haTimeFormat(hass), ampm = haUseAmPm(hass);
   /* Home Assistant's configured (operational) time zone drives daily aggregation and day boundaries; the effective
      frontend display time-zone preference, when Home Assistant exposes one, drives timestamp presentation only. */
   const tz = hass?.config?.time_zone, displayTz = haDisplayZone(hass);
-  const tl = tf === "system" ? undefined : lang, dl = df === "system" ? undefined : lang;
-  const symbol = currencySymbol(hass?.config?.currency, lang);
+  /* system means the browser/device locale for that field; language means the Home Assistant language. */
+  const dl = df === "system" ? undefined : langLocale;
+  const zone = displayTz ? { timeZone: displayTz } : {};
+  const symbol = currencySymbol(hass?.config?.currency, haLocaleInfo(hass).locale);
+  const valid = (t) => { const d = new Date(t); return Number.isFinite(d.getTime()) ? d : null; };
   /* Regional presentation that does not depend on the operational time zone: a calendar date, a number and money. */
   const regional = { symbol, numberLocale: haNumberLocale(hass), dateOnly: (iso, long) => haDateOnly(iso, hass, long),
+    dateLabel: (iso, opts) => haDateLabel(iso, hass, opts), clock: (hhmm) => haClock(hhmm, hass), dayIso: (t, offset) => haDayIso(t, hass, offset),
+    weekdayShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "short", ...zone }).format(d); } catch (_) { return ""; } },
+    weekdayLong: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { weekday: "long", ...zone }).format(d); } catch (_) { return ""; } },
+    monthShort: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { month: "short", ...zone }).format(d); } catch (_) { return ""; } },
+    monthLong: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { month: "long", ...zone }).format(d); } catch (_) { return ""; } },
+    dayNumeric: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { day: "numeric", ...zone }).format(d); } catch (_) { return ""; } },
+    monthYear: (t) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(dl, { month: "long", year: "numeric", ...zone }).format(d); } catch (_) { return ""; } },
     num: (value, digits, min) => haNumber(hass, value, digits, min), money: (value, currency, digits) => haMoney(hass, value, currency, digits) };
-  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",timeZone:undefined,dayStart:()=>NaN,hour:()=>NaN,...regional};
-  const hm = (t, seconds=false) => { const o = { hour: tf === "12" ? "numeric" : "2-digit", minute: "2-digit" }; if(seconds===true)o.second="2-digit"; if (displayTz) o.timeZone = displayTz; if (tf === "12") o.hour12 = true; else if (tf === "24") { o.hourCycle = "h23"; } try { return new Date(t).toLocaleTimeString(tl, o); } catch (_) { return ""; } };
-  const dm = (t, long) => { const o = { day: "numeric", month: long ? "long" : "short" }; if (displayTz) o.timeZone = displayTz;
-    try { const p = new Intl.DateTimeFormat(dl, o).formatToParts(new Date(t)), d = (p.find((x) => x.type === "day") || {}).value, m = (p.find((x) => x.type === "month") || {}).value;
-      if (d && m && (df === "MDY" || df === "YMD")) return `${m} ${d}`; if (d && m && df === "DMY") return `${d} ${m}`; return new Intl.DateTimeFormat(dl, o).format(new Date(t)); } catch (_) { return ""; } };
-  const wdm = (t) => { try { return `${new Intl.DateTimeFormat(dl, displayTz ? { weekday: "long", timeZone: displayTz } : { weekday: "long" }).format(new Date(t))}, ${dm(t, true)}`; } catch (_) { return dm(t, true); } };
-  const wdh = (t) => { try { return `${new Intl.DateTimeFormat(dl, displayTz ? { weekday: "short", day: "numeric", timeZone: displayTz } : { weekday: "short", day: "numeric" }).format(new Date(t))} ${hm(t)}`; } catch (_) { return hm(t); } };
-  const date=(t)=>{const options={day:'2-digit',month:'2-digit',year:'numeric',...(displayTz?{timeZone:displayTz}:{})};try{const formatter=new Intl.DateTimeFormat(dl,options),parts=formatter.formatToParts(new Date(t)),get=type=>parts.find(part=>part.type===type)?.value||'';return df==='DMY'?`${get('day')}/${get('month')}/${get('year')}`:df==='MDY'?`${get('month')}/${get('day')}/${get('year')}`:df==='YMD'?`${get('year')}/${get('month')}/${get('day')}`:formatter.format(new Date(t));}catch(_){return '';}};
-  return { hm, dm, wdm, wdh, date, timeZone:tz, displayTimeZone:displayTz, ...regional, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
+  if(!tz)return {hm:()=>"—",dm:()=>"—",wdm:()=>"—",wdh:()=>"—",date:()=>"—",dt:()=>"—",wd:()=>"—",timeZone:undefined,displayTimeZone:undefined,dayStart:()=>NaN,hour:()=>NaN,...regional};
+  const timeOpts = (seconds) => { const o = { hour: ampm ? "numeric" : "2-digit", minute: "2-digit", hourCycle: ampm ? "h12" : "h23" }; if (seconds === true) o.second = "2-digit"; return o; };
+  const hm = (t, seconds = false) => { const d = valid(t); if (!d) return ""; try { return new Intl.DateTimeFormat(langLocale, { ...timeOpts(seconds), ...zone }).format(d); } catch (_) { return ""; } };
+  const dm = (t, long = false) => { const d = valid(t); if (!d) return "";
+    try {
+      if (df === "DMY" || df === "MDY" || df === "YMD") {
+        const day = new Intl.DateTimeFormat(langLocale, { day: "numeric", ...zone }).format(d);
+        const mon = new Intl.DateTimeFormat(langLocale, { month: long ? "long" : "short", ...zone }).format(d);
+        if (df === "DMY") return `${day} ${mon}`;
+        if (df === "MDY") return `${mon} ${day}`;
+        const yr = new Intl.DateTimeFormat(langLocale, { year: "numeric", ...zone }).format(d);
+        return `${yr} ${mon} ${day}`;
+      }
+      return new Intl.DateTimeFormat(dl, { day: "numeric", month: long ? "long" : "short", ...zone }).format(d);
+    } catch (_) { return ""; } };
+  const wdm = (t) => { const d = valid(t); if (!d) return ""; try {
+    if (df === "DMY" || df === "MDY" || df === "YMD") return `${regional.weekdayLong(t)}, ${dm(t, true)}`;
+    return new Intl.DateTimeFormat(dl, { weekday: "long", day: "numeric", month: "long", ...zone }).format(d);
+  } catch (_) { return dm(t, true); } };
+  const date = (t) => { const d = valid(t); if (!d) return "";
+    try {
+      if (df === "DMY" || df === "MDY" || df === "YMD") {
+        const p = Object.fromEntries(new Intl.DateTimeFormat(langLocale, { day: "2-digit", month: "2-digit", year: "numeric", ...zone }).formatToParts(d).map((x) => [x.type, x.value]));
+        return df === "DMY" ? `${p.day}/${p.month}/${p.year}` : df === "MDY" ? `${p.month}/${p.day}/${p.year}` : `${p.year}/${p.month}/${p.day}`;
+      }
+      return new Intl.DateTimeFormat(dl, { day: "2-digit", month: "2-digit", year: "numeric", ...zone }).format(d);
+    } catch (_) { return ""; } };
+  const dt = (t) => { const d = valid(t); if (!d) return "";
+    try {
+      if (df !== "DMY" && df !== "MDY" && df !== "YMD" && tf !== "system") {
+        const loc = df === "system" ? undefined : langLocale;
+        return new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric", month: "short", ...timeOpts(false), ...zone }).format(d);
+      }
+      const wd = regional.weekdayShort(t), day = dm(t), time = hm(t);
+      return [wd ? `${wd}, ${day}` : day, time].filter(Boolean).join(", ");
+    } catch (_) { return ""; } };
+  const wd = (t) => { const d = valid(t); if (!d) return ""; const w = regional.weekdayShort(t), time = hm(t); return w && time ? `${w}, ${time}` : (w || time); };
+  return { hm, dm, wdm, wdh: dt, date, dt, wd, timeZone: tz, displayTimeZone: displayTz, ...regional, dayStart:(t,offset=0)=>haCalendarDay(t,tz,offset), hour:t=>Number(new Intl.DateTimeFormat("en",{hour:"numeric",hourCycle:"h23",...(tz?{timeZone:tz}:{})}).format(new Date(t))) };
 }

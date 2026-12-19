@@ -15,9 +15,9 @@
      preset button (Basic, Recommended, All) changes only which rules are on; the message editors insert the placeholders the
      engine supports at the cursor; the icon picker offers searchable Material Design icons (mdi:) from the one icon list.
    - options.only='quiet' is the Quiet hours sheet: the same model, draft, validation and save as the Quiet hours tab. */
-import {createNotificationRules} from './notification-rules.js?v=2.1.2&rev=20261213-02';
-import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.2&rev=20261213-02';
-import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.2&rev=20261213-02';
+import {createNotificationRules} from './notification-rules.js?v=2.1.3&rev=20261219-02';
+import {readNotifications,compileNotifications} from './notification-model.js?v=2.1.3&rev=20261219-02';
+import {LIVE_KINDS,LIVE_ICONS,LIVE_GROUPS,LIVE_OPEN_ITEMS} from './companion-live.js?v=2.1.3&rev=20261219-02';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const GROUPS={charge:['Charging events','mdi:lightning-bolt'],security:['Security & openings','mdi:shield-lock-outline'],tires:['Tyres','mdi:tire'],vehicle:['Vehicle warnings','mdi:car-info'],energy:['Battery & Range','mdi:battery-medium'],other:['Other alerts','mdi:bell-outline']};
@@ -38,7 +38,7 @@ const PRESET_LABELS=[['basic','Basic'],['recommended','Recommended'],['all','All
 /* Live notification numbers: draft value in the unit shown (minutes or percent), stored in seconds or percent (scale). */
 const liveNums=kind=>LIVE_KINDS[kind].rows.filter(row=>row.kind==='number');
 const WHY={pass:['Met','ok'],wait:['Waiting','warn'],block:['Not met','bad']};
-const toMin=hhmm=>{const [h,m]=String(hhmm||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?h*60+m:null;};
+const toMin=hhmm=>window.__DEEPAL_COMPANION_UI.toMinutes(hhmm);
 
 const CSS=`
 .ac{display:grid;gap:14px;min-width:0}
@@ -135,6 +135,7 @@ const CSS=`
 
 export async function mountAlertCenter(cc,body,sheet,options={}){
   const panel=cc.page,UI=window.__DEEPAL_COMPANION_UI,t=(...a)=>cc.t(...a);
+  const clockOf=v=>{if(!v)return '—';try{const F=UI.format(panel._hass);return F?.clock?.(v)||v;}catch(_){return v;}};
   const only=options.only==='quiet'?'quiet':'';
   const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano']];
   let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,liveKind='',lastField='text',hintDismissed=true;
@@ -230,7 +231,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const inner=document.createElement('div');shadow.append(inner);
     const record=pc={host,handle:null};slot.replaceWith(host);
     try{
-      const module=await import('./companion-precondition.js?v=2.1.2&rev=20261213-02');
+      const module=await import('./companion-precondition.js?v=2.1.3&rev=20261219-02');
       if(dead||pc!==record)return;
       record.handle=module.mountPrecondition(inner,{request:(op,data)=>cc.req(op,data),t:UI.t,loaderHtml:UI.loaderHtml,loaderCss:UI.loaderCss,mode:'notifications',admin:cc.admin(),notify:(message,error)=>panel.status?.(message,error?'error':'success'),getHass:()=>panel._hass,onMore:null});
     }catch(_){inner.textContent=t('Could not load preconditioning.');}
@@ -487,7 +488,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
 
   /* ---------- painting ---------- */
   const sw=(key,label,checked,disabled)=>'<label class="ccsw"><input type="checkbox" role="switch" data-ac-toggle="'+esc(key)+'" data-focus-key="ac-'+esc(key)+'"'+(checked?' checked':'')+(disabled?' disabled':'')+' aria-label="'+esc(label)+'"><span class="sw" aria-hidden="true"></span></label>';
-  const ruleSummary=(id,ev)=>{const s=spec(id),parts=[t(SEVERITY.find(([k])=>k===ev.sev)?.[1]||'Information')];if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge limit ({0} %)',goal):t(s.thr.label)+' '+ev.thr+' '+s.thr.unit);}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(s.ctl.includes('repeat')&&ev.repeat)parts.push(t('repeats every {0} min',ev.repeat));if(ev.away)parts.push(t('only when away'));return parts.join(' · ');};
+  const ruleSummary=(id,ev)=>{const s=spec(id),parts=[t(SEVERITY.find(([k])=>k===ev.sev)?.[1]||'Information')];if(s.thr){const goal=followGoal(s);parts.push(goal?t('Follows Charge target ({0} %)',goal):t(s.thr.label)+' '+ev.thr+' '+s.thr.unit);}if(ev.delay)parts.push(t('after {0} min',ev.delay));if(s.ctl.includes('repeat')&&ev.repeat)parts.push(t('repeats every {0} min',ev.repeat));if(ev.away)parts.push(t('only when away'));return parts.join(' · ');};
   function counts(){const ids=available();return {on:ids.filter(id=>state.n.events[id]?.on).length+state.extras.filter(rule=>rule.enabled).length,total:ids.length+state.extras.length};}
   function overviewMarkup(){
     const n=state.n,c=counts(),phones=n.devices.length,q=n.quiet,liveOn=[state.live.enabled,state.liveMore.live_climate?.enabled,state.liveMore.live_open?.enabled].filter(Boolean).length;
@@ -501,7 +502,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules"><ha-icon class="lead" icon="mdi:format-list-checks" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Rules'))+'</strong><small>'+esc(t('{0} of {1} on',c.on,c.total))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="delivery"><ha-icon class="lead" icon="mdi:cellphone-message" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Delivery'))+'</strong><small>'+esc(phones?n.devices.map(phoneName).join(', '):t('No phone selected'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'<button type="button" class="ed-link ac-stat" data-ac-tab="rules" data-ac-anchor="live"><ha-icon class="lead" icon="mdi:broadcast" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Live notifications'))+'</strong><small>'+esc(t('{0} of {1} on',liveOn,3))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
-      +'<button type="button" class="ed-link ac-stat" data-ac-tab="quiet"><ha-icon class="lead" icon="mdi:weather-night" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(q.on?q.from+' – '+q.to+' · '+t(q.mode==='skip'?'No notification':'Silent'):t('Off'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
+      +'<button type="button" class="ed-link ac-stat" data-ac-tab="quiet"><ha-icon class="lead" icon="mdi:weather-night" aria-hidden="true"></ha-icon><span><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(q.on?clockOf(q.from)+' – '+clockOf(q.to)+' · '+t(q.mode==='skip'?'No notification':'Silent'):t('Off'))+'</small></span><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon></button>'
       +'</div>'
       +'<h4 class="ac-h"><ha-icon icon="mdi:history" aria-hidden="true"></ha-icon>'+esc(t('Recent alerts'))+'</h4>'
       +(rows.length?'<div class="ac-list">'+rows.map(row=>{const [label,tone]=status(row);return '<div class="ac-log"><ha-icon icon="'+esc(/^mdi:[a-z0-9-]+$/.test(row.icon||'')?row.icon:'mdi:bell-outline')+'" aria-hidden="true"></ha-icon><span><b>'+esc(row.name||row.title||'')+'</b><small>'+esc(cc.when(Number(row.time)*1000))+'</small></span><span class="chip" data-tone="'+tone+'">'+esc(t(label))+'</span></div>';}).join('')+'</div>':'<p class="note">'+esc(t('No alerts yet.'))+'</p>')
@@ -603,7 +604,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     return '<p class="note">'+esc(t(s.sub))+'</p>'
       +'<div class="ed-card"><div class="ed-row"><span><strong>'+esc(t('Send this alert'))+'</strong><small>'+esc(state.n.on?(state.n.devices.length?t('To {0}',state.n.devices.map(phoneName).join(', ')):t('Choose a phone to receive alerts')):t('Notifications are off. Your rule choices are kept.'))+'</small></span>'+sw('draft:on',t('Send this alert'),v.on,false)+'</div>'
       +'<div class="fld"><span>'+esc(t('Importance'))+'</span><div class="seg" role="group" aria-label="'+esc(t('Importance'))+'">'+SEVERITY.map(([k,l])=>'<button type="button" data-ac-set="sev" data-v="'+k+'" aria-pressed="'+(v.sev===k)+'">'+esc(t(l))+'</button>').join('')+'</div></div>'
-      +(s.thr&&followGoal(s)?'<div class="fld"><span>'+esc(t(s.thr.label))+'</span><p class="ac-foot-note" data-ac-follow>'+esc(t('Follows Charge limit ({0} %)',followGoal(s)))+'</p><small>'+esc(t('The charging target of the Charger limit decides. Without a limit, this alert’s own number is used.'))+'</small></div>':'')
+      +(s.thr&&followGoal(s)?'<div class="fld"><span>'+esc(t(s.thr.label))+'</span><p class="ac-foot-note" data-ac-follow>'+esc(t('Follows Charge target ({0} %)',followGoal(s)))+'</p><small>'+esc(t('The charging target of the Charger limit decides. Without a limit, this alert’s own number is used.'))+'</small></div>':'')
       +(s.thr&&!followGoal(s)?'<label class="fld"><span>'+esc(t(s.thr.label))+'</span><div class="ac-range"><input class="rng" type="range" data-ac-field="thr" min="'+s.thr.min+'" max="'+s.thr.max+'" step="'+(s.thr.step||1)+'" value="'+esc(v.thr)+'" style="--p:'+rangePct(v.thr,s.thr)+'" aria-label="'+esc(t(s.thr.label))+'"><output>'+esc(v.thr+' '+s.thr.unit)+'</output></div><small>'+esc(t(s.thr.sub||''))+(s.thr.follows?' '+esc(t('It follows the Charger limit when one is set.')):'')+'</small>'+err('thr')+'</label>':'')
       +'</div>'
       +'<div class="ed-card"><h4>'+esc(t('Timing'))+'</h4><div class="ac-two">'+num('delay',t('Wait before sending (min)'),s.delayHelp?t(s.delayHelp):'',0,720)
@@ -645,10 +646,10 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
     const bar=a!==null&&b!==null&&a!==b?(a<b?seg(a,b):seg(0,b)+seg(a,1440)):'';
     const off=v.on?'':' data-off="true"',dis=v.on?'':' disabled';
     const time=(key,label,icon,tone)=>'<label class="qh-t qh-'+tone+'"'+off+'><ha-icon icon="'+icon+'" aria-hidden="true"></ha-icon><span>'+esc(t(label))+'</span><input type="time" data-ac-field="'+key+'" value="'+esc(v[key])+'"'+dis+(draft.errors?.time?' aria-invalid="true"':'')+'></label>';
-    const range=a===null||b===null?'—':esc(v.from)+' – '+esc(v.to)+(span?' ('+esc(quietLength(span))+')':'');
+    const range=a===null||b===null?'—':esc(clockOf(v.from))+' – '+esc(clockOf(v.to))+(span?' ('+esc(quietLength(span))+')':'');
     return '<div class="ed-card qh"><div class="qh-head"><span class="qh-ico" aria-hidden="true"><ha-icon icon="mdi:weather-night"></ha-icon></span><span class="qh-title"><strong>'+esc(t('Quiet hours'))+'</strong><small>'+esc(t('Critical alerts keep their existing exceptions.'))+'</small></span>'+sw('draft:on',t('Quiet hours'),v.on,false)+'</div>'
       +'<div class="qh-times">'+time('from','From','mdi:weather-night','from')+'<ha-icon class="qh-arrow" icon="mdi:arrow-right" aria-hidden="true"></ha-icon>'+time('to','To','mdi:weather-sunny','to')+'</div>'
-      +'<div class="qh-sum"'+off+'><div class="qh-line" aria-hidden="true"><div class="qbar">'+bar+'</div><div class="qbar-k"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>'
+      +'<div class="qh-sum"'+off+'><div class="qh-line" aria-hidden="true"><div class="qbar">'+bar+'</div><div class="qbar-k">'+['00:00','06:00','12:00','18:00','00:00'].map(x=>'<span>'+esc(clockOf(x).replace(/:00(?!\s?[AP]M)/i,''))+'</span>').join('')+'</div></div>'
       +'<div class="qh-text"><strong>'+esc(t('Quiet period'))+'</strong><small data-qh-range>'+range+'</small>'+(span===0?'<small>'+esc(t('From and To are the same, so quiet hours never apply.'))+'</small>':'')+'</div></div>'
       +'<div class="fld"><span>'+esc(t('During quiet hours'))+'</span><div class="seg qh-seg" role="group" aria-label="'+esc(t('During quiet hours'))+'">'+[['silent','Silent'],['skip','No notification']].map(([k,l])=>'<button type="button" data-ac-set="mode" data-v="'+k+'" aria-pressed="'+(v.mode===k)+'"'+dis+'>'+esc(t(l))+'</button>').join('')+'</div></div>'
       +(draft.errors?.time?'<p class="ed-err" role="alert">'+esc(draft.errors.time)+'</p>':'')+'</div>'

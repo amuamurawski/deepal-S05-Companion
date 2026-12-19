@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .charging import ChargingEngine, OFFLINE_LIMIT, number
 from .const import CAR_LOG_SIGNAL, DEEPAL_PLATFORM, DEFAULT_PROFILES, DEFAULT_SPIKE_JUMP, DOMAIN, ENERGY_KEYS, RANGES, SIGNAL, expected_entity, translation_key_of, update_floor, vehicle_entity
-from .pricing import calculate
+from .pricing import calculate, odometer_distance
 from . import refuel as refuel_mod
 from .health import BACKLOG_LIMIT
 
@@ -295,25 +295,46 @@ class VehicleRuntime:
         """Home Assistant's own history of the fuel entity over RECOVERY_DAYS as (seconds, litres). A read only, in the
         recorder's executor. A missing or failing recorder gives an empty series: the archive alone is still recovered."""
         try:
-            from homeassistant.components.recorder import get_instance, history
             now = time.time()
-            start = dt_util.utc_from_timestamp(now - refuel_mod.RECOVERY_DAYS * 86400)
-            end = dt_util.utc_from_timestamp(now)
             state = self.hass.states.get(entity)
             unit = state.attributes.get("unit_of_measurement") if state else None
             if unit is None:
                 unit = "%" if capacity else ""
-
-            def read():
-                return history.get_significant_states(self.hass, start, end, [entity], include_start_time_state=True,
-                                                      significant_changes_only=False, no_attributes=True)
-            found = await get_instance(self.hass).async_add_executor_job(read)
-            pairs = [(item.last_changed.timestamp(), item.state) for item in (found or {}).get(entity, [])
-                     if getattr(item, "last_changed", None)]
-            return refuel_mod.states_series(pairs, unit, capacity)
+            return refuel_mod.states_series(await self._recorder_states(entity, now - refuel_mod.RECOVERY_DAYS * 86400, now), unit, capacity)
         except Exception:  # noqa: BLE001 - no recorder or a failed read: the archive is still used
             _LOGGER.debug("The recorder history of %s could not be read for refuels", entity, exc_info=True)
             return []
+
+    async def _recorder_states(self, entity, start, end):
+        """(seconds, state) of one entity from Home Assistant's recorder, read in the recorder's executor."""
+        from homeassistant.components.recorder import get_instance, history
+
+        def read():
+            return history.get_significant_states(self.hass, dt_util.utc_from_timestamp(start), dt_util.utc_from_timestamp(end), [entity],
+                                                  include_start_time_state=True, significant_changes_only=False, no_attributes=True)
+        found = await get_instance(self.hass).async_add_executor_job(read)
+        return [(item.last_changed.timestamp(), item.state) for item in (found or {}).get(entity, []) if getattr(item, "last_changed", None)]
+
+    async def odometer_distance(self, start, end):
+        """Kilometres driven in a period, from the archive and the recorder together (either alone is enough), or None."""
+        entity = self.entities.get("odo")
+        if not entity:
+            return None
+        readings = {}
+        try:
+            for stamp, state in await self._recorder_states(entity, start, end):
+                readings[stamp] = state
+        except Exception:  # noqa: BLE001 - no recorder or a failed read: the archive is still used
+            _LOGGER.debug("The recorder history of %s could not be read for the distance", entity, exc_info=True)
+        try:
+            archived = await self.hub.read_history(lambda snap: snap.history(self.vehicle, [entity], start, end))
+            readings.update((row["lu"], row["s"]) for row in archived.get(entity, []))
+        except Exception:  # noqa: BLE001 - a distance is an extra figure: without it the costs are still shown
+            _LOGGER.debug("The archived readings of %s could not be read for the distance", entity, exc_info=True)
+        state = self.hass.states.get(entity)
+        miles = str((state.attributes if state else {}).get("unit_of_measurement", "")).lower() in ("mi", "mile", "miles")
+        pairs = ((stamp, number(value)) for stamp, value in readings.items())
+        return odometer_distance([(stamp, km * 1.609344 if miles else km) for stamp, km in pairs if km is not None], start, end)
 
     def _sync_refuel_source(self):
         """Keep only the detector of the chosen source. After a switch the old detector state is dropped and the new one

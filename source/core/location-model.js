@@ -38,6 +38,35 @@ function locSlug(value) {
 /* For a zone or an entity icon: Material Design icons only (what the Home Assistant phone apps can draw). */
 function locIcon(value, fallback) { const v = String(value || "").trim(); return /^mdi:[a-z0-9-]{1,80}$/.test(v) ? v : fallback; }
 
+/* ── Which way the car points ──
+ * The tracker's own `heading` wins when it has one (0 is what a parked car sends, so it is not a direction).
+ * Otherwise the direction is the bearing between two positions at least LOCATION_TURN_M apart, so GPS wander never
+ * turns the car; with neither, the last direction stays. */
+const LOCATION_TURN_M = 25;
+function locHeading(value) { const n = locNum(value); return n !== null && n > 0 && n <= 360 ? n : null; }
+function locBearing(a, b) {
+  const rad = (d) => (d * Math.PI) / 180, dLon = rad(b.lon - a.lon);
+  const y = Math.sin(dLon) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(dLon);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+/* One new reading: `track` is { anchor, heading } from the readings before it (or null). */
+function locStep(track, coord, attr) {
+  if (attr !== null && attr !== undefined) return { anchor: coord, heading: attr };
+  if (!track || !track.anchor) return { anchor: coord, heading: track ? track.heading : null };
+  if (locDistance(track.anchor, coord) < LOCATION_TURN_M) return track;
+  return { anchor: coord, heading: locBearing(track.anchor, coord) };
+}
+/* The direction of a car that is already parked, from its own recorded positions (oldest first). */
+function locHistoryHeading(rows) {
+  let track = null;
+  for (const row of rows || []) {
+    const a = (row && (row.a || row.attributes)) || {}, at = locCoord(a.latitude, a.longitude);
+    if (at) track = locStep(track, at, locHeading(a.heading));
+  }
+  return track ? track.heading : null;
+}
+
 /* Trackers that are never the car: another person, a phone, a watch or a tablet. */
 const LOCATION_FOREIGN = /(phone|person|owner|user|watch|tablet|ipad|iphone|android|pixel|galaxy|spouse|family)/i;
 
@@ -141,9 +170,9 @@ function locZoneNamed(zones, value) {
  * status: off (not enabled) · none (no entity) · missing (entity gone) · unavailable · unknown ·
  *         invalid (no usable coordinate pair) · ok (a real position) */
 function locRead(hass, c, last) {
-  const mode = locMode(c), hide = !(c && c.location_hide === false);
+  const mode = locMode(c), hide = !!(c && c.location_hide === true);
   const model = { configured: !!(c && c.location_on), mode, hide, entity: "", status: "off", coord: null, zone: null, home: null, mapped: false,
-    accuracy: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null };
+    accuracy: null, heading: null, updated: null, observed: null, accuracyUnit: "m", lastKnown: null };
   if (!model.configured) return model;
   const entity = locEntity(hass, c);
   model.entity = entity;
@@ -157,7 +186,7 @@ function locRead(hass, c, last) {
   const coord = locCoord(a.latitude, a.longitude);
   const accuracy = locNum(a.gps_accuracy);
   const observed = [a.last_seen, a.last_reported, a.gps_updated].map((v) => Date.parse(v)).find((t) => Number.isFinite(t));
-  const base = { ...model, home, accuracy: accuracy !== null && accuracy >= 0 ? accuracy : null,
+  const base = { ...model, home, accuracy: accuracy !== null && accuracy >= 0 ? accuracy : null, heading: locHeading(a.heading),
     updated: Date.parse(st.last_updated) ? st.last_updated : null, observed: observed ? new Date(observed).toISOString() : null };
   if (state === "unavailable") {
     /* A zone name as the state is still a real reading: Home Assistant keeps it until the tracker reports again. */
@@ -216,14 +245,14 @@ function locView(m, now) {
 function locSig(hass, c) {
   if (!c || !c.location_on) return "-";
   const m = locRead(hass, c);
-  return [m.status, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy].join("|");
+  return [m.status, m.entity, m.zone ? m.zone.id : "", m.coord ? hash32(`${m.coord.lat},${m.coord.lon}`) : "", m.observed || m.updated || "", m.accuracy === null ? "" : m.accuracy, m.heading === null ? "" : m.heading].join("|");
 }
 
 /* The Quick Action is shown only in Popup mode, and only when it has something to say (or hiding is off). */
 function locAction(hass, c) {
   if (!c || !c.location_on || locMode(c) !== "popup") return false;
   const m = locRead(hass, c);
-  return m.status === "ok" || c.location_hide === false;
+  return m.status === "ok" || c.location_hide !== true;
 }
 
 /* The Popup Quick Action follows the same model as the map and the window. It never sends a command. */

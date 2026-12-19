@@ -48,6 +48,31 @@ module.exports=async page=>{
   await page.evaluate(()=>document.getElementById('mobile')._closeSheet());
   await ask('off');await page.evaluate(()=>document.getElementById('mobile')._el.box.querySelector('.lksw .go').click());
   assert.equal(await page.evaluate(()=>window.__ran),1,'available entity still runs once');
+  /* a question is an alert dialog that starts on the safe answer; left open it says that it expired, and then nothing can be confirmed */
+  await ask('off');
+  const asked=await page.evaluate(()=>{const c=document.getElementById('mobile'),b=c._el.box,a=c.shadowRoot.activeElement;return {role:b.getAttribute('role'),by:b.querySelector('#'+b.getAttribute('aria-describedby'))?.textContent.length>0,safe:!!a?.hasAttribute('data-safe'),go:!!a?.classList.contains('go')};});
+  assert.deepEqual(asked,{role:'alertdialog',by:true,safe:true,go:false},'the question is an alert dialog with focus on Cancel');
+  await page.keyboard.press('Enter');assert(!await shown());assert.equal(await page.evaluate(()=>window.__ran),0,'Enter on a fresh question cancels it');
+  const late=await page.evaluate(async()=>{const c=document.getElementById('mobile'),real=window.setTimeout,times=[];window.setTimeout=(f,ms,...a)=>{times.push(ms);return real(f,ms===8000?30:ms,...a);};
+    window.__ran=0;c._ask({id:'custom',key:'custom',customAction:{entity:'switch.ev_charger',action:'toggle'},entity:'switch.ev_charger'});window.setTimeout=real;await new Promise(r=>real(r,120));
+    const b=c._el.box;return {times:times.includes(8000),open:!!c._confirm,text:b.textContent.includes('Confirmation expired'),yes:!!b.querySelector('[data-sheet=yes]'),close:!!b.querySelector('[data-close][data-safe]'),ran:window.__ran};});
+  assert.deepEqual(late,{times:true,open:true,text:true,yes:false,close:true,ran:0},'after 8 seconds the question says it expired, offers only Close and has sent nothing');
+  await page.evaluate(()=>document.getElementById('mobile')._el.box.querySelector('.lksw [data-close]').click());assert(!await shown());
+  /* a flick on a question above another sheet closes the question only, and the sheet under it springs back to its place */
+  await page.evaluate(()=>{const c=document.getElementById('mobile');c._diagSheet=true;c._force();});await page.waitForTimeout(600);
+  await page.evaluate(()=>{document.getElementById('mobile')._ask({id:'custom',key:'custom',customAction:{entity:'switch.ev_charger',action:'toggle'},entity:'switch.ev_charger'});});await page.waitForTimeout(300);
+  {const g=await page.evaluate(()=>{const r=document.getElementById('mobile')._el.box.querySelector('.hd h3').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+   await page.mouse.move(g.x,g.y);await page.mouse.down();await page.mouse.move(g.x,g.y+300,{steps:6});await page.mouse.up();await page.waitForTimeout(800);
+   assert.deepEqual(await page.evaluate(()=>{const c=document.getElementById('mobile'),s=c._el.sheet.style;return [!!c._confirm,!!c._diagSheet,s.getPropertyValue('--dy'),s.getPropertyValue('--scrim'),window.__ran];}),[false,true,'0px','1',0],'the sheet under a flicked question is back in place and nothing ran');}
+  await page.evaluate(()=>document.getElementById('mobile')._closeSheet());await page.waitForTimeout(500);
+  /* one window on top: a question above the seats view leaves the view in place but inactive, Escape closes only the question, focus goes back */
+  await page.evaluate(()=>{const c=document.getElementById('mobile');c._view='seats';c._force();});await page.waitForTimeout(450);
+  await page.evaluate(()=>{const c=document.getElementById('mobile');window.__from=c._el.vbox.querySelector('button[data-vclose],button.x');window.__from.focus();c._ask({id:'custom',key:'custom',customAction:{entity:'switch.ev_charger',action:'toggle'},entity:'switch.ev_charger'});});await page.waitForTimeout(450);
+  const stacked=await page.evaluate(()=>{const c=document.getElementById('mobile');return {view:c._el.vsheet.classList.contains('show'),inert:c._el.vbox.inert,top:c._topSheet()};});
+  assert.deepEqual(stacked,{view:true,inert:true,top:'_confirm'},'only the question is active');
+  await page.keyboard.press('Escape');await page.waitForTimeout(450);
+  assert.deepEqual(await page.evaluate(()=>{const c=document.getElementById('mobile');return {confirm:!!c._confirm,view:c._view,inert:c._el.vbox.inert,back:c._el.vbox.contains(c.shadowRoot.activeElement)};}),{confirm:false,view:'seats',inert:false,back:true},'Escape closes the question only and focus returns to the view');
+  await page.evaluate(()=>{const c=document.getElementById('mobile');c._view=null;c._force();});
   /* --- one modal lifecycle for every popup: entrance, exit, blocking backdrop, no click-through --- */
   await page.setViewportSize({width:390,height:844});
   const cardSheet=()=>page.evaluate(()=>{const c=document.getElementById('mobile'),s=c._el.sheet,r=s.getBoundingClientRect();return {show:s.classList.contains('show'),closing:s.classList.contains('closing'),pe:getComputedStyle(s).pointerEvents,covers:r.width>=innerWidth-1&&r.height>=innerHeight-1,dy:getComputedStyle(c._el.box).getPropertyValue('--dy').trim(),scrim:getComputedStyle(s).getPropertyValue('--scrim').trim()};});
@@ -102,20 +127,21 @@ module.exports=async page=>{
   /* a point that is on the veil itself: the left gutter beside the sheet (the sheet is centred) */
   const veilPoint=()=>page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'),v=c.shadowRoot.querySelector('.cc-veil'),root=v.getRootNode(),r=v.getBoundingClientRect();for(let y=r.y+4;y<r.bottom;y+=8)for(const x of [r.x+3,r.x+8,r.right-8,r.x+r.width/2]){if(root.elementFromPoint(x,y)===v)return {x,y,onVeil:true};}return {x:r.x+4,y:r.y+4,onVeil:false};});
   const center=()=>page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');return {open:c.sheetOpen,kind:c.sheetKind};});
-  await nav.open(page,'charge');
-  await page.waitForTimeout(400);
-  const cc=await page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'),v=c.shadowRoot.querySelector('.cc-veil'),s=v.querySelector('.cc-sheet'),b=c.shadowRoot.elementFromPoint?v.getBoundingClientRect():null;const vs=getComputedStyle(v);return {flag:v.dataset.open,opacity:vs.opacity,duration:vs.transitionDuration,sheetOpacity:getComputedStyle(s).opacity,covers:b.width>=innerWidth-1&&b.height>=innerHeight-1};});
-  assert.equal(cc.flag,'1','the Control Center window is opened one frame after its start state');
-  assert.equal(cc.opacity,'1','the veil is fully visible when open');
-  assert.notEqual(cc.duration,'0s','the veil has an entrance and exit transition');
-  assert.equal(cc.sheetOpacity,'1','the sheet itself is fully visible when open');
+  const motion=()=>page.evaluate(()=>{const v=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil'),b=v.getBoundingClientRect(),w=v.querySelector('.cc-sheet');return {flag:v.dataset.open,moving:v.hasAttribute('data-moving'),dy:parseFloat(v.style.getPropertyValue('--dy')),scrim:parseFloat(v.style.getPropertyValue('--scrim')),blur:getComputedStyle(v).backdropFilter,transform:w?getComputedStyle(w).transform:'',covers:b.width>=innerWidth-1&&b.height>=innerHeight-1};});
+  await page.evaluate(()=>{void document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('charge');});
+  const rising=await motion();
+  assert(rising.moving&&rising.dy>40&&rising.scrim<1&&rising.transform!=='none','a Control Center window rises with the same spring as a card popup '+JSON.stringify(rising));
+  await page.waitForTimeout(700);
+  const cc=await motion();
+  assert.equal(cc.flag,'1');assert.deepEqual([cc.dy,cc.scrim,cc.moving,cc.transform],[0,1,false,'none'],'it settles at its place and leaves no transform behind');
+  const cardBlur=await page.evaluate(()=>getComputedStyle(document.getElementById('mobile')._el.sheet).backdropFilter);assert.equal(cc.blur,cardBlur,'one backdrop for the card and the Control Center');
   assert.equal(cc.covers,true,'the Control Center backdrop covers the viewport');
   await page.evaluate(()=>{window.serviceCalls.length=0;});
   const vp=await veilPoint();assert.equal(vp.onVeil,true,'the backdrop is hit-testable beside the window');
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:vp.x,y:vp.y}]});
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await page.waitForFunction(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');return !c.sheetOpen;});
-  const ccClosing=await page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'),v=c.shadowRoot.querySelector('.cc-veil');return {closing:v.dataset.closing,hidden:v.hidden,opacity:getComputedStyle(v).opacity};});
+  const ccClosing=await page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'),v=c.shadowRoot.querySelector('.cc-veil');return {closing:v.dataset.closing,hidden:v.hidden};});
   assert.equal(ccClosing.closing,'1','the window keeps its layer mounted while it closes');
   assert.equal(ccClosing.hidden,false,'the layer is not removed before its exit transition');
   await page.mouse.click(6,6);
@@ -133,7 +159,30 @@ module.exports=async page=>{
   await page.waitForTimeout(500);
   assert.deepEqual(await center(),{open:true,kind:'charge'},'an outside tap closes only the topmost window and returns to its parent');
   assert.equal(await page.evaluate(()=>document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden),false,'the parent keeps the page blocked');
-  await nav.close(page);
+  /* Escape closes the top window only and brings the parent back; X is named for what it does and closes all of them */
+  const CC=()=>page.evaluate(()=>{const c=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');return {open:c.sheetOpen,kind:c.sheetKind,windows:c.shadowRoot.querySelectorAll('.cc-sheet').length,x:c.shadowRoot.querySelector('[data-act=dismiss]')?.getAttribute('aria-label'),backdrop:c.shadowRoot.querySelector('.cc-veil').style.getPropertyValue('--scrim')};});
+  const child=()=>page.evaluate(()=>{void document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('plan');});
+  assert.equal((await CC()).x,'Close');
+  await child();let top=await CC();assert.deepEqual([top.kind,top.windows,top.x,top.backdrop],['plan',1,'Close all windows','1'],'a nested window replaces its parent without a flash of the page');
+  await page.waitForTimeout(500);await page.keyboard.press('Escape');await page.waitForTimeout(500);
+  top=await CC();assert.deepEqual([top.open,top.kind,top.x],[true,'charge','Close'],'Escape returns to the parent');
+  await child();await page.waitForTimeout(400);
+  await page.evaluate(()=>document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('[data-act=dismiss]').click());
+  assert.equal((await CC()).open,false,'X closes every window');
+  await page.waitForTimeout(700);
+  /* the same drag as on the card: a flick on the header closes the window, a short slow drag does not */
+  const head=()=>page.evaluate(()=>{const r=document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .sh h2').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+  await nav.open(page,'charge');await page.waitForTimeout(700);let h=await head();
+  await page.mouse.move(h.x,h.y);await page.mouse.down();for(let k=1;k<=5;k++){await page.mouse.move(h.x,h.y+k*6);await page.waitForTimeout(90);}await page.mouse.up();await page.waitForTimeout(600);
+  assert.equal((await CC()).open,true,'a short slow drag springs back');assert.equal((await motion()).dy,0);
+  h=await head();await page.mouse.move(h.x,h.y);await page.mouse.down();await page.mouse.move(h.x,h.y+420,{steps:8});await page.mouse.up();
+  assert.equal((await CC()).open,false,'a flick down closes the window');await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(()=>document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden),true);
+  /* reduced motion: no movement at all, the same states */
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.evaluate(()=>{void document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('charge');});
+  const calm=await motion();assert.deepEqual([calm.dy,calm.moving],[0,false],'reduced motion opens in place');
+  await nav.close(page);await page.emulateMedia({reducedMotion:'no-preference'});
  }finally{await page.evaluate(d=>{document.getElementById('cards').style.display=d;},shownBefore);await page.evaluate(()=>{const c=document.getElementById('mobile');c._closeSheet();delete window.testHass.states['switch.ev_charger'];});await page.setViewportSize({width:1440,height:1050});}
  console.log('PASS: popup × / Cancel / swipe dismissal, drifting tap on ×, confirmation never runs on close, unavailable entity blocked; one entrance and exit for card and Control Center windows, a viewport backdrop that takes the outside tap and sends no service call, blocking during the exit, drags that do not dismiss, reduced motion, and a nested window that returns to its parent.');
 };

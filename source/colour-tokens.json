@@ -56,12 +56,12 @@
   },
   "series": {
     "drive": ["#2457c5", "#82acff"],
-    "parked": ["#8793a1", "#8693a5"],
+    "parked": ["#768391", "#8693a5"],
     "fuel": ["#6d3fd1", "#b79cff"],
     "free": ["#087f5b", "#34e5a4"],
     "paid": ["#2457c5", "#82acff"],
     "unpriced": ["#a85a06", "#ffcb66"],
-    "missing": ["#8b949e", "#7d8590"]
+    "missing": ["#7b848e", "#7d8590"]
   },
   "scrim": "rgba(0,0,0,.6)",
   "shadow": "0 24px 60px rgba(0,0,0,.5)",

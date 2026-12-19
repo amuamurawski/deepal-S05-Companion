@@ -1,4 +1,4 @@
-import {costHtml,costCss} from './cost-design.js?v=2.1.2&rev=20261213-02';
+import {costHtml,costCss} from './cost-design.js?v=2.1.3&rev=20261219-02';
 let templates;
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const iconNames={'bolt-lightning':'mdi:lightning-bolt',bolt:'mdi:lightning-bolt','charging-station':'mdi:ev-station',coins:'mdi:cash-multiple','grip-vertical':'mdi:view-grid-outline',list:'mdi:format-list-bulleted','chevron-down':'mdi:chevron-down',pen:'mdi:pencil-outline','location-dot':'mdi:map-marker-outline'};
@@ -205,8 +205,8 @@ function withRefuels(panel){
  return [...rows,...shown].sort((a,b)=>sort==='newest'?b.s-a.s:a.s-b.s);
 }
 function refuelText(panel,row){
- const f=panel.sessionFormat(),start=new Date(row.t),litres=(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+new Intl.NumberFormat(f.lang,{maximumFractionDigits:1,minimumFractionDigits:1}).format(row.litres)+' L';
- let money=null;if(row.total!=null){try{money=new Intl.NumberFormat(f.lang,{style:'currency',currency:row.currency||panel._hass?.config?.currency||'EUR'}).format(row.total);}catch(_){money=f.money.format(row.total);}}
+ const f=panel.sessionFormat(),start=new Date(row.t),litres=(['sensor','fuel_percent'].includes(row.quantity_source)?'≈ ':'')+new Intl.NumberFormat(f.numberLocale,{maximumFractionDigits:1,minimumFractionDigits:1}).format(row.litres)+' L';
+ let money=null;if(row.total!=null){try{money=new Intl.NumberFormat(f.numberLocale,{style:'currency',currency:row.currency||panel._hass?.config?.currency||'EUR'}).format(row.total);}catch(_){money=f.money.format(row.total);}}
  return {date:f.date.format(start),time:f.time.format(start),litres,money,title:panel.t(row.source==='manual'?'Refuelling added':'Refuelling detected')};
 }
 function refuelTableRow(panel,row){
@@ -215,7 +215,7 @@ function refuelTableRow(panel,row){
 }
 function refuelCard(panel,row){
  const f=panel.sessionFormat(),x=refuelText(panel,row);
- const value=x.money?escape(x.money)+(row.price_per_litre!=null?'<small>'+escape(new Intl.NumberFormat(f.lang,{maximumFractionDigits:3,minimumFractionDigits:3}).format(row.price_per_litre))+' /L</small>':''):'<span class="pending">'+escape(panel.t('Cost pending'))+'</span>';
+ const value=x.money?escape(x.money)+(row.price_per_litre!=null?'<small>'+escape(new Intl.NumberFormat(f.numberLocale,{maximumFractionDigits:3,minimumFractionDigits:3}).format(row.price_per_litre))+' /L</small>':''):'<span class="pending">'+escape(panel.t('Cost pending'))+'</span>';
  return '<article class="charge-session fuel-session" data-refuel="'+escape(row.id)+'"><div class="charge-session-body fuel-session-row"><span class="fuel-session-ic"><ha-icon icon="mdi:gas-station"></ha-icon></span><span class="fuel-session-t"><b>'+escape(x.title)+'</b><small>'+escape(x.date+' · '+x.time+' · '+x.litres)+'</small></span><span class="fuel-session-v">'+value+'</span></div></article>';
 }
 function addCurveButtons(host,panel){for(const row of panel.archiveRows||[]){const item=[...host.querySelectorAll('[data-session-start]')].find(item=>item.dataset.sessionStart===String(row.s)),edit=item?.querySelector('[data-action=edit-session]');if(!edit)continue;const button=document.createElement('button');button.type='button';button.dataset.action='view-curve';button.dataset.sessionId=row.id;button.title=panel.t('View charging curve');button.setAttribute('aria-label',panel.t('View charging curve'));button.innerHTML='<ha-icon icon="mdi:chart-bell-curve-cumulative"></ha-icon>';button.className='session-curve-button';edit.before(button);

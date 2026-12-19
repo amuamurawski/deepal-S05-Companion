@@ -112,6 +112,28 @@ module.exports = async page => {
   const pressed = await ev(`(()=>{const b=${q('.cc-sheet .en-tabs [aria-pressed=true]')},o=${q('.cc-sheet .en-tabs [aria-pressed=false]')};return [getComputedStyle(b).backgroundColor,getComputedStyle(o).backgroundColor]})()`);
   assert.notEqual(pressed[0], pressed[1], 'the selected Energy mode has its own background');
   await closeSheet();
+  /* CD-09: the workspace's own period never becomes the Overview's: period, range and figures come back as they were, and a
+     period change reads only the figures of the period. */
+  await page.waitForTimeout(400);
+  await ev(`(()=>{const c=${C};c.period='d30';c.periodOffset=0;c.custom=null;c.data.expenses={currency:'EUR',marker:1};window.calls.length=0;})()`);
+  await ev(`${C}.open('energy')`); await page.waitForFunction(`!!${q('.cc-sheet .en-step')}`); await page.waitForTimeout(300);
+  const ops = () => ev(`window.calls.filter(x=>x.type==='deepal_companion/request').map(x=>x.op)`);
+  let seen = await ops();
+  assert.equal(await ev(`${C}.period`), 'week'); assert(seen.includes('charging_dashboard') && seen.includes('expenses_get'), 'the week is read: ' + seen);
+  assert(!['health_get', 'notifications_get', 'precondition_get', 'charger_limit_get', 'maintenance_get', 'car_log_get', 'plan_debug_get'].some(op => seen.includes(op)), 'opening Energy does not read the rest of the Overview again: ' + seen);
+  await ev(`${q('.cc-sheet [data-eact="step"][data-value="-1"]')}.click()`); await page.waitForTimeout(300);
+  
+  assert.deepEqual(await ev(`(()=>{const c=${C};window.calls.length=0;c.closeSheet(false,false,true);return [c.period,c.periodOffset,c.custom,c.data.expenses?.marker]})()`), ['d30', 0, null, 1], 'closing Energy gives the Overview its own period and figures back at once');
+  await page.waitForTimeout(900);
+  seen = await ops(); assert.equal(seen.filter(op => op === 'expenses_get').length, 1, 'and refreshes them once: ' + seen);
+  assert.equal(await ev(`${C}.period`), 'd30'); await ev(`(()=>{const c=${C};c.period='month';return c.load({silent:true})})()`);
+
+  /* closed while its saved range is still being read: the late answer never lands on the Overview */
+  await page.waitForTimeout(400);
+  const early = await ev(`(async()=>{const c=${C},DR=window.__DEEPAL_COMPANION_DATE_RANGE,load=DR.load,resolve=DR.resolve;let go;const gate=new Promise(r=>go=r);
+    DR.load=async()=>({history:{mode:'custom',from:'2026-01-01',to:'2026-01-05'}});DR.resolve=async()=>{await gate;return {from:'2026-01-01',to:'2026-01-05',start:1767225600,end:1767657600,days:5}};
+    try{void c.open('energy');await new Promise(r=>setTimeout(r,60));c.closeSheet(false,false,true);go();await new Promise(r=>setTimeout(r,60));return [c.period,c.custom,c.sheetOpen];}finally{DR.load=load;DR.resolve=resolve;}})()`);
+  assert.deepEqual(early, ['month', null, false], 'a range that arrives after closing is dropped');
 
   /* BF-09: an electric car has Charging only. */
   const fuelSaved = await ev(`JSON.stringify(${C}.data.fuel ?? null)`);

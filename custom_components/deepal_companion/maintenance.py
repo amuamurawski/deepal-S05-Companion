@@ -187,6 +187,31 @@ def summarize(rows, master):
             "attention": len(others), "attention_item": max(others, key=urgency)["name"] if others else None, "counts": counts}
 
 
+def service_groups(rows):
+    """The enabled items gathered by the deadline they really share, nearest group first, for the pages to show as they are.
+
+    Items belong together only when the due date, the due mileage and the kind of deadline (time only, or time and distance)
+    are all the same; equal mileage alone never joins two items. An item without a baseline has no deadline and goes to one
+    last "setup" group. Nothing is calculated again: every figure is the one evaluate_item gave the items."""
+    groups = {}
+    for row in rows:
+        if not row["enabled"]:
+            continue
+        known = row["due_date"] is not None or row["due_km"] is not None
+        key = (f"{row['due_date'] or ''}|{'' if row['due_km'] is None else row['due_km']}|{'time' if row['interval_km'] is None else 'both'}"
+               if known else "setup")
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = {"key": key, "due_date": row["due_date"], "due_km": row["due_km"], "time_only": known and row["interval_km"] is None,
+                                   "status": row["status"], "remaining_days": row["remaining_days"], "remaining_km": row["remaining_km"],
+                                   "mileage_unavailable": row["mileage_unavailable"], "items": []}
+        group["items"].append(row["id"])
+    far = 10 ** 9
+    return sorted(groups.values(), key=lambda g: (g["key"] == "setup", -STATUS_RANK[g["status"]],
+                                                  far if g["remaining_days"] is None else g["remaining_days"],
+                                                  far if g["remaining_km"] is None else g["remaining_km"], g["key"]))
+
+
 def next_service_items(rows):
     """What is to be done at the next service: the lead item (the general service when enabled) first, then every other enabled
     item that is due, due soon or overdue, or whose deadline falls on or before the lead's (date or kilometres)."""
@@ -483,7 +508,9 @@ class Maintenance:
         return summarize(rows if rows is not None else self.rows(), self.config["enabled"])
 
     def summary_signature(self):
-        return repr(sorted((k, v) for k, v in self.summary().items() if not isinstance(v, dict)))
+        """What the cards show of the result. The counts are part of it: another item that becomes due soon changes the list
+        even while the leading service stays the same."""
+        return repr(sorted((k, sorted(v.items()) if isinstance(v, dict) else v) for k, v in self.summary().items()))
 
     # the pages -----------------------------------------------------------
     def view(self, data=None):
@@ -497,6 +524,7 @@ class Maintenance:
         return {"enabled": self.config["enabled"], "vehicle": {"name": self.vehicle_name(), "powertrain": self.powertrain},
                 "today": today.isoformat(), "mileage": mileage, "awd": self.awd,
                 "config": {k: self.config[k] for k in ("driving", "initial", "notify")}, "summary": summary, "counts": summary["counts"], "next_items": next_service_items(rows) if self.config["enabled"] else [],
+                "groups": service_groups(rows) if self.config["enabled"] else [],
                 "categories": [{"id": c, "name": CATEGORY_NAMES[c]} for c in CATEGORIES], "items": rows,
                 "item_names": {item["id"]: item["name"] for item in PRESETS},
                 "history": history[offset:offset + PAGE], "history_total": len(history), "history_offset": offset,
@@ -513,6 +541,7 @@ class Maintenance:
         summary["items"] = [{"id": r["id"], "name": r["name"], "status": r["status"], "due_date": r["due_date"], "due_km": r["due_km"],
                              "remaining_days": r["remaining_days"], "remaining_km": r["remaining_km"], "time_only": r["interval_km"] is None,
                              "mileage_unavailable": r["mileage_unavailable"]} for r in rows if r["enabled"]]
+        summary["groups"] = service_groups(rows)
         summary["today"] = self.today().isoformat()
         return summary
 

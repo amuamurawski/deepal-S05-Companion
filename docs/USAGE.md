@@ -6,6 +6,8 @@
 
 1. Open **Deepal Companion** from the Home Assistant sidebar. For just the card, open **Deepal Card** (`/deepal-companion-card`) instead; it shows the profile you last chose in Card & appearance. On a phone it fills the whole screen; on a computer it stays a normal card.
 
+Dates, times and numbers on the card and in the Companion pages follow your Home Assistant preferences: date format, 12- or 24-hour time, number format, language and the Home Assistant time zone. They are independent of each other: an English page can use a comma as the decimal mark if your number format says so. Changing a preference changes only what you see; saved schedules, charges, prices and other records are unchanged. The date and time pickers that your browser draws itself (for example when you edit a refuelling date) may use the browser's or the operating system's format instead; the value you pick is still saved and scheduled correctly.
+
 The card and the Companion pages follow your Home Assistant theme, light or dark. The vehicle photo areas (Car View and the interior view) always stay dark, with white text. To show it in the sidebar, turn on **Show “Deepal Card” in the sidebar** under **Card & appearance → Advanced → App** (off by default).
 2. Choose your vehicle if you have more than one configured.
 3. Companion opens as the **Control Center**:
@@ -151,7 +153,7 @@ On the real card, the reminder needs a finished charge that added at least the m
 
 **Ignore one-off battery jumps above (%)** (default 20) protects the recorded charge: a single battery reading far above the charge so far is ignored until the next reading confirms it. A real fast jump is counted as soon as one more reading agrees.
 
-**Charging target.** Set **Charge limit** in **Settings → Charger setup** to **Off**, or a goal from **50 to 100 % in steps of 5**. **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45, 77 or 97 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 in steps of 5. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
+**Charge target.** Set the **Charge target** (the limit button on the Energy tile, or **Settings → Charge target**) to **Off**, or a goal from **50 to 100 %** (steps of 5 up to 95, then 1 % steps). **100 %** means full: it is a valid goal, but the charger is not stopped early. A target stored by an earlier version (for example 45 or 77 %) keeps its limit and is shown as a legacy target until you choose a value from 50 to 100 %. While charging, the Energy tile shows the goal with an estimated time, for example “80 % at ~22:21”; at 100 % it shows “Full at” that time. The card itself cannot stop charging; the Charger limit can, when you connect your own charger there. For Feyree (Tuya Local) wallboxes, set **Charger type** to **Feyree (Tuya Local)** above the Stop control; Companion then finds the Start/Stop charging command and the power and status sensors itself. For a Tuya cloud integration EV charger, keep **Charger type** on **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and the status, power (kW) and session energy sensors are used. To receive a phone alert when the target is reached, enable the charging notification and use it together with this setting in the **Alert Center**.
 
 ## 9. Browse sessions and charts
 
@@ -256,7 +258,7 @@ For more options:
 
 1. On the card, open **Preconditioning** (in **More**).
 2. Move the **Temperature** and **Duration** bars, then press **Start preconditioning**. Press **Stop preconditioning** to end it early.
-3. To start automatically, open **Preconditioning** in the Control Center (**Settings → Quick access → Schedules**), turn on **Scheduled preconditioning** (it is off by default), then choose **New schedule**. Pick **Start at** a time, or **Ready by** a time to start earlier.
+3. To start automatically, open **Preconditioning** in the Control Center (**Settings → Quick access → Schedules**), turn on **Scheduled preconditioning** (it is off by default), then choose **New schedule**. Pick **Start at** a time, or **Ready by** a time to start earlier. In a schedule, **Intelligent Climate** makes it start only when the cabin is colder or hotter than the limits you choose; otherwise that day's run is skipped and noted in Recent runs.
 4. In **Alert Center → Rules → Preconditioning messages**, choose the phones and the events you want to hear about, then press **Send test notification**.
 5. Optional: turn on **Battery protection** and choose a minimum battery level.
 
@@ -273,7 +275,7 @@ The window opens only when the car has the schedule entities from Deepal Alterna
 
 ## 15. Read the car logs
 
-Open **Car logs** from the recent car activity on the Overview, or search for it in **Settings**. Events are listed in plain language, newest first, grouped by day: **Security** (locks, doors, windows, left unlocked), **Charging** (cable and every charge) and **Others** (warnings, key fob battery, tyre alarms, preconditioning). Tap a tile to filter the list. Companion loads the newest 30 entries; **Show older** loads the next 30. Confirmed refuellings appear here too. The page only reads what Companion has recorded; nothing is sent to the car.
+Open **Car logs** from the recent car activity on the Overview, or search for it in **Settings** (the search also finds every single setting; see [Searching the settings](SETTINGS.md#searching-the-settings)). Events are listed in plain language, newest first, grouped by day: **Security** (locks, doors, windows, left unlocked), **Charging** (cable and every charge) and **Others** (warnings, key fob battery, tyre alarms, preconditioning). Tap a tile to filter the list. Companion loads the newest 30 entries; **Show older** loads the next 30. Confirmed refuellings appear here too. The page only reads what Companion has recorded; nothing is sent to the car.
 
 ## 16. Open a statistics window
 
@@ -316,6 +318,16 @@ The range uses your Home Assistant time zone and whole calendar days. A range th
 
 On a wide screen the chart sits on the left and the folded sections on the right. The tab bar stays in place while the content scrolls.
 
+### Understand the energy and cost figures
+
+- **Energy added to battery** is what reached the battery. **Energy from charger** is what the charger delivered; it includes charging losses, so it is higher.
+- **Measured or estimated.** Energy is measured when your charging location has an energy meter (**Total energy meter** or **Session energy meter**) or when you enter a receipt (**Receipt energy**). Otherwise Companion estimates it from the battery level (**Estimated from battery**) or from the charging power (**Estimated from power**). Estimates are marked, and totals that include one carry a **≈**. They are not laboratory measurements: the battery estimate uses the battery capacity and efficiency you set.
+- **Free, paid and not priced.** A **Free charging** location costs nothing. A paid location uses its price per kWh. A charge with no price is **Not priced**: it is never treated as free or as zero, it is left out of cost totals and averages, and the total shows an unknown value until you add a price. A refuelling that is waiting for its price shows **Cost pending**.
+- **More than one currency.** Amounts in different currencies are never added together; the window says **Different currencies are not added**.
+- **Cost per kilometre** is the total of the period divided by the distance driven in that period (from the odometer). It is hidden when the total is unknown or some items are not priced.
+- **Charging time.** A session shows its elapsed time and, separately, the time Companion actually saw charging. If the car stopped reporting for a while, the session keeps a **data gap**, and the charging curve draws that stretch as **Missing car data**. The energy is still the battery level gained.
+- **History.** The charts combine Home Assistant's history with Companion's own archive. Periods before Companion was installed, or before the car reported, may have no data.
+
 ## 20. Change the card in Card & appearance
 
 Open **Settings → Card & appearance**. The window has one row of tabs and a **Live preview** beside them on a wide screen (on a phone the preview is its own tab):
@@ -346,17 +358,29 @@ The **Card profile** selector at the top chooses which profile you are editing. 
 
 **Prerequisites:** a tracker that reports GPS coordinates, and the zones you want to see. Phone and person trackers are never chosen automatically.
 
-**Limits:** the map is read-only and sends nothing to the car. With no usable reading the strip hides (or shows one short note if you turn **Hide when the location is unavailable** off). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Vehicle location](VEHICLE_LOCATION.md).
+**Limits:** the map is read-only and sends nothing to the car. The car is a small top view that points where it was heading. With no usable reading it is shown at Home with a red exclamation mark (turn **Hide when the location is unavailable** on to hide the map instead). There is no street address, and street-level accuracy depends on the tracker. Full detail: [Vehicle location](VEHICLE_LOCATION.md).
 
 ## 22. Charge target, Charger limit and Charge plan
 
 These three are different controls. Use the one that answers your question:
 
-1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **Off**, or 50–100 % in steps of 5. **100 %** means full. A stored 45, 77 or 97 % from an older version keeps working and is labelled as a legacy target until you save a new value.
+1. **Charge target** — *how full do I want the battery?* Open **Quick access → Charge target** in Settings, or the Charge target control on the card. Choose **Off**, or 50–100 % (steps of 5 up to 95, then 1 % steps). **100 %** means full. A stored 45 or 77 % from an older version keeps working and is labelled as a legacy target until you save a new value.
 2. **Charger limit** — *should Companion stop my charger at that level?* Open **Settings → Charger setup → Charger limit**. Pick your charger and its switch, start with **Dry run** to watch what it would do, then turn the real control on. It acts only when the car is plugged in and charging and the battery has stayed at or above the target for about 45 seconds.
-3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (5 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. A plan saved in the app can always be switched off.
+3. **Charge plan** — *when may the car charge?* Open the **Charge plan** tile, the Energy tile or **Quick access → Charge plan**. Set a start time and an end time (5 to 1435 minutes later), or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan. Until full needs only a start time and no end time. A plan saved in the app can always be switched off.
 
 All three need Home Assistant administrator rights to change, and everyone can read the result. The settings reference lists every option and default: [Settings reference](SETTINGS.md).
+
+## 23. Track maintenance
+
+Maintenance reminds you when services are due. It is an aid and does not replace the manufacturer's official service requirements or your workshop's advice.
+
+1. **Set it up once.** Open **Settings → Maintenance setup** (administrators) and enter the purchase or delivery date and the mileage at delivery, then either **New vehicle, no previous service** or the date and mileage of your last service. Choose the **Drive** (two-wheel or four-wheel) in the vehicle settings, because the front gear oil applies only to four-wheel drive. On a plug-in hybrid you can also choose **Driving conditions**.
+2. **Read it.** The Overview's Maintenance widget and the card's Maintenance window show the **Next service**, its status, the **remaining days** and **remaining kilometres**, and when each is due. Below it the **Service timeline** groups items that fall due together; the nearest group is open.
+3. **Record a service.** Choose **Record Service**, tick the items that were done, enter the date and mileage (for a past service, the mileage of that day) and, if you like, a cost and notes. Recorded services restart the deadlines of the items they cover. You can edit or delete a record later.
+4. **Adjust intervals.** The schedule comes from the official Deepal S05 manual and applies to the electric car and the plug-in hybrid; petrol-engine items appear only on a plug-in hybrid. You can switch items off or on and set your own **Custom mileage interval (km)** or **Custom time interval (months)**.
+5. **Reminders.** Companion tells you when an item becomes due soon, on the phones you choose in the maintenance **Reminders**. If none is chosen, the phones of your enabled notifications are used.
+
+Only an administrator can change maintenance; everyone can read it.
 
 ## Saved settings and updates
 

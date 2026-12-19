@@ -11,17 +11,19 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  const b=await chromium.launch({headless:true});const page=await b.newPage({viewport:{width:422,height:1000}});const errs=[];page.on("pageerror",e=>errs.push(e.message));
  await page.goto("http://127.0.0.1:"+server.address().port);
  const res=await page.evaluate(async()=>{
+  await import("/deepal_companion/frontend/companion-card.js"); /* the panel always has the card bundle: it owns the shared Service Timeline */
   const mod=await import("/deepal_companion/frontend/companion-maintenance.js");
   const item=(id,name,cat,o={})=>({id,name,category:cat,kinds:["inspection"],note:"",time_only:false,enabled:true,interval_months:12,interval_km:20000,source:"total",factory_months:12,factory_km:20000,factory_source:"total",custom:false,base:{date:"2026-06-20",km:5000,origin:"item"},notify:{enabled:true,soon:true,due:true,overdue:true,complete:false,days:30,km:1000},notify_own:{},due_date:"2027-06-20",due_km:25000,remaining_days:200,remaining_km:11550,progress:.3,mileage_unavailable:false,status:"ok",...o});
-  let data={enabled:true,vehicle:{name:"Deepal S05",powertrain:"phev"},today:"2027-01-01",mileage:13450,awd:false,config:{awd:false,driving:"normal",initial:{mode:"new",date:"2026-06-20",km:5000,completed:[]},notify:{days:30,km:1000,soon:true,due:true,overdue:true,complete:false,devices:[]}},
+  let data={enabled:true,vehicle:{name:"Deepal S05",powertrain:"phev"},today:"2027-01-01",mileage:13450,awd:false,config:{awd:false,driving:"normal",initial:{mode:"new",date:"2026-06-20",km:5000,completed:[]},notify:{enabled:true,days:[30],km:[1000],due:true,overdue:true,complete:false,devices:[]}},
    summary:{status:"ok",item:"general_service",name:"General service",due_date:"2027-06-20",due_km:25000,remaining_days:200,remaining_km:11550,counts:{}},counts:{due_soon:0,overdue:1},categories:[{id:"general",name:"General service"},{id:"climate",name:"Air conditioning"}],currency:"EUR",severe_available:true,item_names:{general_service:"General service",tyres:"Tyres",cabin_filter:"Cabin air filter"},
    items:[item("general_service","General service","general"),item("cabin_filter","Cabin air filter","climate",{time_only:true,interval_km:null,factory_km:null,remaining_km:null,status:"overdue",remaining_days:-3})],
+   groups:[{key:"|time-bad",due_date:"2026-12-29",due_km:null,time_only:true,status:"overdue",remaining_days:-3,remaining_km:null,mileage_unavailable:false,items:["cabin_filter"]},{key:"2027-06-20|25000|both",due_date:"2027-06-20",due_km:25000,time_only:false,status:"ok",remaining_days:200,remaining_km:11550,mileage_unavailable:false,items:["general_service"]}],
    next_items:[{id:"general_service",name:"General service",kinds:["service"],status:"ok",due_date:"2027-06-20",due_km:25000,lead:true,visit:"annual"},{id:"tyres",name:"Tyres",kinds:["inspection","adjustment"],status:"due_soon",due_date:"2027-06-20",due_km:25000,lead:false,visit:"annual"}],history:[{id:"h1",date:"2026-06-20",km:5000,fuel_km:null,items:[{id:"general_service",action:"serviced"}],workshop:"W",cost:120,currency:"EUR",notes:""}],history_total:1,history_offset:0,devices:[{svc:"notify.p",name:"Phone"}]};
   const calls=[];const stage=document.createElement("div");document.body.append(stage);
   let sub=null;const panel={t:(s,...a)=>s.replace(/\{(\d+)\}/g,(m,i)=>a[i]),selected:{vehicle_id:"car"},_hass:{user:{is_admin:true},locale:{language:"en"},connection:{subscribeMessage:async cb=>{sub=cb;return()=>{};}}},config:{},shadowRoot:null,confirmDialog:async()=>true,navigateMode:m=>{window.navigated=m;},
    request:async(op,d)=>{calls.push([op,d]);
     if(op==="maintenance_get"&&window.mtMileage!=null)data={...data,mileage:window.mtMileage};
-    if(op==="maintenance_get"&&window.mtDisabled)data={...data,enabled:false,next_items:[]};
+    if(op==="maintenance_get"&&window.mtDisabled)data={...data,enabled:false,next_items:[],groups:[]};
     if(op==="maintenance_record_save"&&window.mtFail)throw new Error("Home Assistant is offline");
     if(op==="maintenance_record_save"){data={...data,history:[{id:"h2",date:d.date,km:d.km,items:d.items,workshop:"",cost:null,notes:""}],history_total:1};}return data;}};
   const page=await mod.mountMaintenance(panel,stage);
@@ -32,7 +34,8 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   out.overviewSelected=q('[role=tab][data-tab=overview]').getAttribute("aria-selected")==="true";
   out.recordButton=!!q('.actions [data-act="record"]');
   out.hero=!!q("[data-hero]")&&!!q('[data-meter=time]')&&!!q('[data-meter=distance]');
-  out.upcomingChips=[...stage.querySelectorAll("[data-upcoming] .wchip")].map(g=>g.dataset.item);
+  const groupState=()=>[...stage.querySelectorAll("[data-timeline] details[data-mg]")].map(g=>[g.querySelector("summary b").textContent,g.open,[...g.querySelectorAll("[data-item]")].map(i=>i.dataset.item).join()]);
+  out.groups=groupState();out.noTicks=!stage.querySelector('[data-timeline] [icon*="check"]');
   out.noFuel=!/[Ff]uel/.test(stage.textContent);
   out.noNotifyOnPage=!/otification/.test(stage.textContent)&&!stage.querySelector('[data-act="notify-edit"],[data-act="notify-save"]');
   out.noDialogs=!document.querySelector("dialog")&&!stage.querySelector("dialog");
@@ -46,10 +49,11 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   out.noNotifyInEditor=!!ed&&!/otification|Days before|Kilometres before/.test(ed.textContent);
   q('[data-act=ed-cancel]').click();await sleep(50);out.itemClosed=!q('.ed')&&!!q('[data-items]');
   q('[data-tab=overview]').click();await sleep(50);
-  q('[data-upcoming] [data-item="general_service"]').click();await sleep(100);
+  const second=stage.querySelectorAll("details[data-mg]")[1];second.querySelector("summary").click();await sleep(30);
+  q('[data-timeline] [data-item="general_service"]').click();await sleep(100);
   out.general=!!q('.ed [data-f="km"]');
   stage.querySelector('.ed').dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await sleep(50);
-  out.escapeClosed=!q('.ed');
+  out.escapeClosed=!q('.ed');out.groupsKept=groupState().map(g=>g[1]);
   /* Record Service: prefilled, Cancel writes nothing, a failed save keeps the draft, a good save sends only the chosen items */
   q('[data-act="record"]').click();await sleep(200);
   ed=q('.ed[data-editor=record]');out.recordEditor=!!ed;
@@ -76,7 +80,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   const hero=q('[data-hero]');sub({vehicle_id:"car"});await sleep(400);
   out.unchangedKeepsDom=q('[data-hero]')===hero;
   window.mtMileage=13460;sub({vehicle_id:"car"});await sleep(500);
-  out.mileageRefreshed=q('[data-hero]').textContent.includes("13,460");
+  out.mileageRefreshed=q('[data-mileage]').textContent.includes("13,460");out.groupsAfterRefresh=groupState().map(g=>g[1]);
   q('[data-tab=history]').click();await sleep(50);
   q('details.rec summary').click();await sleep(50);
   out.openedGroup=q('details.rec').open===true;
@@ -89,7 +93,7 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
   window.mtMileage=13470;sub({vehicle_id:"car"});await sleep(500);
   out.editorSurvivesRefresh=q('[name=notes]')?.value==="typing";q('[data-act=ed-back]').click();await sleep(50);window.mtMileage=null;
   /* singular and plural item counts */
-  out.itemCounts=/2 items/.test(q('[data-upcoming]').textContent)&&/1 item(?!s)/.test(q('[data-recent]').textContent);
+  out.itemCounts=/1 item(?!s)/.test(q('[data-timeline]').textContent)&&/1 item(?!s)/.test(q('[data-recent]').textContent);
   /* history lists records with edit and delete */
   q('[data-tab=history]').click();await sleep(50);
   out.history=stage.querySelectorAll('details.rec[data-rec]').length===1&&!!q('[data-act=hist-edit]')&&!!q('[data-act=hist-delete]');
@@ -115,9 +119,10 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  if(process.env.DEBUG)console.log(JSON.stringify(res,null,1));
  let fails=0;const ok=(n,c)=>{console.log(c?"ok  ":"FAIL",n);if(!c)fails++;};
  ok("one workspace with Overview, Schedule, History and Setup tabs and a Record Service action",JSON.stringify(res.tabs)==='["overview","schedule","history","setup"]'&&res.overviewSelected&&res.recordButton&&res.hero);
- ok("upcoming work is a row of item chips; the schedule groups items by category",JSON.stringify(res.upcomingChips)==='["general_service","tyres"]'&&JSON.stringify(res.scheduleGroups)==='["general","climate"]');
+ ok("the service groups come from the backend: the nearest is open, a time-only one is named after its item, no check marks; the schedule groups items by category",JSON.stringify(res.groups)==='[["Cabin air filter",true,"cabin_filter"],["25,000 km service",false,"general_service"]]'&&res.noTicks&&JSON.stringify(res.scheduleGroups)==='["general","climate"]');
  ok("no native dialogs: editors open inside the workspace",res.noDialogs&&res.recordEditor);
  ok("item row opens its editor; time-only item shows no mileage fields",res.timeOnlyNoMileage&&res.itemTitle&&res.itemClosed&&res.general&&res.escapeClosed);
+ ok("what the reader opened stays open through an editor and a data update",JSON.stringify(res.groupsKept)==="[true,true]"&&JSON.stringify(res.groupsAfterRefresh)==="[true,true]");
  ok("no fuel mileage anywhere",res.noFuel);
  ok("no notification controls on the page or in an item editor",res.noNotifyOnPage&&res.noNotifyInEditor);
  ok("Record Service opens prefilled with today and current mileage",res.prefillDate&&res.prefillKm);

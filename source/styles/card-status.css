@@ -6,14 +6,14 @@
 .tell.more { width:auto; min-width:34px; height:28px; padding:0 9px; border-radius:14px; font-size:13px; font-weight:700; color:#fff; filter:none; background: rgba(15,18,24,.62); border:1px solid rgba(255,255,255,.28); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 /* diagnostics popup */
 .box.dg { min-height:0; max-height:86%; } .box.dg .hd { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.dgcard { --c: var(--ds-ok); display:flex; align-items:center; gap:14px; margin:2px 0 12px; padding:14px 16px; border-radius:18px; border:1px solid rgba(var(--c), .35); background: rgba(var(--c), .12); }
+.dgcard { --c: var(--ds-ok); display:flex; align-items:center; gap:14px; margin:2px 2px 12px; padding:14px 16px; border-radius:18px; border:1px solid rgba(var(--c), .35); background: rgba(var(--c), .12); }
 .dgcard.warn { --c: var(--ds-warn); } .dgcard.bad { --c: var(--ds-bad); } .dgcard.na { --c: 148,163,184; }
 .dgbig { flex:none; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; background: rgba(var(--c), .2); color: rgb(var(--c)); } .dgbig .i { --is:24px; }
 .dgcard b { display:block; font-size:17px; font-weight:700; line-height:1.2; } .dgcard small { display:block; margin-top:2px; font-size:12.5px; color: var(--ds-fg2); }
 .dgtog { width:100%; display:flex; align-items:center; gap:8px; margin:12px 0 6px; padding:10px 12px; min-height:44px; border-radius:14px; border:1px solid var(--ds-line); background: var(--ds-soft); color: rgb(var(--ds-ok)); font:inherit; font-size:13px; font-weight:600; cursor:pointer; text-align:left; -webkit-tap-highlight-color: transparent; }
 .dgtog .i { --is:20px; flex:none; } .dgtog span { flex:1; } .dgtog em { font-style:normal; font-weight:600; padding:1px 8px; border-radius:9px; background: rgba(var(--ds-ok), .16); } .dgtog { --cp-press:.985; }
 .dgsum { margin:4px 2px 10px; font-size:13px; font-weight:600; color: var(--ds-fg2); } .dgsum.ok { color: rgb(var(--ds-ok)); } .dgsum.bad { color: rgb(var(--ds-bad)); }
-.dgbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding-right:2px; }
+.dgbody { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 2px; }
 .dgh { display:flex; align-items:center; gap:7px; margin:12px 2px 6px; font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color: var(--ds-fg2); } .dgh em { font-style:normal; font-weight:600; padding:1px 7px; border-radius:9px; background: var(--ds-soft); letter-spacing:0; }
 .dgh.bad { color: rgb(var(--ds-bad)); } .dgh.ok { color: rgb(var(--ds-ok)); }
 .dglist { display:grid; grid-template-columns: 1fr; gap:6px; } .dglist.ok, .dglist.na { grid-template-columns: 1fr 1fr; }
@@ -28,20 +28,14 @@
 /* Diagnostics */
 .diag { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px; border:1px solid var(--ds-line); border-radius:16px; background:var(--ds-soft); } .diag[data-empty-diag] { display:none; }
 .diag-item{display:grid;place-items:center;width:40px;min-height:40px;padding:6px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--ds-fg2);cursor:pointer}.diag-item .i{--is:26px}.diag-item.bad{color:rgb(var(--ds-bad));background:rgba(var(--ds-bad),.1)}.diag-item.warn{color:rgb(var(--ds-warn));background:rgba(var(--ds-warn),.1)}.diag-item.ok{color:rgb(var(--ds-ok))}.diag-item.na{opacity:.5}
-.chgbox { position:absolute; z-index:8; top:50px; left: min(calc(50% + 29.8% * var(--ds-scale, 1.2) + 1px), calc(100% - 20px)); transform: translateX(-100%); display:flex; flex-direction:column; align-items:flex-end; gap:1px; white-space:nowrap; text-align:right; font-variant-numeric: tabular-nums; color: rgb(var(--ds-ac)); text-shadow: 0 1px 7px rgba(0,0,0,.9), 0 0 14px rgba(var(--ds-ac), .4); }
-.chgbox .a { font-size:21px; font-weight:800; line-height:1.05; letter-spacing:-.01em; }
-.chgbox .b { font-size:12.5px; font-weight:600; } .chgbox .b em { font-style:normal; font-weight:500; opacity:.8; text-transform:lowercase; }
-.chgbox .c { font-size:11px; font-weight:700; letter-spacing:.08em; margin-right:-.08em; text-transform:uppercase; opacity:.9; } /* the negative margin cancels the gap letter-spacing leaves after the last letter: the right edge lines up with the other rows */
-.chgbox.line { flex-direction:row; align-items:center; gap:6px; font-size:13.5px; font-weight:700; } .chgbox .i { --is:15px; } .chgbox i { font-style:normal; opacity:.5; }
-.chgbox.text, .chgbox.big { top:46px; left: min(calc(50% + 29.8% * var(--ds-scale, 1.2) - 16px), calc(100% - 20px)); }
-.chgbox.big .a { font-size:34px; font-weight:800; line-height:1; } .chgbox.big .a small { font-size:16px; font-weight:700; margin-left:2px; }
-.chgbox.beside { top: calc(50% - 7.9% * var(--ds-scale, 1.2) - 10px); transform: translate(-100%, -50%); left: calc(50% + 29.8% * var(--ds-scale, 1.2) - 24px); }
-/* the text guide is not dashed: so it does not look like the dashed flow on the cable */
-.chgbox.beside::after { content:""; position:absolute; right:-24px; top:50%; width:20px; height:2px; margin-top:-1px; border-radius:2px; background: linear-gradient(90deg, rgba(var(--ds-ac), .9), rgba(var(--ds-ac), .15)); }
-.chgbox.beside::before { content:""; position:absolute; right:-28px; top:50%; width:6px; height:6px; margin-top:-3px; border-radius:50%; background: rgba(var(--ds-ac), .35); border:1.5px solid rgb(var(--ds-ac)); box-sizing:border-box; }
-.chgline { position:absolute; z-index:8; left: calc(50% + 29.8% * var(--ds-scale, 1.2)); top:74px; width:2px; margin-left:-1px; border-radius:2px; height: max(0px, calc(50% - 7.9% * var(--ds-scale, 1.2) - 84px)); background: linear-gradient(180deg, rgba(var(--ds-ac), .85), rgba(var(--ds-ac), .15)); filter: drop-shadow(0 0 3px rgba(var(--ds-ac), .6)); }
-.chgline.s-text, .chgline.s-big, .chgline.s-beside { display:none; }
-.chgbox[hidden], .chgline[hidden] { display:none; }
+.chgbox { position:absolute; z-index:8; right:14px; top:58px; display:flex; flex-direction:column; align-items:flex-end; text-align:right; white-space:nowrap; font-variant-numeric: tabular-nums; color:#fff; line-height:1.15; pointer-events:none; text-shadow: 0 1px 6px rgba(0,0,0,.95); --tone: var(--ds-ac); }
+.chgbox.t-ok { --tone: var(--ds-ok); } .chgbox.t-warn { --tone: var(--ds-warn); }
+.chgbox b { display:block; font-weight:800; } .chgbox small { display:block; font-size:11px; font-weight:600; opacity:.85; }
+.chgbox > b { font-size:20px; color: rgb(var(--tone)); } .chgbox.beside > b { font-size:22px; }
+.chgbox.icons { gap:5px; font-size:13px; font-weight:700; } .chgbox.icons .ir { display:flex; align-items:center; gap:6px; } .chgbox.icons .i { --is:14px; color: rgb(var(--tone)); }
+.chgbox.split { gap:3px; } .chgbox.split b { font-size:16px; } .chgbox.split .l b { color: rgb(var(--tone)); }
+.chgbox.split .u { padding:0 7px; border-radius:8px; border:1px solid rgb(var(--tone)); color: rgb(var(--tone)); font-size:10.5px; font-weight:800; text-transform:uppercase; }
+.chgbox[hidden] { display:none; }
 /* Car View: the socket is in a different place than in the photos and moves with the width and zoom; the charging text is tied to it (cqw = 1% of the hero width) */
 /* Car View background by time of day: dark-theme friendly skies (deep blue by day, dusk in the evening); the soft ground shadow under the car stays */
 .hero[data-style="carview"][data-sky="morning"] { background: radial-gradient(ellipse 60% calc(.5 * 100cqw / var(--ds-ar0, 1.4)) at 56% calc(100% - .2 * 100cqw / var(--ds-ar0, 1.4)), rgba(20,30,45,.38) 0%, rgba(20,30,45,0) 70%), linear-gradient(180deg, #1f3a5a 0%, #3e6388 52%, #86806f 100%); }
@@ -52,10 +46,18 @@
 .hero[data-style="carview"][data-sky="morning"] .shade-left, .hero[data-style="carview"][data-sky="afternoon"] .shade-left, .hero[data-style="carview"][data-sky="evening"] .shade-left { opacity:.7; }
 .hero[data-style="carview"][data-sky="morning"] .hero-top, .hero[data-style="carview"][data-sky="afternoon"] .hero-top, .hero[data-style="carview"][data-sky="evening"] .hero-top { text-shadow: 0 1px 6px rgba(0,0,0,.45); }
 .hero[data-style="carview"] { --ds-px: calc(50% + var(--ds-cvs, 1.08) * 26.47cqw); --ds-py: calc(50% + var(--ds-cvs, 1.08) * .27cqw); }
-.hero[data-style="carview"] .chgbox { top: calc(var(--ds-py) - 55px); left: min(calc(var(--ds-px) + 1px), calc(100% - 20px)); }
-.hero[data-style="carview"] .chgbox.text, .hero[data-style="carview"] .chgbox.big { top: calc(var(--ds-py) - 58px); left: min(calc(var(--ds-px) - 16px), calc(100% - 20px)); }
-.hero[data-style="carview"] .chgbox.beside { top: var(--ds-py); left: calc(var(--ds-px) - 24px); } /* the guide dot sits on the centre of the port pulse */
-.hero[data-style="carview"] .chgline { left: var(--ds-px); top: calc(var(--ds-py) - 37px); height: 27px; }
+/* Charging scene: the details sit on and beside the wall charger, which moves with the width and zoom like the car (cqw = 1% of the hero width).
+   --ds-wx/--ds-wy: top centre of the charger, --ds-ly: height of its light strip, --ds-wh: half its width. */
+.hero.chgscene { --ds-wx: calc(50% + var(--ds-cvs, 1.08) * 22.73cqw); --ds-wy: calc(50% - var(--ds-cvs, 1.08) * 13.45cqw); --ds-ly: calc(50% - var(--ds-cvs, 1.08) * 6.56cqw); --ds-wh: calc(var(--ds-cvs, 1.08) * 4.3cqw); }
+.hero.chgscene .chgbox.above { right:auto; left: var(--ds-wx); top: calc(var(--ds-wy) - 3px); transform: translate(-50%, -100%); align-items:center; text-align:center; }
+.hero.chgscene .chgbox.beside { right: calc(100% - var(--ds-wx) + var(--ds-wh) + 30px); top: var(--ds-ly); transform: translateY(-50%); }
+.hero.chgscene .chgbox.beside::after { content:""; position:absolute; left: calc(100% + 6px); top:50%; width:34px; height:2px; margin-top:-1px; background: linear-gradient(90deg, rgba(var(--tone), .2), rgb(var(--tone))); }
+.hero.chgscene .chgbox.icons { right:auto; left: calc(var(--ds-wx) + var(--ds-wh) + 10px); top: calc(var(--ds-wy) + var(--ds-cvs, 1.08) * 1cqw); align-items:flex-start; text-align:left; }
+.hero.chgscene .chgbox.split { left:0; top:0; right:0; bottom:0; display:block; }
+.hero.chgscene .chgbox.split span { position:absolute; }
+.hero.chgscene .chgbox.split .u { left: var(--ds-wx); top: calc(var(--ds-wy) - 5px); transform: translate(-50%, -100%); }
+.hero.chgscene .chgbox.split .l { right: calc(100% - var(--ds-wx) + var(--ds-wh) + 7px); top: var(--ds-ly); transform: translateY(-50%); text-align:right; }
+.hero.chgscene .chgbox.split .r { left: calc(var(--ds-wx) + var(--ds-wh) + 5px); top: var(--ds-ly); transform: translateY(-50%); text-align:left; }
 .hero { container-type: inline-size; }
 /* "Card only" page: on a phone the card is at least as tall as the screen, like an app (computers keep the normal card). The hero takes the height the other blocks leave and the photo keeps its ratio at the bottom of it. If the blocks are taller than the screen, the card grows and the page scrolls normally – the card never scrolls inside itself. */
 @media (max-width:699px) {
@@ -65,7 +67,7 @@
   :host([data-app]) .hbox { top:auto; height: calc(100cqw / var(--ds-ar0, 1.7778)); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16%); mask-image: linear-gradient(to bottom, transparent 0, #000 16%); }
   :host([data-app]) ha-card > :not(.hero):not(.sheet) { flex:none; }
 }
-@container (max-width: 370px) { .chgbox.line { font-size:12.5px; } .chgbox .a { font-size:18px; } .chgbox.big .a { font-size:28px; } }
+@container (max-width: 370px) { .chgbox > b, .chgbox.beside > b { font-size:17px; } .chgbox.split b { font-size:14px; } .chgbox small { font-size:10px; } }
 .charge { display:flex; flex-direction:column; gap:10px; padding:10px 14px 14px; border-radius:18px; border:1px solid rgba(var(--ds-ac), .28); background: linear-gradient(145deg, rgba(var(--ds-ac), .10), var(--ds-soft)); }
 .cg-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; min-height:44px; } .cg-state { display:flex; align-items:center; gap:8px; min-width:0; font-size:13px; } .cg-state .i { --is:18px; color: rgb(var(--ds-ac)); } .cg-state b { font-weight:600; white-space:nowrap; } .cg-state i { font-style:normal; font-size:11px; font-weight:700; letter-spacing:.06em; padding:2px 8px; border-radius:999px; background: rgba(var(--ds-ac), .16); color: rgb(var(--ds-ac)); }
 .cg-lim { display:flex; align-items:center; gap:8px; min-height:36px; padding:4px 4px 0; font-size:12.5px; border-top:1px solid var(--ds-line); color: var(--ds-fg2); } .cg-lim .i { --is:16px; color: rgb(var(--c, var(--ds-ac))); } .cg-lim span { flex:1; min-width:0; } .cg-lim.ok { --c: var(--ds-ac); } .cg-lim.warn { --c: var(--ds-warn); } .cg-lim.bad { --c: var(--ds-bad); } .cg-lim.info { --c: var(--ds-info); } .cg-lim.bad span { color: rgb(var(--ds-bad)); } .cg-lbtn { min-height:36px; padding:0 12px; border-radius:12px; border:1px solid rgba(var(--ds-ac), .45); background:transparent; color: rgb(var(--ds-ac)); font:inherit; font-weight:600; cursor:pointer; }

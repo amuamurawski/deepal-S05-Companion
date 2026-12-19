@@ -228,8 +228,8 @@ function model(raw, now, cap, t0in, nDays = DAYS_BACK, liveOk = true, timezone) 
 /* ───── The sheet: current state, 5-day battery curve, per day, list of charges ───── */
 const PCSS = `
 .enpanel .cc-location-details{transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s}.enpanel .cc-location-details.drag{transition:none;z-index:5;position:relative;cursor:grabbing;box-shadow:0 10px 26px #0007;background:var(--ds-card,var(--card-background-color))}.enpanel .cc-profiles.dragging{user-select:none;-webkit-user-select:none}.enpanel .cc-profiles.dragging .cc-grip{cursor:grabbing!important}
-.enpanel{--energy-line:rgb(var(--pc-charge,45,212,170));--energy-charge:var(--cp-accent,rgb(var(--ds-ac,var(--ds-ok,52,211,153))));--energy-drive:var(--series-drive,light-dark(#2457c5,#82acff));--energy-parked:var(--series-parked,light-dark(#8793a1,#8693a5));--energy-fuel:var(--series-fuel,light-dark(#6d3fd1,#b79cff));--energy-battery:rgb(var(--ds-info,121,173,255))} /* the Energy colours: defined here once (charge = theme accent, battery = info token); charts, costs tab and Per day use only these */
-.enpanel .cct{--cct-el:var(--energy-charge);--cct-fu:var(--energy-fuel);display:flex;flex-direction:column;gap:12px}.enpanel .cct-nav{display:flex;flex-direction:column;gap:8px}.enpanel .cct-nav b{font-size:15px;font-weight:700;text-align:center}.enpanel .cct-nav .btn{width:44px;height:var(--cp-ctl-h,44px);min-height:44px;padding:0;display:grid;place-items:center}.enpanel .cct-nav .btn[disabled]{opacity:.35;cursor:default;pointer-events:none}.enpanel .cct-nav .cct-dates{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.enpanel .cct-nav .cct-dates>b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.enpanel .cct-mode{display:inline-flex;align-self:flex-start;gap:4px;padding:3px;border:1px solid var(--ds-line);border-radius:12px;background:var(--cp-off-bg)}.enpanel .cct-mode button{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;font-weight:600;min-height:34px;padding:4px 12px;border:0;border-radius:9px;background:transparent;color:var(--ds-fg2);cursor:pointer}.enpanel .cct-mode button.on{background:rgba(var(--ds-ac,var(--ds-ok)),.16);color:rgb(var(--ds-ac,var(--ds-ok)))}.enpanel .cct-mode button:focus-visible{outline:2px solid rgb(var(--ds-ac,var(--ds-ok)));outline-offset:1px}.enpanel .cct-days{margin:0;padding-left:2px;text-align:left}.enpanel .cct-free{grid-area:chart;display:flex;flex-direction:column;gap:10px}.enpanel .cct-free-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}.enpanel .cct-free-list>div{min-width:0;padding:10px;border-radius:12px;background:var(--cp-off-bg)}.enpanel .cct-free-list dt{font-size:11px;color:var(--ds-fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.enpanel .cct-free-list dd{margin:2px 0 0;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}.enpanel .cct-free-note{margin:0;font-size:12px;color:var(--ds-fg2)}
+.enpanel{--energy-line:rgb(var(--pc-charge,45,212,170));--energy-charge:var(--cp-accent,rgb(var(--ds-ac,var(--ds-ok,52,211,153))));--energy-drive:var(--series-drive,light-dark(#2457c5,#82acff));--energy-parked:var(--series-parked,light-dark(#768391,#8693a5));--energy-fuel:var(--series-fuel,light-dark(#6d3fd1,#b79cff));--energy-battery:rgb(var(--ds-info,121,173,255))} /* the Energy colours: defined here once (charge = theme accent, battery = info token); charts, costs tab and Per day use only these */
+.enpanel .cct{--cct-el:var(--energy-chart-accent,var(--energy-charge));--cct-fu:var(--energy-fuel);display:flex;flex-direction:column;gap:12px}.enpanel .cct-nav{display:flex;flex-direction:column;gap:8px}.enpanel .cct-nav b{font-size:15px;font-weight:700;text-align:center}.enpanel .cct-nav .btn{width:44px;height:var(--cp-ctl-h,44px);min-height:44px;padding:0;display:grid;place-items:center}.enpanel .cct-nav .btn[disabled]{opacity:.35;cursor:default;pointer-events:none}.enpanel .cct-nav .cct-dates{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.enpanel .cct-nav .cct-dates>b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.enpanel .cct-mode{align-self:flex-start}.enpanel .cct-days{margin:0;padding-left:2px;text-align:left}.enpanel .cct-free{grid-area:chart;display:flex;flex-direction:column;gap:10px}.enpanel .cct-free-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}.enpanel .cct-free-list>div{min-width:0;padding:10px;border-radius:12px;background:var(--cp-off-bg)}.enpanel .cct-free-list dt{font-size:11px;color:var(--ds-fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.enpanel .cct-free-list dd{margin:2px 0 0;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}.enpanel .cct-free-note{margin:0;font-size:12px;color:var(--ds-fg2)}
 .enpanel .cct-top{display:flex;flex-direction:column;gap:10px}.enpanel .cct-sum{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}.enpanel .cct-sum small{display:block;font-size:12px;color:var(--ds-fg2)}.enpanel .cct-sum b{display:block;font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}.enpanel .cct-sum .cct-km{margin-top:2px;font-variant-numeric:tabular-nums}.enpanel .cct-pend{font-size:12px;font-weight:600;color:rgb(var(--ds-warn))}
 .enpanel .cct-split{display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--cp-off-bg)}.enpanel .cct-split i{display:block}.enpanel .cct-split .e{background:var(--cct-el)}.enpanel .cct-split .f{background:var(--cct-fu)}
 .enpanel .cct-lg{display:flex;flex-wrap:wrap;gap:14px;font-size:12px}.enpanel .cct-lg span{display:inline-flex;align-items:center;gap:5px}.enpanel .cct-lg span:before{content:"";width:8px;height:8px;border-radius:2px;background:currentColor}.enpanel .cct-lg .e{color:var(--cct-el)}.enpanel .cct-lg .f{color:var(--cct-fu)}.enpanel .cct-lg em{font-style:normal;font-weight:600;color:var(--ds-fg);font-variant-numeric:tabular-nums}
@@ -237,19 +237,16 @@ const PCSS = `
 .enpanel .fh-hd{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}.enpanel .fh-hd b{font-size:14px;font-weight:700}.enpanel .fh-hd small{font-size:12px;color:var(--ds-fg2)}.enpanel .fh-hd .fh-pend{margin-left:auto}.enpanel .fh-acts{display:flex;gap:8px}.enpanel .fh-acts>button{flex:1 1 0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px}.enpanel .fh-acts .i{--is:16px;width:16px;height:16px}.enpanel .cct-fuel:empty{display:none}.enpanel .cct-empty{margin:0}
 .enpanel .cct-c .fh-ic{color:var(--cct-el);background:color-mix(in srgb,var(--cct-el) 14%,transparent)}.enpanel .fh-row.cct-c{outline:none;border-radius:2px}.enpanel .fh-row.cct-c:focus-visible{box-shadow:inset 0 0 0 2px var(--cct-el)}.enpanel .cct .fh-hd{justify-content:space-between}.enpanel .cct .fh-v .cct-tag{margin:0;padding:0 7px;font-size:11px;line-height:18px;font-weight:600}.enpanel .cct .fh-v .cct-tag.free{color:var(--series-free);border-color:color-mix(in srgb,var(--series-free) 45%,transparent);background:color-mix(in srgb,var(--series-free) 12%,transparent)}/* Each cost-tab action is a full-width row of its own (add refuelling, and any second action beside it), never two
    half-width buttons squeezed into one row. */
-.enpanel .cct .fh-acts{flex-wrap:wrap}.enpanel .cct .fh-acts>button{flex:1 1 100%}@media (pointer:coarse){.enpanel .cct:has(.fh-edit){padding-bottom:45vh}} /* room under the refuelling editor: the on-screen keyboard never covers it */
+.enpanel .cct .fh-acts{flex-wrap:wrap}.enpanel .cct .fh-acts>button{flex:1 1 100%}
 .enpanel .cc-removed-profile{display:block;color:rgb(var(--ds-warn));font-size:11px;line-height:1.5;margin-top:4px}.enpanel .cc-removed-profile ha-icon{--mdc-icon-size:16px;vertical-align:middle}
-.enpanel .en-cost-tabs {display:flex;gap:8px;margin-bottom:10px}.enpanel .en-cost-tabs button {border:1px solid var(--ds-line);border-radius:10px;padding:8px 12px;background:transparent;color:var(--ds-fg);font:inherit;font-size:12px;cursor:pointer}.enpanel .en-cost-tabs button[aria-pressed=true] {background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.14);border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.4)}.enpanel .en-cost-heading h3 {font-size:16px;margin:6px 0}.enpanel .en-cost-heading small {font-size:11px;color:var(--ds-fg2)}
+.enpanel .en-cost-heading h3 {font-size:16px;margin:6px 0}.enpanel .en-cost-heading small {font-size:11px;color:var(--ds-fg2)}
 .enpanel .cc-summary {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--ds-line);border-radius:16px;background:rgba(var(--ds-info),.045)}
 .enpanel .cc-summary small {display:block;color:var(--ds-fg2);font-size:11px;line-height:1.5}
 .enpanel .cc-summary b {display:block;font-size:23px;font-variant-numeric:tabular-nums}
-.enpanel .cc-button {border:1px solid var(--cp-off-line);padding:8px 14px;background:var(--cp-off-bg);color:var(--ds-fg);font:inherit;min-height:var(--cp-ctl-h);border-radius:var(--cp-ctl-r);font-size:13px;font-weight:600;cursor:pointer}
-.enpanel .cc-button.primary {background:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.16);border-color:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.35)}
-.enpanel .cc-button:disabled {opacity:.5}
 .enpanel .cc-close {width:var(--cp-ctl-h,40px);min-width:var(--cp-ctl-h,40px);padding:0;display:inline-grid;place-items:center} .enpanel .cc-close .i {--is:18px}
 /* Icons are SVG strokes. The card's global .i rule (stroke: currentColor) is not in this sheet when it opens in the panel, so the X drew nothing: give the sheet the same rule. */
 .enpanel .i {width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.enpanel .cc-button.danger{color:rgb(var(--ds-bad));border-color:rgba(var(--ds-bad),.35);background:rgba(var(--ds-bad),.08);margin-top:10px}
+.enpanel .cc-button.danger{margin-top:10px}
 .enpanel .cc-reprice{margin-top:12px}.enpanel .cc-reprice p{margin:0 0 8px}.enpanel .cc-reprice .cc-field{max-width:220px}.enpanel .cc-reprice-confirm{margin-top:8px}
 .enpanel .cc-delete-confirm{border:1px solid rgba(var(--ds-bad),.35);border-radius:12px;padding:12px;margin-top:12px}.enpanel .cc-delete-confirm p{font-size:12px;line-height:1.5;margin:0 0 8px}
 .enpanel .cc-name-field{position:relative}.enpanel .cc-name-options{position:absolute;top:100%;left:0;right:0;z-index:5;padding:4px;background:var(--ds-card);border:1px solid var(--ds-line);border-radius:11px;box-shadow:0 8px 24px #0004}.enpanel .cc-name-options[hidden]{display:none}.enpanel .cc-name-options button{display:block;width:100%;min-height:42px;border:0;border-radius:7px;padding:8px 10px;text-align:left;font:inherit;color:var(--ds-fg);background:transparent}.enpanel .cc-name-options button:hover,.enpanel .cc-name-options button[aria-selected=true]{background:var(--cp-on-bg);color:var(--cp-accent)}
@@ -294,7 +291,7 @@ const PCSS = `
 .enpanel .en-leg { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; margin:0 0 4px; font-size:12px; color: var(--ds-fg2); } .enpanel .en-leg i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
 .enpanel .en-chead{display:flex;flex-direction:column;gap:10px;margin:0 0 10px}.enpanel .en-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}.enpanel .en-dates{flex-shrink:0}.enpanel .en-custom{margin-top:10px;min-width:0}.enpanel .en-stat{min-width:0;padding:8px 12px;border:1px solid var(--ds-line);border-radius:12px;background:rgba(var(--rgb-primary-text-color,255,255,255),.03)}.enpanel .en-stat small{display:block;font-size:11px;color:var(--ds-fg2)}.enpanel .en-stat b{display:block;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ds-fg)}.enpanel .en-stat.la b{color:var(--energy-line)}.enpanel .en-stat.fu b{color:var(--energy-fuel)}.enpanel .en-stat em{display:block;font-style:normal;font-size:10.5px;color:var(--ds-fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .enpanel .en-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.enpanel .en-series,.enpanel .en-axis{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--ds-line);border-radius:12px}.enpanel .en-tools button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--ds-fg2);font:inherit;font-size:12px;font-weight:600;cursor:pointer}.enpanel .en-tools button[aria-pressed=true]{background:rgba(var(--rgb-primary-text-color,255,255,255),.08);color:var(--ds-fg)}.enpanel .en-tools button:focus-visible{outline:2px solid var(--energy-line);outline-offset:1px}.enpanel .en-sw i{display:inline-block;width:14px;height:3px;border-radius:2px}.enpanel .en-sw[aria-pressed=false] i{opacity:.35}
-.enpanel .en-cw { position:relative; } .enpanel .en-tip { position:absolute; top:2px; z-index:2; pointer-events:none; padding:8px 10px; border-radius:12px; font-size:12px; line-height:1.5; background: var(--ds-card,var(--card-background-color)); border:1px solid var(--ds-line); box-shadow:0 4px 14px rgba(0,0,0,.35); font-variant-numeric: tabular-nums; white-space:nowrap; } .enpanel .en-tip[hidden] { display:none; } .enpanel .en-tip b { display:block; font-weight:600; margin-bottom:2px; } .enpanel .en-tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+.enpanel .en-cw { position:relative; } .enpanel .en-tip { position:absolute; top:2px; z-index:2; pointer-events:none; padding:8px 10px; border-radius:12px; font-size:12px; line-height:1.5; background: var(--ds-card,var(--card-background-color)); border:1px solid var(--ds-line); box-shadow:0 4px 14px rgba(0,0,0,.35); font-variant-numeric: tabular-nums; max-width:calc(100% - 12px); white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; } .enpanel .en-tip[hidden] { display:none; } .enpanel .en-tip b { display:block; font-weight:600; margin-bottom:2px; } .enpanel .en-tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
 .enpanel svg.en-ch { cursor:crosshair; touch-action:pan-y; user-select:none; -webkit-user-select:none;} .enpanel svg.en-ch { display:block; width:100%; height:auto; overflow:visible; } .enpanel svg text { font-size:11px; fill: var(--ds-fg2); }
 .enpanel .en-pd h4 { margin:0 0 6px; } .enpanel .en-pd-t { font-variant-numeric:tabular-nums; }
 .enpanel .en-pd-t { display:grid; gap:10px; font-variant-numeric:tabular-nums; }
@@ -329,10 +326,12 @@ const PCSS = `
 /* ── Unified Energy & Costs workspace: one status surface, one period card, one chart card and the folded sections.
    The tabs are the Energy Insights segmented control; the sections are the Health Area Reports pattern. ── */
 .enpanel{container-type:inline-size;padding:10px 12px 26px;gap:12px}
-.enpanel .en-cost-tabs{position:sticky;top:0;z-index:5;display:flex;gap:4px;width:100%;box-sizing:border-box;margin:0;padding:4px;border:1px solid var(--ds-line);border-radius:var(--cp-ctl-r,12px);background:var(--ds-card,var(--card-background-color));transition:box-shadow .18s ease}
-.enpanel .en-cost-tabs button{flex:1 1 0;min-height:40px;padding:0 12px;border:1px solid transparent;border-radius:calc(var(--cp-ctl-r,12px) - 3px);background:transparent;color:var(--ds-fg2);font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:background .18s ease,color .18s ease}
-.enpanel .en-cost-tabs button[aria-pressed=true]{background:var(--cp-on-bg,rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.16));color:var(--cp-accent,rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}
-.enpanel .en-cost-tabs button:focus-visible{outline:2px solid var(--cp-accent,rgb(var(--ds-ac,var(--ds-ok,52,211,153))));outline-offset:1px}
+/* The Energy / Costs tabs are part of the window's structure, like its header: only the body below them scrolls, so no
+   content (the Monthly / Custom choice, the date row) can ever pass underneath them. */
+.enpanel:has(>.en-cost-tabs){overflow:hidden;padding-bottom:0}
+.enpanel .en-cost-tabs{flex:none;width:100%}
+/* the body stays inside the panel's own box: a negative inline margin reached outside the card sheet's 2 px inner padding */
+.enpanel .en-cost-tabs~.en-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px 0 20px}
 .enpanel .en-body{gap:12px}
 .enpanel .en-card{border:1px solid var(--ds-line);border-radius:16px;background:var(--cp-off-bg,rgba(127,127,127,.05));padding:12px}
 .enpanel .en-card-hd{display:flex;align-items:center;gap:8px;margin:0 0 10px}
@@ -400,8 +399,28 @@ const PCSS = `
 .enpanel .en-m{padding:0 8px}
 .enpanel .en-m b{font-size:22px}
 }
+/* Round 4B: unified chart styling for the Energy sheet (tokens from source/companion-shared.css). */
+.enpanel{--energy-line:var(--series-free);--energy-chart-accent:var(--chart-accent,light-dark(color-mix(in srgb,var(--energy-charge) 55%,var(--ds-fg,var(--primary-text-color))),var(--energy-charge)))}
+.enpanel svg.en-ch text,.enpanel .cct-chart svg text,.enpanel .cc-chart svg text,.enpanel .cct-tip,.enpanel .en-tip,.enpanel .cc-chart-tip,.enpanel .en-leg,.enpanel .cct-lg{font-variant-numeric:tabular-nums}
+.enpanel svg.en-ch text{font-size:var(--chart-axis-size,10px);letter-spacing:.01em}
+.enpanel svg.en-ch .en-yt{stroke-dasharray:var(--chart-grid-dash,3 4);stroke-opacity:var(--chart-grid-opacity,.55)}
+.enpanel svg.en-ch .en-batt,.enpanel svg.en-ch .en-fuel{stroke-width:var(--chart-line-w,2.5px)}
+.enpanel .en-leg{gap:4px 10px;margin:0 0 6px;font-size:11px}
+.enpanel .en-leg i{width:8px;height:8px;border-radius:2px;margin-right:4px}
+.enpanel .en-tip{padding:var(--chart-tip-pad,5px 10px);border-radius:var(--chart-tip-r,10px);font-size:var(--chart-tip-size,11.5px);line-height:1.4;box-shadow:0 6px 18px rgba(0,0,0,.28);max-width:calc(100% - 16px);white-space:normal;overflow-wrap:anywhere}
+.enpanel .en-tip b{font-size:12px;margin-bottom:1px}
+.enpanel .cct-lg{gap:4px 10px;font-size:11px}
+.enpanel .cct-tip{display:block;width:fit-content;max-width:calc(100% - 16px);min-height:0;margin:6px auto 0;padding:var(--chart-tip-pad,5px 10px);border:1px solid var(--ds-line);border-radius:var(--chart-tip-r,10px);background:var(--ds-card);font-size:var(--chart-tip-size,11.5px);line-height:1.4;color:var(--ds-fg);text-align:center;overflow-wrap:anywhere;box-sizing:border-box}
+.enpanel .cct-tip[hidden]{display:none}
+.enpanel .cc-chart svg text,.enpanel .cct-chart svg text{font-size:var(--chart-axis-size,10px);letter-spacing:.01em}
+.enpanel .cct-chart .tv{font-size:11px}
+.enpanel .cc-chart svg line,.enpanel .cct-chart svg line{stroke-dasharray:none;opacity:.45}
+.enpanel .cc-chart-tip{top:30px;right:10px;max-width:calc(100% - 20px);padding:var(--chart-tip-pad,5px 10px);border-radius:var(--chart-tip-r,10px);font-size:var(--chart-tip-size,11.5px);line-height:1.4;box-shadow:0 6px 18px rgba(0,0,0,.28)}
+.enpanel .cct-chart .cct-wk.on .hit,.enpanel .cct-chart .cct-wk:focus-visible .hit{stroke:var(--ds-fg);stroke-opacity:1;stroke-width:1.5}
+.enpanel .cct-empty,.enpanel .en-empty,.enpanel .cc-chart-empty{padding:26px 14px;border:1px dashed var(--ds-line,var(--divider-color));border-radius:14px;background:color-mix(in srgb,var(--ds-card,var(--card-background-color)) 55%,transparent);font-size:12.5px;line-height:1.45;color:var(--ds-fg2,var(--secondary-text-color));text-align:center;box-sizing:border-box}
+.enpanel .cc-chart-empty .cc-chart-heading{font-size:13px;font-weight:600;color:var(--ds-fg);margin-bottom:4px}
 `;
-const CL_LINE = "var(--energy-line)", CL_OK = "var(--energy-charge)", CL_DRV = "var(--energy-drive)", CL_FUEL = "var(--energy-fuel)";
+const CL_LINE = "var(--energy-line)", CL_OK = "var(--energy-chart-accent,var(--energy-charge))", CL_DRV = "var(--energy-drive)", CL_FUEL = "var(--energy-fuel)";
 const ENT = { batt: "sensor.battery_level", ac: "sensor.ac_charge_current", dc: "sensor.dc_charge_current", odo: "sensor.total_odometer", pow: "sensor.power_status", fuel: "sensor.fuel_level", range: "sensor.remaining_range", fuelRange: "sensor.fuel_range", left: "sensor.remaining_charge_time_h_mm", volume: "sensor.fuel_volume" };
 
 /* Smooth curve (monotone cubic: no overshoot) from points [x,y] with increasing x */
@@ -725,7 +744,7 @@ class ChargingCosts {
       const usage={},priced=new Map((this.model?.chg||[]).filter(g=>Number.isFinite(g.pricing?.energy)).map(g=>[String(Math.round(g.s/1000)),g.pricing.energy]));
       /* kWh per profile: the backend's priced energy of the charge where it is known, else the receipt energy; a charge with neither makes the sum a lower bound ("≥"), never a silent undercount */
       for(const [key,r] of Object.entries(this.data.sessions||{})){const id=r?.profile?.id;if(id==null)continue;const u=usage[id]||(usage[id]={n:0,kwh:0,unknown:0});u.n++;const e=priced.has(key)?priced.get(key):Number(r.energy);if(Number.isFinite(e)&&e>0)u.kwh+=e;else u.unknown++;}
-      const profiles=this.data.profiles.map((p,i)=>{const u=usage[p.id]||{n:0,kwh:0};return '<details class="cc-location-details'+(p.free?' is-free':'')+'"><summary><i class="cc-loc-ic" aria-hidden="true">'+ico(p.free?'leaf':'bolt')+'</i><span class="cc-loc-t"><b>'+esc(profileName(p))+'</b><em>'+esc(!u.n?T("No charges yet"):(u.n===1?T("1 charge"):T("{0} charges",u.n))+(u.kwh>0?" · "+(u.unknown?"≥ ":"")+new Intl.NumberFormat(this.ctx?.lang,{maximumFractionDigits:1}).format(u.kwh)+" kWh":""))+'</em></span><small class="cc-loc-p'+(p.free?' free':p.price==null?' unset':'')+'">'+esc(p.free?T("Free charging"):p.price!=null?this.rate(p.price):T("Set price"))+'</small><span aria-hidden="true">›</span></summary><fieldset class="cc-profile" data-index="'+i+'"><legend>'+esc(profileName(p))+'</legend><div class="cc-profile-head">'+this.field(T("Name"),"name",p.name||profileName(p))+'<label class="cc-check"><input name="free" type="checkbox" role="switch" class="sw"'+(p.free?' checked':'')+'>'+esc(T("Free charging"))+'</label><label class="cc-check"><input name="default" type="checkbox" role="switch" class="sw"'+(p.default?' checked':'')+'>'+esc(T("Suggest for new charges"))+'</label></div><div class="cc-paid"'+(p.free?' hidden':'')+'><div class="cc-grid">'+this.field(this.unit()+"/kWh","price",p.price,"number")+'<label class="cc-field">'+esc(T("Energy source"))+'<select name="source" data-cc-source>'+this.options(p.source)+'</select></label><div data-cc-entity-field'+(p.source==="battery"?' hidden':'')+'>'+'<input type="hidden" name="entity" value="'+esc(p.entity||'')+'"><div class="cc-entity-picker"></div><small class="cc-entity-name"></small>'+'</div></div></div><div class="cc-grid">'+this.field(T("Battery estimate efficiency (%)"),"efficiency",p.efficiency,"number",'min="1" max="100"')+'</div><p class="cc-hint">'+esc(T("Efficiency applies only to battery-based estimates. Charger and receipt energy are used as measured."))+'</p><button type="button" class="cc-button danger" data-cc="remove-profile">'+esc(T("Delete charging profile"))+'</button></fieldset></details>';}).join("");
+      const profiles=this.data.profiles.map((p,i)=>{const u=usage[p.id]||{n:0,kwh:0};return '<details class="cc-location-details'+(p.free?' is-free':'')+'"><summary><i class="cc-loc-ic" aria-hidden="true">'+ico(p.free?'leaf':'bolt')+'</i><span class="cc-loc-t"><b>'+esc(profileName(p))+'</b><em>'+esc(!u.n?T("No charges yet"):(u.n===1?T("1 charge"):T("{0} charges",u.n))+(u.kwh>0?" · "+(u.unknown?"≥ ":"")+new Intl.NumberFormat(this.ctx?.fmt?.numberLocale||this.ctx?.lang,{maximumFractionDigits:1}).format(u.kwh)+" kWh":""))+'</em></span><small class="cc-loc-p'+(p.free?' free':p.price==null?' unset':'')+'">'+esc(p.free?T("Free charging"):p.price!=null?this.rate(p.price):T("Set price"))+'</small><span aria-hidden="true">›</span></summary><fieldset class="cc-profile" data-index="'+i+'"><legend>'+esc(profileName(p))+'</legend><div class="cc-profile-head">'+this.field(T("Name"),"name",p.name||profileName(p))+'<label class="cc-check"><input name="free" type="checkbox" role="switch" class="sw"'+(p.free?' checked':'')+'>'+esc(T("Free charging"))+'</label><label class="cc-check"><input name="default" type="checkbox" role="switch" class="sw"'+(p.default?' checked':'')+'>'+esc(T("Suggest for new charges"))+'</label></div><div class="cc-paid"'+(p.free?' hidden':'')+'><div class="cc-grid">'+this.field(this.unit()+"/kWh","price",p.price,"number")+'<label class="cc-field">'+esc(T("Energy source"))+'<select name="source" data-cc-source>'+this.options(p.source)+'</select></label><div data-cc-entity-field'+(p.source==="battery"?' hidden':'')+'>'+'<input type="hidden" name="entity" value="'+esc(p.entity||'')+'"><div class="cc-entity-picker"></div><small class="cc-entity-name"></small>'+'</div></div></div><div class="cc-grid">'+this.field(T("Battery estimate efficiency (%)"),"efficiency",p.efficiency,"number",'min="1" max="100"')+'</div><p class="cc-hint">'+esc(T("Efficiency applies only to battery-based estimates. Charger and receipt energy are used as measured."))+'</p><button type="button" class="cc-button danger" data-cc="remove-profile">'+esc(T("Delete charging profile"))+'</button></fieldset></details>';}).join("");
       this.editorNode.innerHTML='<form data-cc-form="profiles"><div class="cc-editor-head"><b>'+esc(T("Charging profiles"))+'</b>'+close+'</div><p class="cc-hint">'+esc(T("Each location has its own tariff and optional charger sensor. Saved sessions keep their price."))+'</p><datalist id="cc-sensors">'+sensorOptions+'</datalist><div class="cc-profiles">'+profiles+'</div><div class="cc-actions"><button class="cc-button" data-cc="add">'+esc(T("Add location"))+'</button></div>'+message+'</form>'+this.repriceOffers();
     } else {
       const g=this.model.chg.find(g=>String(g.s)===String(this.editor));if(!g){this.editor=null;return;}const r=this.record(g),p=r?.profile,result=this.result(g);
@@ -830,7 +849,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.1.2&rev=20261213-02');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261219-02');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -868,7 +887,7 @@ class ChargingCosts {
 }
 
 EN.ChargingCosts = ChargingCosts;
-EN.styles = PCSS;
+EN.styles = (window.__DEEPAL_COMPANION_UI?.controlsCss || "") + PCSS;
 const LOAD = () => K.loaderHtml("bolt");
 function renderEnergyGraph(m,ctx){
   m={...m,batt:chartSeries(m.batt),fuel:chartSeries(m.fuel)};
@@ -887,7 +906,7 @@ function renderEnergyGraph(m,ctx){
   const ticks=Math.max(3,Math.min(10,Math.floor(pw/85))),every=Math.max(1,Math.ceil(span/86400000/ticks));
   const uid="en"+Math.random().toString(36).slice(2,8);
   let svg=`<svg class="en-ch" tabindex="0" data-t0="${t0}" data-span="${span}" data-ymin="${ymin}" data-ymax="${ymax}" data-axis="${yMode}" data-width="${W}" data-left="${L}" data-right="${R}" data-top="${top}" data-height="${ph}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T(fu ? 'Battery and petrol history' : 'Battery history'))}"><defs><linearGradient id="${uid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${CL_LINE}" stop-opacity=".2"/><stop offset="1" stop-color="${CL_LINE}" stop-opacity="0"/></linearGradient></defs>`;
-  for(const level of axis.ticks)svg+=`<line class="en-yt" x1="${L}" x2="${W-R}" y1="${Y(level)}" y2="${Y(level)}" stroke="currentColor" stroke-opacity=".13" stroke-dasharray="3 5"/><text x="${L-8}" y="${Y(level)+4}" text-anchor="end" style="font-size:10px">${level}%</text>`;
+  for(const level of axis.ticks)svg+=`<line class="en-yt" x1="${L}" x2="${W-R}" y1="${Y(level)}" y2="${Y(level)}" stroke="currentColor"/><text x="${L-8}" y="${Y(level)+4}" text-anchor="end" style="font-size:10px">${level}%</text>`;
   m.days.filter(day=>span>=2*86400000&&day.t>=t0&&day.t<t0+span).forEach((day,index)=>{if(index%every===0){const x=X(day.t);svg+=`<line x1="${x}" x2="${x}" y1="${top}" y2="${bottom}" stroke="currentColor" stroke-opacity=".045"/><text x="${Math.min(W-R-20,Math.max(L+18,x))}" y="${H-3}" text-anchor="middle" style="font-size:10px">${esc(ctx.fmt.dm(day.t))}</text>`;}});
   if(span<2*86400000)for(let i=0;i<5;i++){const t=t0+span*i/4;svg+=`<text x="${Math.max(L+16,Math.min(W-R-16,X(t)))}" y="${H-3}" text-anchor="middle" style="font-size:10px">${esc(ctx.fmt.hm(t))}</text>`;}
   if(tEnd<t0+span-60000)svg+=`<rect x="${X(tEnd)}" y="${top}" width="${Math.max(0,W-R-X(tEnd))}" height="${ph}" fill="currentColor" opacity=".025"/>`;
@@ -948,7 +967,7 @@ function energyChartHead(m,ctx,o){
    hybrid only, one fuel line (fuel consumed, refuelling the backend recorded that day). No expanding, no petrol column. */
 function perDayTable(m, ctx, f, lbl) {
   const { hasFuel, now } = ctx, fmt = ctx.fmt, today = fmt.dayStart(now), yday = fmt.dayStart(now, -1);
-  let weekday = () => ""; try { const w = new Intl.DateTimeFormat(ctx.lang, { weekday: "short", ...(fmt.timeZone ? { timeZone: fmt.timeZone } : {}) }); weekday = (t) => w.format(new Date(t)); } catch (_) {}
+  const weekday = (t) => fmt.weekdayShort?.(t) || "";
   const refuels = new Map(), rf = ctx.refuels;
   for (const row of rf?.rows || []) { if (!Number.isFinite(row?.t) || !(row.litres > 0)) continue; const key = dayKey(row.t, m.timezone), x = refuels.get(key) || { litres: 0 }; x.litres += row.litres; refuels.set(key, x); }
   /* the amount paid that day is the backend's sum (refuel_list day_totals); a day it left out (unpriced or mixed currencies) or an older backend: no cost line */
@@ -1143,7 +1162,7 @@ function renderChargingChart(sessions,lang="en",now=Date.now(),options={}){
     }).join("");
     return '<div class="cc-chart"><b>'+esc(label)+'</b><svg viewBox="0 0 340 133" role="img" tabindex="0" aria-label="'+esc(label)+'"><title>'+esc(label+' · '+count+" days")+'</title><line x1="27" y1="100" x2="331" y2="100" stroke="currentColor" opacity=".2"/><text x="27" y="14" fill="currentColor" font-size="9">'+esc(fmt.format(max)+' '+unit)+'</text>'+bars+'<text x="30" y="128" fill="currentColor" font-size="9">'+esc(shortDate(days[0].t))+'</text><text x="327" y="128" text-anchor="end" fill="currentColor" font-size="9">'+esc(shortDate(now))+'</text></svg></div>';
   };
-  return '<section class="cc-charts" data-cc-series="'+esc(JSON.stringify(days))+'" data-cc-lang="'+esc(lang)+'" data-cc-unit="'+esc(unit)+'"><div class="cc-chart-heading">'+esc(heading)+'</div><div class="cc-chart-grid">'+chart("energy",T("Charged energy"),"kWh","var(--energy-charge)")+chart("cost",T("Charging cost"),unit,"var(--energy-charge)")+'</div><div class="cc-chart-tip" role="tooltip" hidden></div><small>'+esc(T("Energy may be estimated. Amber dots mark unpriced sessions; they are left out of the cost bars."))+(batteryOnly?' '+esc(T("When any session has no charger reading, every session counts the energy added to the battery (estimated).")):"")+'</small></section>';
+  return '<section class="cc-charts" data-cc-series="'+esc(JSON.stringify(days))+'" data-cc-lang="'+esc(lang)+'" data-cc-unit="'+esc(unit)+'"><div class="cc-chart-heading">'+esc(heading)+'</div><div class="cc-chart-grid">'+chart("energy",T("Charged energy"),"kWh","var(--energy-chart-accent,var(--energy-charge))")+chart("cost",T("Charging cost"),unit,"var(--energy-chart-accent,var(--energy-charge))")+'</div><div class="cc-chart-tip" role="tooltip" hidden></div><small>'+esc(T("Energy may be estimated. Amber dots mark unpriced sessions; they are left out of the cost bars."))+(batteryOnly?' '+esc(T("When any session has no charger reading, every session counts the energy added to the battery (estimated).")):"")+'</small></section>';
 }
 EN.renderChargingChart=renderChargingChart;
 EN.currencySymbol=(currency,lang="en")=>{try{const code=String(currency||"EUR").toUpperCase();return new Intl.NumberFormat(lang,{style:"currency",currency:code}).formatToParts(0).find(p=>p.type==="currency")?.value||code;}catch(_){return "EUR";}};
@@ -1167,9 +1186,10 @@ EN.bindChargingChart=(host,haFormat=null)=>{
 /* The costs tab, one timeline: a period navigator (one month, or the shared custom date range), one period total split
    Electricity · Fuel, one chart of the cost per bucket (charging and refuelling columns together) and one list of the
    period's charges and refuellings ("This month" for a month). Charging profiles stay on the Energy tab.
-   Every amount is the backend's: a session's pricing.cost and the refuel_list rows and summary. A missing price is counted
-   as unpriced and never as 0; the period total only adds those confirmed amounts. Fuel appears only when the backend
-   reports refuelling data (a plug-in hybrid); an electric car sees electricity alone.
+   Every amount is the backend's. The total, its electricity and fuel parts, the unpriced count and the cost per km are
+   expenses_get (tl.expenses), never added up here; without that answer they stay unknown. The columns of the chart place
+   each session's pricing.cost and each refuelling in its bucket. A missing price is never 0. Fuel appears only when the
+   backend reports refuelling data (a plug-in hybrid); an electric car sees electricity alone.
 
    The window is [start, end): one calendar month, or the range the shared calendar resolved. The chart resolution follows
    the length of the window (parts of a day, days, weeks or months), so a year never draws more than 62 columns, and every
@@ -1193,54 +1213,50 @@ function costSteps(s,e,unit,ctx){
   while(at<e&&out.length<62){const n=next(at);out.push({t:at,end:Math.min(n,e),next:n,el:0,fu:0,miss:0,elN:0,fuN:0,elFree:0,est:false});at=n;}
   return out;
 }
-/* the window's buckets with their confirmed electricity and fuel, the unpriced counts and the energy behind the cost */
+/* the chart's buckets with their confirmed electricity and fuel and their unpriced counts; `waiting` counts the charges only
+   Home Assistant's recorder knows, which the backend has not archived and so cannot have in its totals yet */
 function costTimelineData(charges,tl,ctx){
   const {s,e}=costBounds(tl),unit=costUnit(s,e),steps=costSteps(s,e,unit,ctx);
   const at=t=>{for(let i=steps.length-1;i>=0;i--)if(t>=steps[i].t)return steps[i];return null;};
-  const r={steps,unit,el:0,elPriced:0,elFree:0,elMissing:0,estimated:false,kwh:0,kwhEach:true,sessions:0,fuel:null,fuelMissing:0,fuelCount:0,foreign:false};
-  const cur=c=>String(c||"").toUpperCase(),home=cur(ctx.currency); /* a refuelling saved in another currency is never added to this currency's totals or bars */
+  const r={steps,unit,waiting:0,kwhEach:true};
+  const cur=c=>String(c||"").toUpperCase(),home=cur(ctx.currency); /* a refuelling saved in another currency is never drawn in this currency's bars */
   for(const g of charges){
     if(g.live||!(g.s>=s&&g.s<e))continue;
-    const step=at(g.s),cost=g.pricing?.cost,energy=Number.isFinite(g.pricing?.energy)?g.pricing.energy:Number.isFinite(g.kwh)&&g.kwh>0?g.kwh:null;
-    r.sessions++;
-    if(energy!==null){r.kwh+=energy;if(!Number.isFinite(g.pricing?.energy))r.kwhEach=false;}
-    if(Number.isFinite(cost)){
-      r.el+=cost;r.elPriced++;if(g.pricing.free===true)r.elFree++;
-      if(step){step.el+=cost;step.elN++;if(g.pricing.free===true)step.elFree++;}
-      if(g.pricing.cost_estimated){r.estimated=true;if(step)step.est=true;}
-    }else{r.elMissing++;if(step)step.miss++;}
+    const step=at(g.s),cost=g.pricing?.cost;
+    if(g.origin==="recorder"&&!g.pricing)r.waiting++;
+    if(!Number.isFinite(g.pricing?.energy))r.kwhEach=false;
+    if(!step)continue;
+    if(Number.isFinite(cost)){step.el+=cost;step.elN++;if(g.pricing.free===true)step.elFree++;if(g.pricing.cost_estimated)step.est=true;}
+    else step.miss++;
   }
-  if(tl.fuel){
-    const sum=tl.fuel.summary||{};r.fuelCount=sum.count||0;r.fuelMissing=sum.unpriced_count||0;
-    r.fuel=r.fuelCount&&Number.isFinite(sum.cost)?sum.cost:null;
-    for(const row of tl.fuel.rows||[]){const other=!!(home&&cur(row.currency)&&cur(row.currency)!==home);if(other)r.foreign=true;const step=at(row.t);if(!step||other)continue;if(Number.isFinite(row.total)){step.fu+=row.total;step.fuN++;}else step.miss++;}
-    if(r.foreign)r.fuel=null;
-  }
+  for(const row of tl.fuel?.rows||[]){const other=!!(home&&cur(row.currency)&&cur(row.currency)!==home),step=at(row.t);if(!step||other)continue;if(Number.isFinite(row.total)){step.fu+=row.total;step.fuN++;}else step.miss++;}
   return r;
 }
-/* Every recorded session is confirmed free and there is no other money in the window: no chart to draw, one compact summary
-   instead. A missing price, a paid refuelling or a refuelling in another currency is not this state and keeps the chart. */
-function costFreeOnly(s,fuelFailed){
-  return !fuelFailed&&!s.foreign&&!s.fuelMissing&&!(Number.isFinite(s.fuel)&&s.fuel>0)&&s.elPriced>0&&s.elMissing===0&&s.elFree===s.elPriced&&s.sessions===s.elPriced;
+/* What the backend says about the window, ready to word: an unknown or mixed-currency total is null, never 0. */
+function costTotals(tl,waiting){
+  const x=tl.expenses,total=x?.total,el=x?.electricity,failed=!!tl.fuel?.error,ok=!!total&&!failed;
+  return {failed,
+    total:ok&&Number.isFinite(total.amount)&&!["none","unknown"].includes(total.state)?total.amount:null,
+    el:el&&el.paid_sessions+el.free_sessions>0?el.cost:null,
+    fuel:ok&&!total.mixed&&Number.isFinite(x.fuel?.cost)?x.fuel.cost:null,
+    missing:(total?.unknown||0)+waiting,estimated:!!el?.cost_estimated,
+    perKm:ok&&!waiting&&Number.isFinite(total.cost_per_km)?total.cost_per_km:null,km:total?.distance_km,
+    /* every session is confirmed free and there is no other money: no chart to draw, one compact summary instead */
+    free:ok&&total.state==="free"&&!waiting,sessions:el?.sessions||0,kwh:el?.energy||0};
 }
 /* the part that depends on the charging prices: repainted alone after a profile save (the refuelling list keeps its editors) */
 function costTimelineTop(charges,tl,ctx){
-  const s=costTimelineData(charges,tl,ctx),fuelFailed=!!tl.fuel?.error,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money;
-  const sameCurrency=!s.foreign; /* per refuelling: row.currency is the currency it was saved in (the list's currency is only today's HA currency) */
-  const fuelKnown=fuelOn&&s.fuel!==null,known=s.elPriced>0||fuelKnown,missing=s.elMissing+s.fuelMissing;
-  const total=known&&sameCurrency&&!fuelFailed?s.el+(fuelKnown?s.fuel:0):null; /* a failed fuel read: no total and no cost per km, never the electricity alone */
-  /* cost per km: the window total above divided by the odometer distance of the window (shown only with a known, fully priced
-     total and at least 1 km: with unpriced items it would be understated; never 0) */
-  const km=tl.km,perKm=total!==null&&!missing&&Number.isFinite(km)&&km>=1?'<small class="cct-km">'+esc((s.estimated?"≈ ":"")+money(total/km)+" / km · "+new Intl.NumberFormat(ctx.lang||"en",{maximumFractionDigits:0}).format(km)+" km")+'</small>':"";
-  let html='<div class="cct-side"><div class="cct-sum"><div><small>'+esc(T("Total cost"))+'</small><b>'+(total!==null?(s.estimated?"≈ ":"")+esc(money(total)):"—")+'</b>'+perKm+'</div>'+(fuelFailed?'<span class="cct-pend">'+esc(T("Fuel costs could not be loaded."))+'</span>':missing?'<span class="cct-pend">'+esc(T("{0} unpriced",missing))+'</span>':"")+'</div>';
-  if(fuelOn&&total>0&&s.el+(fuelKnown?s.fuel:0)>0){const e=Math.round(s.el/(s.el+(fuelKnown?s.fuel:0))*1000)/10;html+='<div class="cct-split" aria-hidden="true"><i class="e" style="width:'+e+'%"></i><i class="f" style="width:'+(100-e)+'%"></i></div>';}
-  html+='<div class="cct-lg"><span class="e">'+esc(T("Electricity"))+'<em>'+(s.elPriced?(s.estimated?"≈ ":"")+esc(money(s.el)):"—")+'</em></span>'+(fuelOn?'<span class="f">'+esc(T("Fuel"))+'<em>'+(fuelKnown?esc(fm.money(s.fuel)):"—")+'</em></span>':"")+'</div>';
+  const s=costTimelineData(charges,tl,ctx),x=costTotals(tl,s.waiting),fuelFailed=x.failed,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money,near=x.estimated?"≈ ":"";
+  const perKm=x.perKm===null?"":'<small class="cct-km">'+esc(near+money(x.perKm)+" / km · "+new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{maximumFractionDigits:0}).format(x.km)+" km")+'</small>';
+  let html='<div class="cct-side"><div class="cct-sum"><div><small>'+esc(T("Total cost"))+'</small><b>'+(x.total!==null?near+esc(money(x.total)):"—")+'</b>'+perKm+'</div>'+(fuelFailed?'<span class="cct-pend">'+esc(T("Fuel costs could not be loaded."))+'</span>':x.missing?'<span class="cct-pend">'+esc(T("{0} unpriced",x.missing))+'</span>':"")+'</div>';
+  if(fuelOn&&x.total>0){const e=Math.round((x.el||0)/x.total*1000)/10;html+='<div class="cct-split" aria-hidden="true"><i class="e" style="width:'+e+'%"></i><i class="f" style="width:'+(100-e)+'%"></i></div>';}
+  html+='<div class="cct-lg"><span class="e">'+esc(T("Electricity"))+'<em>'+(x.el!==null?near+esc(money(x.el)):"—")+'</em></span>'+(fuelOn?'<span class="f">'+esc(T("Fuel"))+'<em>'+(x.fuel!==null?esc(fm.money(x.fuel)):"—")+'</em></span>':"")+'</div>';
   const steps=s.steps,max=Math.max(0,...steps.map(w=>w.el+w.fu));
-  if(costFreeOnly(s,fuelFailed)){
-    const kwh=new Intl.NumberFormat(ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
+  if(x.free){
+    const kwh=new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
     return html+'</div><section class="cct-chart cct-free" aria-label="'+esc(T("Free charging"))+'"><div class="cct-chart-hd">'+esc(T("Free charging"))+'</div><dl class="cct-free-list">'
-      +'<div><dt>'+esc(T("Charging sessions"))+'</dt><dd>'+esc(String(s.sessions))+'</dd></div>'
-      +'<div><dt>'+esc(T("Energy"))+'</dt><dd>'+esc((s.kwhEach?"":"≈ ")+kwh.format(s.kwh)+" kWh")+'</dd></div>'
+      +'<div><dt>'+esc(T("Charging sessions"))+'</dt><dd>'+esc(String(x.sessions))+'</dd></div>'
+      +'<div><dt>'+esc(T("Energy"))+'</dt><dd>'+esc((s.kwhEach?"":"≈ ")+kwh.format(x.kwh)+" kWh")+'</dd></div>'
       +'<div><dt>'+esc(T("Total cost"))+'</dt><dd>'+esc(money(0))+'</dd></div></dl>'
       +'<p class="cct-free-note">'+esc(T("Every charging session in this period is free."))+'</p></section>';
   }
@@ -1250,10 +1266,10 @@ function costTimelineTop(charges,tl,ctx){
   const n=Math.max(1,steps.length),L=8,R=332,B=140,slot=(R-L)/n,w=Math.min(56,slot*.62),scale=max?104/max:0;
   const label=T(s.unit==="hour"?"Cost per hour":s.unit==="day"?"Cost per day":s.unit==="week"?"Cost per week":"Cost per month");
   const tall=v=>v>0?Math.max(3,v*scale):0,tz=ctx.fmt?.timeZone,dm=t=>ctx.fmt?.dm?ctx.fmt.dm(t):"";
-  const range=(a,b)=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",month:"short",...(tz?{timeZone:tz}:{})}).formatRange(new Date(a),new Date(b-1));}catch(_){return a===b?dm(a):dm(a)+"–"+dm(b);}};
-  const day=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
-  const hour=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{hour:"2-digit",minute:"2-digit",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
-  const month=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{month:"short",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
+  const range=(a,b)=>{const f=ctx.fmt;if(f?.dm){const x=f.dm(a),y=f.dm(b-1);if(x&&y)return a===b||x===y?x:x+"–"+y;}try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",month:"short",...(tz?{timeZone:tz}:{})}).formatRange(new Date(a),new Date(b-1));}catch(_){return a===b?dm(a):dm(a)+"–"+dm(b);}};
+  const day=t=>ctx.fmt?.dayNumeric?.(t)||"";
+  const hour=t=>ctx.fmt?.hm?.(t)||"";
+  const month=t=>ctx.fmt?.monthShort?.(t)||"";
   const title=k=>s.unit==="hour"?hour(k.t)+"–"+hour(k.end):s.unit==="day"?day(k.t):s.unit==="week"?range(k.t,k.end):month(k.t);
   const axis=k=>s.unit==="hour"?hour(k.t):s.unit==="day"||s.unit==="week"?day(k.t):month(k.t);
   const tip=k=>[title(k),T("Electricity")+" "+(k.elN?(k.elFree===k.elN?T("Free"):(k.est?"≈ ":"")+money(k.el)):"—"),fuelOn?T("Fuel")+" "+(k.fuN?fm.money(k.fu):"—"):"",k.miss?T("{0} unpriced",k.miss):""].filter(Boolean).join(" · ");
@@ -1272,7 +1288,7 @@ function costTimelineTop(charges,tl,ctx){
 /* the period's charges as rows in the refuelling row layout (.fh-row), mixed with the refuellings by date, newest first.
    The cost is the backend's pricing.cost: Free only for a confirmed 0, Not priced when it is missing; never computed here. */
 function costTimelineCharges(charges,tl,ctx){
-  const {s,e}=costBounds(tl),F=ctx.fmt,money=tl.money,kwh=new Intl.NumberFormat(ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
+  const {s,e}=costBounds(tl),F=ctx.fmt,money=tl.money,kwh=new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
   return charges.filter(g=>!g.live&&g.s>=s&&g.s<e).map(g=>{
     const p=g.pricing||{},energy=Number.isFinite(p.energy)?p.energy:Number.isFinite(g.kwh)&&g.kwh>0?g.kwh:null,name=tl.name?.(g)||"";
     const when=(F?.dm?F.dm(g.s):"")+" · "+(F?.hm?F.hm(g.s).replace(/ /g,"\u00a0"):""),batteryOnly=!Number.isFinite(p.energy)&&energy!==null,sub=[energy!==null?(batteryOnly?T("{0} kWh added to battery (estimated)",kwh.format(energy)):(p.estimated===false?"":"≈ ")+kwh.format(energy)+" kWh"):"",name].filter(Boolean).join(" · ")||T("Charging");
@@ -1293,8 +1309,8 @@ function costTimelineList(items,tl){
    edit button. The editor itself is mounted by the caller in [data-dr-host]. */
 function costNav(tl,ctx){
   const M=window.__DEEPAL_COMPANION_DATE_RANGE,custom=tl.mode==="custom"&&!!tl.range,lang=ctx.lang,tz=ctx.fmt?.timeZone;
-  const monthLabel=new Intl.DateTimeFormat(lang||"en",{month:"long",year:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date((Number.isFinite(tl.month)?tl.month:0)+86400000));
-  const text=custom&&M?M.label(tl.range.from,tl.range.to,lang,tz,tl.range.from.slice(0,4)!==tl.range.to.slice(0,4)):custom?tl.range.from+" – "+tl.range.to:"";
+  const monthLabel=ctx.fmt?.monthYear?.((Number.isFinite(tl.month)?tl.month:0)+86400000)||new Intl.DateTimeFormat(lang||"en",{month:"long",year:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date((Number.isFinite(tl.month)?tl.month:0)+86400000));
+  const text=custom&&M?M.label(tl.range.from,tl.range.to,lang,tz,tl.range.from.slice(0,4)!==tl.range.to.slice(0,4),ctx.fmt):custom?"—":"";
   const mode='<div class="cct-mode" role="group" aria-label="'+esc(T("Period"))+'"><button type="button" data-cct-mode="month" class="'+(custom?"":"on")+'" aria-pressed="'+!custom+'">'+esc(T("Monthly"))+'</button><button type="button" data-cct-mode="custom" class="'+(custom?"on":"")+'" aria-pressed="'+!!custom+'">'+(M?M.ICON:"")+'<span>'+esc(T("Custom"))+'</span></button></div>';
   const dates=custom
     ?'<div class="cct-dates">'+(M?M.row({t:T,text}):'<b>'+esc(text)+'</b>')+'</div><p class="hint cct-days">'+esc(T("{0} days selected",tl.range.days||(M?M.days(tl.range.from,tl.range.to):0)))+'</p>'
@@ -1307,13 +1323,13 @@ function renderCostTimeline(charges,tl,ctx){
     +(tl.canEdit?'<div class="cct-acts"><button type="button" class="cc-button" data-cc="profiles" data-cc-tab="energy">'+esc(T("Charging profiles & tariffs"))+'</button></div>':"")+'</div>';
 }
 EN.costTimelineTop=costTimelineTop;EN.costTimelineCharges=costTimelineCharges;EN.renderCostTimeline=renderCostTimeline; /* for tests */
-EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;EN.costFreeOnly=costFreeOnly;EN.costNav=costNav;
+EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;EN.costNav=costNav;
 
 EN.panel = (d, card, options = {}) => {
-  let stop = false, timer = 0, busy = false, chartObserver=null, lastChart=null, onVisible=()=>{};
+  let stop = false, timer = 0, busy = false, chartObserver=null, lastChart=null, onVisible=()=>{}, cleaned=false;
   if(card._companion)card._compEnergyHost?.energyCleanup?.();
   let costs;
-  d.energyCleanup=()=>{stop=true;clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);chartObserver?.disconnect();costs?.dispose?.();costs?.curveDialog?.remove();}; /* safe to call again */
+  d.energyCleanup=()=>{if(cleaned)return;cleaned=true;stop=true;clearInterval(timer);timer=0;document.removeEventListener('visibilitychange',onVisible);chartObserver?.disconnect();chartObserver=null;drEditor?.destroy();drEditor=null;costs?.dispose?.();costs?.curveDialog?.remove();if(card._compEnergyHost===d)card._compEnergyHost=null;}; /* safe to call again */
   if(card._companion)card._compEnergyHost=d;
   costs = options.chartOnly ? {ready:Promise.resolve(),dirty:false,history:async()=>true,decorate:()=>{}} : new ChargingCosts(card, d);
   const get = () => card._hass, S = () => (get() && get().states) || {};
@@ -1364,8 +1380,8 @@ EN.panel = (d, card, options = {}) => {
   const vehKey = card._c?.prefix || "s05";
   const DR = () => window.__DEEPAL_COMPANION_DATE_RANGE;
   const customActive = () => !!custom && !drOpen;
-  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.1.2&rev=20261213-02").catch(() => null);
-  drReady.then(() => { const M = DR(); if (M && d.isConnected && !d.querySelector("style[data-dr]")) { const s = document.createElement("style"); s.dataset.dr = "1"; s.textContent = M.CSS; d.append(s); } });
+  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261219-02").catch(() => null);
+  drReady.then(() => { const M = DR(); if (!stop && M && d.isConnected && !d.querySelector("style[data-dr]")) { const s = document.createElement("style"); s.dataset.dr = "1"; s.textContent = M.CSS; d.append(s); } });
   /* 7-day windows ending today (not Monday–Sunday): always full days; offset -1 = the 7 days before */
   const zone=()=>K.haFmt(get()).timeZone;
   const wkStart = (o,now=Date.now()) => customActive() ? custom.start : energyDayStart(-(period-1)+o*period,zone(),now);
@@ -1378,11 +1394,12 @@ EN.panel = (d, card, options = {}) => {
     if (!M) { drOpen = false; paintNav(lang); return; }
     drEditor?.destroy(); drEditor = null;
     drEditor = M.editor(host, {
-      t: T, lang, tz: zone(), from: (custom || lastCustom)?.from || "", to: (custom || lastCustom)?.to || "",
+      t: T, lang, tz: zone(), fmt: K.haFmt(get()), from: (custom || lastCustom)?.from || "", to: (custom || lastCustom)?.to || "",
       onCancel: () => { drOpen = false; drEditor = null; paintNav(lang); },
       onApply: async (from, to) => {
         try {
           const w = await M.resolve(get(), from, to);
+          if (stop || !d.isConnected) return false;
           custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days };
           lastCustom = { from: custom.from, to: custom.to }; /* returning to Custom gives these dates back */
           drOpen = false; drEditor = null; off = 0; selT = null; chartRange = null;
@@ -1396,10 +1413,10 @@ EN.panel = (d, card, options = {}) => {
   };
   const paintNav = (lang) => {
     const n = d.querySelector(".en-nav"); if (!n) return;
-    const now=Date.now(),t0=wkStart(off,now),t1=wkEnd(off,now)-1, fm = { format: (t) => K.haFmt(get()).dm(t) };
+    const now=Date.now(),t0=wkStart(off,now),t1=wkEnd(off,now)-1, F=K.haFmt(get()), fm = { format: (t) => F.dm(t) };
     const noPrev = !options.chartOnly && limitT !== null && limitT > t0, days = limitT !== null ? Math.max(1, Math.round((Date.now() - limitT) / 86400000)) : 0;
     const limitNote = days === 1 ? "History starts about 1 day ago." : "History starts about {0} days ago.";
-    const M = DR(), shown = customActive(), range = shown ? M.label(custom.from, custom.to, lang, zone(), custom.from.slice(0, 4) !== custom.to.slice(0, 4)) : "";
+    const M = DR(), shown = customActive(), range = shown ? M.label(custom.from, custom.to, lang, zone(), custom.from.slice(0, 4) !== custom.to.slice(0, 4), F) : "";
     const segBtn = (value, text) => `<button data-period="${value}" data-k="period" class="${(!drOpen && (value === "custom" ? !!custom : !custom && period === Number(value))) ? "on" : ""}" aria-pressed="${!drOpen && (value === "custom" ? !!custom : !custom && period === Number(value))}">${text}</button>`;
     const dates = shown
       ? M.row({ t: T, text: range }) + `<p class="hint en-custom-note">${esc(T("{0} days selected", custom.days))}</p>`
@@ -1419,17 +1436,17 @@ EN.panel = (d, card, options = {}) => {
     if (stop || !get() || costs.dirty || (!force && d.querySelector(".fh-x .fh-edit")) || (busy && !force)) return; /* an open refuelling editor is never replaced by the timed refresh */ busy = true; const my = ++reqId;
     costs.loading = my; costs.missedRun = false;
     try {
-      await costs.ready;
+      await costs.ready; if (stop || !d.isConnected) return;
       if (!d.isConnected) return; /* a detached sheet (closed card, removed view) sends no history, session or refuelling request */
       const hass = get(), st = S(), id = ids(), real = Date.now(), cfg = card._c || {}, cap = card._battKwh ? card._battKwh() : (Number(cfg.battery_kwh) > 0 ? Number(cfg.battery_kwh) : DEF_KWH);
       if (first && !prefLoaded) { /* the saved choice, once: a preset for this workspace, or the last valid custom range */
         prefLoaded = true; const M = DR();
         if (M) {
           const pick = (await M.load(hass, vehKey)).energy;
-          if (my !== reqId || stop) return; /* a period the user chose while the saved one loaded wins */
+          if (my !== reqId || stop || !d.isConnected) return; /* a period the user chose while the saved one loaded wins */
           lastCustom = M.lastOf(pick);
           if (pick && pick.mode === "custom" && typeof pick.from === "string" && typeof pick.to === "string") {
-            try { const w = await M.resolve(hass, pick.from, pick.to); custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days }; drOpen = false; }
+            try { const w = await M.resolve(hass, pick.from, pick.to); if (my !== reqId || stop || !d.isConnected) return; custom = { from: w.from, to: w.to, start: w.start * 1000, end: w.end * 1000, days: w.days }; drOpen = false; }
             catch (_) { custom = null; } /* an obsolete or invalid saved range falls back to the preset */
           } else if (pick && (pick.mode === "week" || pick.mode === "month")) period = pick.mode === "month" ? 30 : 7;
         }
@@ -1447,20 +1464,19 @@ EN.panel = (d, card, options = {}) => {
           if(my!==reqId||stop)return;
         }
         const custom=costs.range,month=custom?custom.start:(view?.month&&view.month<=real?view.month:monthOf(real)),next=custom?Math.min(real,custom.end):monthOf(month+32*86400000),prev=custom?null:monthOf(month-86400000);
-        const [available,fuel]=await Promise.all([EN.loadChargingSessions(card),FU?.loadMonth?FU.loadMonth(card,month,next):null]);
+        /* every total of the tab, the distance and the cost per km are the backend's (expenses_get); the rows only fill the list and the chart */
+        const until=Math.min(next-1,real),readExpenses=()=>hass.companionRequest("expenses_get",{start_time:new Date(month).toISOString(),end_time:new Date(until).toISOString(),distance:true}).catch(()=>null);
+        const [available,fuel,expenses]=await Promise.all([EN.loadChargingSessions(card),FU?.loadMonth?FU.loadMonth(card,month,next):null,readExpenses()]);
         if(my!==reqId||stop||!d.isConnected)return; /* a detached sheet sends no odometer request */
         const charges=available.rows;
-        /* the window's distance from the odometer (same history source as the Energy tab); a failed or missing read just hides the cost per km */
-        let monthKm=null;
-        if(st[id.odo]){try{const od=numSeries(rowsOf((await hass.callWS({type:"history/history_during_period",start_time:new Date(month).toISOString(),end_time:new Date(Math.min(next,real)).toISOString(),entity_ids:[id.odo],include_start_time_state:true,significant_changes_only:false,minimal_response:true,no_attributes:true}))?.[id.odo]));
-          if(od.length>1){const d0=at(od,Math.min(next,real))-at(od,month);if(Number.isFinite(d0)&&d0>=0)monthKm=d0;}}catch(_){monthKm=null;}
-          if(my!==reqId||stop)return;}
         const m={chg:charges,days:[],t0:charges.length?charges[0].s:real,now:real};
         const ctx={cap,lang:hass.locale?.language||hass.language||"en",fmt:F,now:real,currency:hass.config?.currency};
-        const tl={start:month,end:Math.min(next,real),month,next,prev,now:real,mode:custom?"custom":"month",range:custom,editor:!!costs.drOpen,fuel,km:monthKm,fm:fuel&&!fuel.error?FU.fmt(hass,fuel.currency):null,money:v=>costs.money(v),canEdit:hass.user?.is_admin!==false,css:FU?.css||"",
+        const tl={start:month,end:Math.min(next,real),month,next,prev,now:real,mode:custom?"custom":"month",range:custom,editor:!!costs.drOpen,fuel,expenses,fm:fuel&&!fuel.error?FU.fmt(hass,fuel.currency):null,money:v=>costs.money(v),canEdit:hass.user?.is_admin!==false,css:FU?.css||"",
           name:g=>{const r=costs.record(g)||g.assignment;return r?.profile?profileName(r.profile):"";}};
         costs.tl=tl;costs.ctx=ctx;
-        m.costTimeline={paint:()=>{const top=body()?.querySelector('.cct-top');if(top)top.innerHTML=costTimelineTop(m.chg,tl,ctx);}};
+        /* after a price change: the new totals are read from the backend before they are shown */
+        let current=true; /* the first paint follows the read above */
+        m.costTimeline={paint:async()=>{if(!current){const fresh=await readExpenses();if(costs.tl!==tl)return;tl.expenses=fresh; /* a failed read: the old total no longer matches the prices, so it is unknown */}current=false;const top=body()?.querySelector('.cct-top');if(top)top.innerHTML=costTimelineTop(m.chg,tl,ctx);}};
         costs.archiveOnly=true;
         body().innerHTML=renderCostTimeline(charges,tl,ctx);
         if(available.warning){const note=document.createElement("p");note.className="cc-info";note.textContent=available.warning;body().prepend(note);}
@@ -1483,8 +1499,8 @@ EN.panel = (d, card, options = {}) => {
       let res;
       try {
         res = await hass.callWS({ type: "history/history_during_period", start_time: new Date(t0).toISOString(), end_time: new Date(tEnd).toISOString(), entity_ids: want.map((k) => id[k]), include_start_time_state: true, significant_changes_only: false, minimal_response: true, no_attributes: true });
-      } catch (_) { if (my === reqId){if(!body().querySelector('.en-now'))empty("alert", T("Couldn't load history from Home Assistant."), true);else{const note=document.createElement('p');note.className='en-load-error';note.textContent=T("Couldn't load history from Home Assistant.");body().querySelector('.en-nav')?.after(note);}}return; }
-      if (my !== reqId) return;
+      } catch (_) { if (my === reqId && !stop){if(!body().querySelector('.en-now'))empty("alert", T("Couldn't load history from Home Assistant."), true);else{const note=document.createElement('p');note.className='en-load-error';note.textContent=T("Couldn't load history from Home Assistant.");body().querySelector('.en-nav')?.after(note);}}return; }
+      if (my !== reqId || stop || !d.isConnected) return;
       const raw = {}; for (const k of ["batt", "ac", "dc", "odo", "pow", "fuel", "volume"]) raw[k] = rowsOf(res && res[id[k]]);
       if(!litreUnit(st[id.volume]?.attributes?.unit_of_measurement))raw.volume=[];
       /* refuelling from the fuel level: litres = level % x tank (the same source and tank setting the backend uses) */
@@ -1513,7 +1529,7 @@ EN.panel = (d, card, options = {}) => {
 m.curveRaw=raw;
       if (!m.hasData) { empty("info", T("No battery history yet. The Home Assistant recorder must record it.")); return; }
       const ctx = { zoomRange:chartRange,yMode:chartAxis,hidden:chartHidden,chartWidth: Math.round(body()?.clientWidth||340), fmt: K.haFmt(hass), lang, cap, cur, st: Object.fromEntries(Object.keys(ENT).map((k) => [k, st[id[k]]])), hasFuel: fuelOn && !!st[id.fuel], now: real };
-      if (!d.isConnected) return; /* detached while the history loaded: no session request */
+      if (stop || !d.isConnected) return; /* detached or dismissed while the history loaded: no session request */
       const fresh = await costs.history(m);
       if (my !== reqId || stop) return;
       if (fresh === false || costs.dirty) { costs.missedRun = true; return; } /* a save made this read stale, or an edit started: the load is redone (finally / costs.resume) */
@@ -1535,7 +1551,7 @@ m.curveRaw=raw;
       lastEnergyModel=m;
       body().innerHTML = view(m, ctx); paintNav(lang); bind(m, ctx); costs.decorate(m, ctx);
       if (res?._companion_damaged) { const note = document.createElement("p"); note.className = "en-load-error en-damaged"; note.setAttribute("role", "status"); note.textContent = T("Part of the saved history is damaged and could not be read."); body().prepend(note); }
-    } finally { if (costs.loading === my) costs.loading = 0; if (my === reqId){busy = false;const b=body();if(b){b.querySelectorAll('.en-period-loader').forEach(node=>node.remove());b.classList.remove('is-period-loading');b.removeAttribute('aria-busy');b.style.minHeight='';}resizeChart();} if (my === reqId && !stop && d.isConnected) costs.resume?.(); }
+    } finally { if (costs.loading === my) costs.loading = 0; if (my === reqId && !stop){busy = false;const b=body();if(b){b.querySelectorAll('.en-period-loader').forEach(node=>node.remove());b.classList.remove('is-period-loading');b.removeAttribute('aria-busy');b.style.minHeight='';}resizeChart();} if (my === reqId && !stop && d.isConnected) costs.resume?.(); }
   };
   costs.rerun = () => run(false, true); /* a load skipped or made stale by a save is redone once (ChargingCosts.resume) */
   d.classList.add("enpanel");
@@ -1556,12 +1572,12 @@ m.curveRaw=raw;
         if(status){status.hidden=false;status.textContent=costs.message;}return;
       }
       /* where to come back to: the same tab, the same period and the same place in the list */
-      costs.returnTo={scroll:d.scrollTop};
+      costs.returnTo={scroll:body()?.scrollTop||0};
       costView=false;
       tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="energy")));
       body().innerHTML=LOAD();
       await run(true,true);
-      if(costView||!d.isConnected)return;
+      if(costView||!d.isConnected||costs.disposed)return;
       costs.editor="profiles";costs.renderEditor();
     });
     tabs.addEventListener("click",event=>{
@@ -1579,7 +1595,7 @@ m.curveRaw=raw;
       costs.returnTo=null;costView=true;costs.editor=null;
       tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="costs")));
       body().innerHTML=LOAD();
-      run(true,true).then(()=>{if(d.isConnected)requestAnimationFrame(()=>{d.scrollTop=back.scroll||0;});});
+      run(true,true).then(()=>{if(d.isConnected&&!costs.disposed)requestAnimationFrame(()=>{const box=body();if(box&&!costs.disposed)box.scrollTop=back.scroll||0;});});
     };
   }
   /* costs tab timeline: month navigator and the tap/keyboard read-out of the cost-per-week chart */
@@ -1599,23 +1615,11 @@ m.curveRaw=raw;
     if(!["ArrowLeft","ArrowRight"].includes(event.key))return;event.preventDefault();
     const all=[...week.closest('svg').querySelectorAll('[data-cct-week]')],i=Math.max(0,Math.min(all.length-1,all.indexOf(week)+(event.key==="ArrowRight"?1:-1)));all[i].focus();cctShow(all[i]);
   });
-  /* the refuelling editor in the costs tab: a focused field is brought to the middle of the view, again when the on-screen
-     keyboard resizes the viewport, so the keyboard never covers it (the room below is the .cct padding in the CSS) */
-  const vv=window.visualViewport;let vvFit=null;
-  const fit=field=>{if(!field?.isConnected)return;field.scrollIntoView?.({block:"center",behavior:matchMedia?.("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});};
-  d.addEventListener("focusin",event=>{
-    const field=event.target;if(!field.matches?.('.cct .fh-edit input'))return;
-    requestAnimationFrame(()=>fit(field));
-    if(vv){if(vvFit)vv.removeEventListener("resize",vvFit);vvFit=()=>{vv.removeEventListener("resize",vvFit);vvFit=null;if(field.getRootNode()?.activeElement===field)fit(field);};vv.addEventListener("resize",vvFit);}
-  });
-  const vvStop=()=>{if(vvFit){vv.removeEventListener("resize",vvFit);vvFit=null;}};
-  d.addEventListener("focusout",event=>{if(!event.relatedTarget?.matches?.('.cct .fh-edit input'))vvStop();});
-  {const cleanup=d.energyCleanup;d.energyCleanup=()=>{vvStop();cleanup?.();};} /* the sheet's cleanup (energy.js) also drops a waiting keyboard listener */
   /* ── Costs tab: the shared custom date range (frontend/date-range.js) ──
      Custom opens the same calendar as the Energy popup. The applied window drives every number of the tab and is saved in
      its own place per user, vehicle and workspace (`cardcosts`), apart from the month of All sessions. */
   const costVehKey=()=>card._c?.prefix||"s05";
-  const costDrReady=()=>window.__DEEPAL_COMPANION_DATE_RANGE?Promise.resolve(window.__DEEPAL_COMPANION_DATE_RANGE):import("/deepal_companion/frontend/date-range.js?v=2.1.2&rev=20261213-02").then(()=>window.__DEEPAL_COMPANION_DATE_RANGE).catch(()=>null);
+  const costDrReady=()=>window.__DEEPAL_COMPANION_DATE_RANGE?Promise.resolve(window.__DEEPAL_COMPANION_DATE_RANGE):import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261219-02").then(()=>window.__DEEPAL_COMPANION_DATE_RANGE).catch(()=>null);
   const costDrCss=()=>{const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M||d.querySelector("style[data-dr]"))return;const s=document.createElement("style");s.dataset.dr="1";s.textContent=M.CSS;d.append(s);};
   const costLang=()=>get()?.locale?.language||get()?.language||"en";
   const costSay=text=>{const status=d.querySelector(".cc-editor [role=status]")||d.querySelector("[data-cct-status]");if(status){status.hidden=false;status.textContent=text;}};
@@ -1628,11 +1632,11 @@ m.curveRaw=raw;
     const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M){costs.drOpen=false;return false;}
     costDrCss();
     const cur=costs.range;
-    costs.drEditor=M.editor(host,{t:T,lang:costLang(),tz:K.haFmt(get()).timeZone,from:(cur||costs.lastRange)?.from||"",to:(cur||costs.lastRange)?.to||"",
+    costs.drEditor=M.editor(host,{t:T,lang:costLang(),tz:K.haFmt(get()).timeZone,fmt:K.haFmt(get()),from:(cur||costs.lastRange)?.from||"",to:(cur||costs.lastRange)?.to||"",
       onCancel:()=>{costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;costPaintNav();},
       onApply:async(from,to)=>{
         try{
-          const w=await M.resolve(get(),from,to);if(!d.isConnected)return false;
+          const w=await M.resolve(get(),from,to);if(!d.isConnected||costs.disposed)return false;
           costs.range={from:w.from,to:w.to,start:w.start*1000,end:w.end*1000,days:w.days};
           costs.lastRange={from:w.from,to:w.to}; /* Custom opens these dates again after Monthly */
           costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;
@@ -1652,7 +1656,7 @@ m.curveRaw=raw;
       const want=mode.dataset.cctMode;
       if(want==="custom"&&costs.drOpen)return;
       costDrReady().then(M=>{
-        if(!M||!d.isConnected)return;
+        if(!M||!d.isConnected||costs.disposed)return;
         if(want==="custom"){costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();return;}
         costs.drOpen=false;costs.drEditor?.destroy();costs.drEditor=null;if(costs.tl)costs.tl.editor=false;
         if(costs.range){costs.range=null;M.save(get(),costVehKey(),"cardcosts",M.withLast({mode:"month"},costs.lastRange));startPeriodLoading();run(true,true);}
@@ -1662,7 +1666,7 @@ m.curveRaw=raw;
     }
     if(event.target.closest?.("[data-dr-edit]")){
       event.stopImmediatePropagation();
-      costDrReady().then(()=>{costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();});
+      costDrReady().then(()=>{if(costs.disposed)return;costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();});
     }
   });
 
@@ -1675,7 +1679,7 @@ m.curveRaw=raw;
       if (lastChart) {
         const {m,ctx}=lastChart;
         // Re-rendering the body resets scroll positions; keep them where the user was.
-        const scrolls=[];for(let n=d;n;n=n.parentElement||n.getRootNode?.().host)if(n.scrollTop)scrolls.push([n,n.scrollTop]);
+        const scrolls=[];for(let n=body()||d;n;n=n.parentElement||n.getRootNode?.().host)if(n.scrollTop)scrolls.push([n,n.scrollTop]);
         const winY=window.scrollY;
         body().innerHTML = view(m, ctx); paintNav(ctx.lang); costs.decorate(m, ctx); bind(m, ctx);
         for(const [n,y] of scrolls)n.scrollTop=y;window.scrollTo(0,winY);

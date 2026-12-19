@@ -36,6 +36,11 @@ SUFFIXES = {"switch": "_charge_schedule", "enabled": "_charge_schedule_enabled",
             # The Deepal Alternative "Charge schedule to full" switch (S05 PHEV). Its unique id and translation key are
             # "charge_schedule_full", whatever language Home Assistant names the entity in.
             "full": "_charge_schedule_full"}
+# Which entity of a unique id is meant. Deepal Alternative gives the time entity and its read-only sensor the same
+# suffix, so the domain decides: the time entity is the control; the sensor is only a fallback without one.
+DOMAINS = {"switch": ("switch",), "enabled": ("binary_sensor",), "start": ("time", "sensor"),
+           "end": ("time", "sensor"), "full": ("switch",)}
+SAVE_SERVICES = ("deepal.set_charge_schedule", "deepal_companion.plan_set")  # log rows that carry a whole plan
 NO_VALUE = ("unknown", "unavailable", "none", "None", "null", "")
 REQUEST_GRACE = 180    # seconds a requested plan may take to show in the car's report before it counts as a difference
 # The one Companion charge-plan policy. The Deepal service needs an end time; it does not need a long window.
@@ -64,12 +69,17 @@ def plan_entities(hass, device_id):
     found = {}
     if not device_id:
         return found
+    ranks = {}
     for entry in er.async_get(hass).entities.values():
         if entry.device_id != device_id or entry.platform != "deepal" or not entry.unique_id:
             continue
+        domain = entry.entity_id.split(".", 1)[0]
         for key, suffix in SUFFIXES.items():
-            if entry.unique_id.endswith(suffix) and key not in found:
-                found[key] = entry.entity_id
+            if not entry.unique_id.endswith(suffix) or domain not in DOMAINS[key]:
+                continue
+            rank = DOMAINS[key].index(domain)
+            if key not in found or rank < ranks[key]:
+                found[key], ranks[key] = entry.entity_id, rank
     return found
 
 
@@ -226,21 +236,52 @@ def full_disagrees(plan, shown):
 
 
 def requested_plan(rows, entities):
-    """The newest plan Home Assistant asked for (from the plan log): enabled, start, end and, when the Until full
-    switch was used in the same request, until_full. None when nothing was requested."""
-    schedule = next((r for r in rows if r.get("event") == "service" and r.get("service") == "deepal.set_charge_schedule"), None)
-    if schedule is None:
-        return None
-    data = schedule.get("data") or {}
-    out = {"time": schedule["time"], "enabled": data.get("enabled"), "start": hhmm(data.get("start_time")) or None,
-           "end": hhmm(data.get("end_time")) or None, "until_full": None}
-    full_entity = entities.get("full")
-    if full_entity:
-        call = next((r for r in rows if r.get("event") == "service" and r.get("service") in ("switch.turn_on", "switch.turn_off")
-                     and full_entity in (r.get("entities") or []) and r["time"] >= schedule["time"] - 5), None)
-        if call is not None:
-            out["until_full"] = call["service"] == "switch.turn_on"
-    return out
+    """What Home Assistant last asked for (from the plan log, newest first): time, enabled, start, end, until_full.
+    None when nothing was requested.
+
+    The newest saved plan is the base. Every later switch or time call changes what was asked, so an old request is
+    never compared once it has been replaced. Switching off keeps no times: Deepal Alternative deletes the plan.
+    """
+    base = next((i for i, r in enumerate(rows) if r.get("event") == "service" and r.get("service") in SAVE_SERVICES), None)
+    out, when = {"enabled": None, "start": None, "end": None, "until_full": None}, None
+    if base is not None:
+        data = rows[base].get("data") or {}
+        out = {"enabled": data.get("enabled"), "start": hhmm(data.get("start_time")) or None,
+               "end": hhmm(data.get("end_time")) or None, "until_full": data.get("until_full")}
+        when = rows[base]["time"]
+    for row in reversed(rows[:base] if base is not None else rows):
+        if row.get("event") != "service":
+            continue
+        service, targets = row.get("service"), row.get("entities") or []
+        if service in ("switch.turn_on", "switch.turn_off", "switch.toggle"):
+            if entities.get("switch") in targets:
+                on = {"switch.turn_on": True, "switch.turn_off": False}.get(service)
+                if on is None and isinstance(out["enabled"], bool):
+                    on = not out["enabled"]
+                out["enabled"] = on
+                if on is False:
+                    out.update(start=None, end=None, until_full=None)
+            elif entities.get("full") in targets:
+                if service == "switch.turn_on":
+                    out.update(enabled=True, until_full=True)
+                elif service == "switch.turn_off":
+                    out.update(end=None, until_full=False)
+                else:
+                    out.update(end=None, until_full=None)
+            else:
+                continue
+        elif service == "time.set_value":
+            value = str((row.get("data") or {}).get("time") or "")[:5] or None
+            if entities.get("start") in targets:
+                out["start"] = value
+            elif entities.get("end") in targets:
+                out.update(end=value, until_full=False)
+            else:
+                continue
+        else:
+            continue
+        when = row["time"]
+    return None if when is None else {"time": when, **out}
 
 
 def compare_requested(requested, reported, now):
@@ -467,7 +508,10 @@ class PlanLog:
         new, old = event.data.get("new_state"), event.data.get("old_state")
         if new is None or (old is not None and old.state == new.state):
             return
-        self.add("state", entity=new.entity_id, old=old.state if old else None, new=new.state)
+        was, is_now = old.state if old else None, new.state
+        if new.entity_id.startswith("time."):  # the log shows HH:MM, without the seconds of a time entity
+            was, is_now = entity_time(old) or was, entity_time(new) or is_now
+        self.add("state", entity=new.entity_id, old=was, new=is_now)
 
     @callback
     def _service(self, event):
@@ -482,7 +526,7 @@ class PlanLog:
             vehicles = getattr(self._watched, "vehicles", None) or []
             if data.get("domain") != "deepal" or targets or len(vehicles) != 1:
                 return
-        keep = {k: _plain(payload[k]) for k in ("enabled", "start_time", "end_time", "value") if k in payload}
+        keep = {k: _plain(payload[k]) for k in ("enabled", "start_time", "end_time", "value", "time") if k in payload}
         keep["result"] = "attempted"  # the call was asked for; what the car answered is logged by set_plan
         self.add("service", service=data["domain"] + "." + data["service"], entities=[str(t) for t in targets], data=keep)
 
@@ -564,11 +608,41 @@ async def _send_without_end(hass, runtime, info, start):
         log.add("service", service="deepal.set_charge_schedule", entities=[], data=data)
 
 
+async def _save_until_full(hass, entities, start, context):
+    """Turn on an Until full plan from "start" on a car with the Until full switch, using only the public entities of
+    Deepal Alternative. Its schedule service always writes an end time, so it is not used here: no end is ever sent.
+
+    The Until full switch adds an active plan with no end at the start time Home Assistant has. Setting the start time
+    sends one such plan when an Until full plan is already on, and sends nothing while the plan is off.
+    """
+    def start_now():
+        return entity_time(hass.states.get(entities["start"]))
+
+    async def set_start():
+        await hass.services.async_call("time", "set_value", {"entity_id": entities["start"], "time": start + ":00"},
+                                       blocking=True, context=context)
+
+    async def full_on():
+        await hass.services.async_call("switch", "turn_on", {"entity_id": entities["full"]}, blocking=True, context=context)
+
+    on = hass.states.get(entities["switch"]).state == "on"
+    if on and hass.states.get(entities["full"]).state == "on":
+        await (full_on() if start_now() == start else set_start())
+        return
+    if not on and start_now() != start:
+        await set_start()  # nothing is sent to the car; the switch below starts from this time
+    await full_on()
+    if start_now() != start:
+        await set_start()  # the plan is on and endless now, so this replaces it with the requested start
+
+
 async def set_plan(hass, runtime, user, data, context=None):
     """The one authoritative way for the card and the Control Center to change the plan.
 
-    Sends exactly what the card always sent: deepal.set_charge_schedule (start, end, enabled), then the Until full switch when
-    "until_full" is given. With "no_end" (a car without the Until full switch, the S05 EV) an enabled plan gets only a start
+    An enabled plan with "until_full" true goes through _save_until_full (the Until full switch and the start time): the
+    schedule service would first write a fixed end nobody chose. Every other save sends deepal.set_charge_schedule
+    (start, end, enabled). The switch is never turned on for a disabled plan (that would enable it) and never turned off
+    (Deepal Alternative would overwrite the chosen end with 08:00; the service call with an end already leaves Until full). With "no_end" (a car without the Until full switch, the S05 EV) an enabled plan gets only a start
     time, as the car and the Deepal app save it: see _send_without_end. Nothing is sent unless the user may control every entity involved, the entities exist and are
     available, the plan is not locked (set in the app or car) and the times are valid.
     """
@@ -619,21 +693,26 @@ async def set_plan(hass, runtime, user, data, context=None):
     if no_end and enabled:
         await _send_without_end(hass, runtime, info, start)
         return {"ok": True}
-    if not isinstance(end, str) or not TIME.match(end):
-        # Until full replaced the end with a switch, and a disabled endless plan has no end: the service needs one.
-        # An endless plan has no meaningful stored end, so the transport fallback is start + 8 h.
-        end = plan_fallback_end(start, None if endless else (info.get("times") or {}).get("end"))
     log = getattr(runtime, "plan_log", None)
-    request = {"enabled": enabled, "start_time": start, "end_time": end}
+    if full and enabled:
+        service, request = "deepal_companion.plan_set", {"enabled": True, "start_time": start, "end_time": "", "until_full": True}
+    else:
+        if not isinstance(end, str) or not TIME.match(end):
+            # A disabled endless plan has no end and the service needs one: start + 8 h, never an active window.
+            end = plan_fallback_end(start, None if endless else (info.get("times") or {}).get("end"))
+        service, request = "deepal.set_charge_schedule", {"enabled": enabled, "start_time": start, "end_time": end}
+        if full is False:
+            request["until_full"] = full  # for the plan log's requested-against-reported comparison
     try:
-        await hass.services.async_call("deepal", "set_charge_schedule", {"start_time": start, "end_time": end, "enabled": enabled}, blocking=True, context=context)
-        if full is not None:
-            await hass.services.async_call("switch", "turn_on" if full else "turn_off", {"entity_id": entities["full"]}, blocking=True, context=context)
+        if full and enabled:
+            await _save_until_full(hass, entities, start, context)
+        else:
+            await hass.services.async_call("deepal", "set_charge_schedule", {"start_time": start, "end_time": end, "enabled": enabled}, blocking=True, context=context)
     except Exception as err:  # noqa: BLE001 - the log records the failure, then the card gets the real error
         if log is not None:
-            log.add("service", service="deepal.set_charge_schedule", entities=[], data={**request, "result": "failed", "error": str(err)})
+            log.add("service", service=service, entities=[], data={**request, "result": "failed", "error": str(err)})
         raise
     if log is not None:
-        # The bus listener already wrote the attempt; this row says the car accepted it.
-        log.add("service", service="deepal.set_charge_schedule", entities=[], data={**request, "result": "accepted"})
+        # The bus listener already wrote the attempts; this row says Home Assistant accepted the whole save.
+        log.add("service", service=service, entities=[], data={**request, "result": "accepted"})
     return {"ok": True}

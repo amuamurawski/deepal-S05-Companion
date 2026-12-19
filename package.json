@@ -1,6 +1,6 @@
 {
   "name": "deepal-companion",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "private": true,
   "description": "Development tools only; Home Assistant installation needs no Node or npm.",
   "scripts": {
@@ -12,7 +12,8 @@
     "test:tokens": "node tests/test_colour_tokens.cjs",
     "test:colours": "node scripts/check-colours.cjs",
     "test:language": "node tests/test_language_keys.cjs",
-    "test": "npm run test:curve && npm run test:tokens && npm run test:colours && npm run test:language && npm run test:assets",
+    "test:settings-search": "node tests/test_settings_search.cjs",
+    "test": "npm run test:curve && npm run test:tokens && npm run test:colours && npm run test:language && npm run test:settings-search && npm run test:assets",
     "test:contrast": "node tests/test_accent_contrast.cjs",
     "test:assets": "node tests/test_asset_revision.cjs",
     "graph:fingerprint": "node scripts/graphify-fingerprint.cjs",

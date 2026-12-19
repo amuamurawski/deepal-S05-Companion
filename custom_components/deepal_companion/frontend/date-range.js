@@ -69,26 +69,34 @@
       return iso(new Date(at));
     }
   };
-  /* One compact field value, in the caller's language: "12 Dec", or "12 Dec 2026" when the range crosses a year. */
-  const short = (value, lang, withYear) => {
+  /* One compact field value, in the caller's language and Home Assistant date format: "12 Dec", or "12 Dec 2026" when
+     the range crosses a year. The shared formatter is used when the host passes it; the language fallback keeps the standalone
+     module usable. A calendar day is never shifted. */
+  const short = (value, lang, withYear, fmt) => {
     const n = dayNo(value);
     if (!Number.isFinite(n)) return "";
     const d = new Date(n * 864e5);
+    if (fmt && typeof fmt.dateLabel === "function") { const out = fmt.dateLabel(value, { month: "short", year: !!withYear }); if (out) return out; }
     try { return new Intl.DateTimeFormat(lang || "en", { timeZone: "UTC", day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}) }).format(d); }
     catch (_) { return iso(d); }
   };
-  /* "15 Nov – 12 Dec"; the years appear when the range crosses a year or when the caller asks for them */
-  const label = (from, to, lang, timeZone, forceYear) => {
-    const a = new Date(dayNo(from) * 864e5), b = new Date(dayNo(to) * 864e5);
-    if (!Number.isFinite(a.getTime()) || !Number.isFinite(b.getTime())) return "";
-    const opts = (d) => ({ timeZone: "UTC", day: "numeric", month: "short", ...(forceYear || a.getUTCFullYear() !== b.getUTCFullYear() ? { year: "numeric" } : {}) });
-    try {
-      const fmt = new Intl.DateTimeFormat(lang || "en", opts(a));
-      if (from === to) return fmt.format(a);
-      try { return new Intl.DateTimeFormat(lang || "en", opts(a)).formatRange(a, b); } catch (_) { return fmt.format(a) + " – " + new Intl.DateTimeFormat(lang || "en", opts(b)).format(b); }
-    } catch (_) {
-      return iso(new Date(dayNo(from) * 864e5)) + " – " + iso(new Date(dayNo(to) * 864e5));
+  /* "15 Nov – 12 Dec"; the years appear when the range crosses a year or when the caller asks for them. With the shared
+     formatter the date order and month names follow the Home Assistant profile. */
+  const label = (from, to, lang, timeZone, forceYear, fmt) => {
+    const na = dayNo(from), nb = dayNo(to);
+    if (!Number.isFinite(na) || !Number.isFinite(nb)) return "";
+    const a = new Date(na * 864e5), b = new Date(nb * 864e5);
+    const cross = forceYear || a.getUTCFullYear() !== b.getUTCFullYear();
+    if (fmt && typeof fmt.dateLabel === "function") {
+      const left = fmt.dateLabel(from, { month: "short", year: cross }), right = fmt.dateLabel(to, { month: "short", year: cross });
+      if (left && right) return from === to ? left : left + " – " + right;
     }
+    const opts = () => ({ timeZone: "UTC", day: "numeric", month: "short", ...(cross ? { year: "numeric" } : {}) });
+    try {
+      const f = new Intl.DateTimeFormat(lang || "en", opts());
+      if (from === to) return f.format(a);
+      try { return new Intl.DateTimeFormat(lang || "en", opts()).formatRange(a, b); } catch (_) { return f.format(a) + " – " + new Intl.DateTimeFormat(lang || "en", opts()).format(b); }
+    } catch (_) { return iso(a) + " – " + iso(b); }
   };
 
   /* The persisted choice: one object per user (the Home Assistant user data), one entry per vehicle and workspace. */
@@ -129,7 +137,7 @@
      reads bounded together. The backend refuses a longer range with the same message. */
   const MAX_DAYS = 366;
   const editor = (host, opts) => {
-    const t = opts.t || ((s) => s), lang = opts.lang, tz = opts.tz, today = zoneDay(tz), min = opts.min || "";
+    const t = opts.t || ((s) => s), lang = opts.lang, tz = opts.tz, fmt = opts.fmt, today = zoneDay(tz), min = opts.min || "";
     const start = opts.from && Number.isFinite(dayNo(opts.from)) ? opts.from : "";
     const end = opts.to && Number.isFinite(dayNo(opts.to)) ? opts.to : "";
     /* One row: From, To, check and cross. Both dates sit in their own field; the native picker opens over the field it
@@ -150,10 +158,10 @@
     /* The year lives in the supporting line; a range that crosses a year carries it in both fields instead. */
     const paint = () => {
       const a = dayNo(from.value), b = dayNo(to.value), cross = Number.isFinite(a) && Number.isFinite(b) && new Date(a * 864e5).getUTCFullYear() !== new Date(b * 864e5).getUTCFullYear();
-      fromTxt.textContent = short(from.value, lang, cross) || "—";
-      toTxt.textContent = short(to.value, lang, cross) || "—";
-      fromBox.toggleAttribute("data-empty", !short(from.value, lang, cross));
-      toBox.toggleAttribute("data-empty", !short(to.value, lang, cross));
+      fromTxt.textContent = short(from.value, lang, cross, fmt) || "—";
+      toTxt.textContent = short(to.value, lang, cross, fmt) || "—";
+      fromBox.toggleAttribute("data-empty", !short(from.value, lang, cross, fmt));
+      toBox.toggleAttribute("data-empty", !short(to.value, lang, cross, fmt));
       const ya = Number.isFinite(a) ? new Date(a * 864e5).getUTCFullYear() : null, yb = Number.isFinite(b) ? new Date(b * 864e5).getUTCFullYear() : null;
       year.textContent = cross ? ya + " – " + yb : yb === null ? "" : String(yb);
     };

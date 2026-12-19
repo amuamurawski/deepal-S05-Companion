@@ -40,6 +40,8 @@ const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}`;
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
 const layerAsset = (url) => (String(url || "").startsWith(SCRIPT_BASE) ? assetUrl(url) : url);
+/* The car on the location map, in the chosen paint colour (the card and every other host of the shared window). */
+const carMarkerUrl = (color) => layerAsset(`${SCRIPT_BASE}images/marker/${CAR_COLORS.some((x) => x[0] === color) ? color : "black"}.webp`);
 
 /*@include core/defaults.js*/
 // Keys changed from the settings UI
@@ -185,7 +187,6 @@ const loaderHtml = (icon, initials=false) => `<div class="ldr dc-loader" role="s
    the car itself is left untouched. Shown only while the background is a Neon city. */
 const NFX = {
   iso: { w: 750, h: 500, o: [372, 384], k: -0.25, ao: [[372, 384, 84, 13], [618, 322, 68, 11]], band: [495, 353, 165, 14], streak: [[110, 150], [655, 105]] },
-  carga: { w: 750, h: 500, o: [190, 348], k: 0, ao: [[190, 348, 78, 12], [547, 348, 78, 12]], band: [368, 348, 205, 11], streak: [[80, 110], [655, 110]] },
   top: { w: 750, h: 750 }
 };
 const nfxGround = (kind, href) => {
@@ -361,6 +362,9 @@ const STATE_TX = { not_charging: "Not charging", charging: "Charging", charge_co
 const stateText = (s) => { const k = String(s).trim().toLowerCase().replace(/[\s-]+/g, "_"); return STATE_TX[k] || cap(String(s).replace(/_/g, " ")); };
 const CONF_ICO = { unlock: "unlock", lock: "lock", trunk: "trunkopen", windows: "windowopen", climate: "snow", climate_temp: "snow", flash: "headlight", honk: "horn", find: "find", refresh: "refresh", limit_resume: "bolt" };
 const CONF_HEAD = { unlock: "Doors", lock: "Doors", trunk: "Trunk", windows: "Windows", climate: "Climate", climate_temp: "Climate", flash: "Lights", honk: "Horn", find: "Locate", refresh: "Refresh" };
+/* The card's sheets, topmost first. A new sheet is added here once; nothing else lists them. */
+const SHEETS = ["_confirm", "_diagSheet", "_lockSheet", "_planSheet", "_enSheet", "_nfSheet", "_pcSheet", "_locSheet", "_numSheet", "_stSheet"];
+const CONFIRM_MS = 8000; /* how long a command question may be answered */
 const CONFIRM_TEXT = {
   unlock: ["Unlock the vehicle?", "The vehicle will unlock."],
   trunk: ["Open the trunk?", "The trunk will open."],
@@ -395,10 +399,10 @@ const BASE_CSS = `
 /*@include styles/card-base.css*/
 `;
 /* Shared interface rules from source/companion-shared.css (written by scripts/build-tokens.cjs). */
-const SHARED_CSS = /*ui:begin*/":where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}"/*ui:end*/;
+const SHARED_CSS = /*ui:begin*/":where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}\n:where(summary,.cp-row){--cp-press:.985}\n:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):not(:disabled,[aria-disabled=true]):active{scale:var(--cp-press);transition:scale 70ms ease-out,background-color .18s ease,border-color .18s ease,color .18s ease}\n.sw,.pcsw>i,.preview-click-toggle input,.design-root label>input.peer+div{--k:var(--cp-sw-k);position:relative!important;display:block!important;box-sizing:border-box!important;flex:none!important;width:var(--cp-sw-w)!important;min-width:var(--cp-sw-w)!important;height:var(--cp-sw-h)!important;min-height:var(--cp-sw-h)!important;margin:0!important;padding:0!important;border:0!important;border-radius:999px!important;background:var(--cp-track)!important;box-shadow:inset 0 0 0 1px var(--cp-off-line)!important;transition:background-color .22s ease,box-shadow .22s ease!important}\n.pcsw{position:relative;display:block;flex:none;width:var(--cp-sw-w);height:var(--cp-sw-h);cursor:pointer}\n.pcsw>i{position:absolute!important;inset:0!important;pointer-events:none}\n.pcsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}\n.preview-click-toggle input{-webkit-appearance:none;appearance:none;cursor:pointer}\n.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{content:\"\"!important;display:block!important;position:absolute!important;top:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;left:calc((var(--cp-sw-h) - var(--cp-sw-k)) / 2)!important;right:auto!important;width:var(--k)!important;height:var(--cp-sw-k)!important;margin:0!important;border:0!important;border-radius:999px!important;background:var(--cp-sw-knob,var(--primary-text-color,#fff))!important;box-shadow:0 1px 3px rgba(0,0,0,.35)!important;transform:translateX(0)!important;transition:transform .38s cubic-bezier(.3,1.3,.5,1),width .16s ease!important}\n.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked{background:var(--cp-accent)!important;box-shadow:inset 0 0 0 1px var(--cp-on-edge,transparent)!important}\n:is(.on>.sw,.sw.on,.pcsw input:checked+i,.preview-click-toggle input:checked,.design-root label>input.peer:checked+div,input.sw:checked)::after{transform:translateX(calc(var(--cp-sw-w) - var(--k) - var(--cp-sw-h) + var(--cp-sw-k)))!important;background:var(--cp-sw-knob-on,var(--cp-ink))!important}\n:is(button,label):active>.sw,:is(button,label):active .sw,.pcsw:active>i,.preview-click-toggle:active input,.design-root label:active>input.peer+div{--k:calc(var(--cp-sw-k) + 5px)}\n.pcsw input:disabled+i,.preview-click-toggle input:disabled,.design-root label>input.peer:disabled+div,[disabled]>.sw{opacity:.45}\n.pcsw input:focus-visible+i,.preview-click-toggle input:focus-visible,.design-root label>input.peer:focus-visible+div,:focus-visible>.sw{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\ninput.sw{-webkit-appearance:none;appearance:none;cursor:pointer}\ninput.sw:active{--k:calc(var(--cp-sw-k) + 5px)}\ninput.sw:disabled{opacity:.45;cursor:default}\ninput.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offset:2px}\n.seg{display:flex;padding:3px;gap:3px;border-radius:14px;background:var(--ds-soft);border:1px solid var(--ds-line)}\n.seg button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 6px;border-radius:11px;border:0;background:transparent;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ds-fg2);white-space:nowrap}\n.seg button .i{--is:16px}\n.seg.wide{width:100%;box-sizing:border-box}.seg.wide button{flex:1}\n.seg:not(.hp)>button.on,.seg.hp>.vpill,.pc .pill[aria-pressed=true],.design-root button.live-chip[aria-pressed=true]{background:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.seg.hp>button.on,.seg.hp>button.on .i{color:var(--cp-ink)}\n.hp{position:relative}.hp>button{position:relative;z-index:1}.seg.hp>button.on,.tabs.hp>button.on{background:none}.seg.hp>button.bg-emerald-400{background:transparent!important}\n.hp>.vpill{position:absolute;left:0;top:3px;bottom:3px;border-radius:11px;pointer-events:none;transition:transform .32s cubic-bezier(.3,.8,.3,1),width .32s cubic-bezier(.3,.8,.3,1)}\n.tabs.hp>.vpill{top:0;bottom:0;border-radius:999px;border:1px solid transparent;box-sizing:border-box}\n.tabs.hp>button.on{border-color:transparent}\n@media (prefers-reduced-motion:reduce){.hp>.vpill{transition:none}}\n.design-root button.bg-emerald-400,.supplied-costs button.bg-emerald-400{background-color:var(--cp-accent)!important;border-color:transparent!important;color:var(--cp-ink)!important}\n.design-root #master-power-icon.bg-emerald-400{background-color:var(--cp-accent)!important;color:var(--cp-ink)!important}\n.design-root button.bg-emerald-400 :is(span,i,svg,ha-icon),.supplied-costs button.bg-emerald-400 :is(span,i,svg,ha-icon){color:inherit!important}\n.tabs:not(.hp)>button.on,.tabs.hp>.vpill,.icons button.on,.tile.on{background:var(--cp-on-bg)!important;border-color:var(--cp-on-line)!important;color:var(--cp-accent-text,var(--cp-accent))}\n.tile .tk,.pc .ptk{flex:none;position:relative;width:20px;height:20px;border-radius:50%;border:1.5px solid var(--cp-off-line);box-sizing:border-box;transition:background-color .2s ease,border-color .2s ease,transform .38s cubic-bezier(.2,.9,.3,1.5)}\n.tile .tk::after,.pc .ptk::after{content:\"\";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid var(--cp-ink);border-width:0 2px 2px 0;transform:rotate(45deg);clip-path:inset(0 100% 100% 0);transition:clip-path .28s ease-out}\n.tile.on .tk,.pc .ptile:has(input:checked) .ptk{background:var(--cp-accent);border-color:transparent;transform:scale(1.08)}\n.tile.on .tk::after,.pc .ptile:has(input:checked) .ptk::after{clip-path:inset(0);transition-delay:.06s}\n.tile:active .tk,.pc .ptile:active .ptk{transform:scale(.88)}\n.cp-block{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-block-r);padding:var(--cp-block-p);background:var(--cp-block-bg)}\n.cp-item{box-sizing:border-box;border:1px solid var(--cp-off-line);border-radius:var(--cp-item-r);padding:var(--cp-item-p);background:var(--cp-off-bg)}\n@media (prefers-reduced-motion:reduce){.tile .tk,.pc .ptk,.tile .tk::after,.pc .ptk::after{transition:none}:where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot):active{scale:none}.sw::after,.pcsw>i::after,.preview-click-toggle input::after,.design-root label>input.peer+div::after{transition:none!important}}\n.page-head{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 12px;padding:0 2px}\n.ph-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--cp-accent);color:var(--cp-ink);box-shadow:0 0 10px rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.15)}\n.ph-icon ha-icon{--mdc-icon-size:20px;color:inherit}\n.ph-text{min-width:0}\n.ph-title{margin:0;font-size:16px;font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--ds-fg,var(--primary-text-color,inherit));overflow-wrap:anywhere}\n.ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}\n.cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}\n:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}"/*ui:end*/;
 const VARS = `
   --ds-r: 16px; --ds-tr: 16px; --ctl-r: var(--cp-ctl-r); --ctl-pill: 999px; --ctl-cta: 16px; /*tokens:begin*/--ds-ok: 52,211,153; --ds-warn: 250,204,21; --ds-bad: 248,113,113; --ds-info: 121,173,255; --ds-ok-sp: 52 211 153; --ds-warn-sp: 250 204 21; --ds-bad-sp: 248 113 113; --ds-info-sp: 121 173 255; --ds-ac: 52,211,153; --ds-ac-sp: 52 211 153; --ds-ac-ink: 11,21,16; --ds-ac-rot: 0deg; --ds-ac-sat: 1;/*tokens:end*/ --ds-ev: var(--ds-ok); --ds-fu: var(--ds-ok);
-  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-parked:light-dark(#8793a1,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#8b949e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
+  /*cp:begin*/--cp-ink-keep:100%;--cp-accent-keep:100%;--cp-muted-keep:100%;--cp-track-mix:49%;--cp-edge-keep:100%;--cp-accent:rgb(var(--ds-ac,var(--ds-ok,52,211,153)));--cp-on-bg:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.12);--cp-on-line:rgba(var(--ds-ac,var(--ds-ok,52,211,153)),.45);--cp-off-bg:rgba(var(--rgb-primary-text-color,255,255,255),.04);--cp-off-line:var(--divider-color,rgba(127,127,127,.25));--cp-on-edge:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-edge-keep,100%),var(--primary-text-color,currentColor));--cp-accent-text:color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) var(--cp-accent-keep,100%),var(--primary-text-color,currentColor));--cp-muted-text:color-mix(in srgb,var(--secondary-text-color,currentColor) var(--cp-muted-keep,100%),var(--primary-text-color,currentColor));--cp-track:color-mix(in srgb,var(--primary-text-color,#fff) var(--cp-track-mix,49%),transparent);--cp-figure:var(--primary-text-color);--cp-ink:rgb(var(--ds-ac-ink,16,21,18));--cp-sw-knob:var(--primary-text-color,#fff);--cp-sw-knob-on:var(--cp-ink);--pc-charge:45,212,170;--pc-climate:96,165,250;--pc-heat:251,146,60;--pc-security:129,161,234;--pc-finance:167,139,250;--pc-service:236,138,96;--pc-neutral:148,163,184;--pc-health:52,211,153;--series-drive:light-dark(#2457c5,#82acff);--series-parked:light-dark(#768391,#8693a5);--series-fuel:light-dark(#6d3fd1,#b79cff);--series-free:light-dark(#087f5b,#34e5a4);--series-paid:light-dark(#2457c5,#82acff);--series-unpriced:light-dark(#a85a06,#ffcb66);--series-missing:light-dark(#7b848e,#7d8590);--cp-scrim:rgba(0,0,0,.6);--cp-shadow:0 24px 60px rgba(0,0,0,.5);--cp-press:.965;--cp-spring:cubic-bezier(.2,.9,.3,1.25);--cp-sw-w:44px;--cp-sw-h:24px;--cp-sw-k:20px;--cp-block-r:20px;--cp-block-p:16px;--cp-block-bg:var(--ha-card-background,var(--card-background-color,#1c1c1e));--cp-item-r:14px;--cp-item-p:12px;--cp-ctl-h:44px;--cp-ctl-r:12px;--cp-x:32px;--cp-sheet-r:26px;--cp-sheet-p:16px;/*cp:end*/
   --ds-fg: var(--primary-text-color, #fff); --ds-fg2: color-mix(in srgb, var(--primary-text-color, #fff) 72%, transparent);
   --ds-line: rgba(var(--rgb-primary-text-color, 255,255,255), .12); --ds-soft: rgba(var(--rgb-primary-text-color, 255,255,255), .06);
   --ds-card: var(--ha-card-background, var(--card-background-color, #202226));
@@ -441,11 +445,11 @@ ${energyTileCss()}/*@include styles/card-tile-details.css*/
 /*@include styles/card-dialog-content.css*/
 ${LOADER_CSS}
 /*@include styles/card-action-rows.css*/
-${SHARED_CSS}
+${SHARED_CSS}${CONTROLS_CSS}${POPUP_CSS}${maintenanceCss()}
 `;
 
 const SETTINGS_CSS = `
-.hero img[data-n="charging"], .hero img[data-n="charging_unlocked"], .hero img[data-n="complete"], .cvb img[data-n^="cable"] { filter: hue-rotate(var(--ds-ac-rot, 0deg)) saturate(var(--ds-ac-sat, 1)); }
+.hero img[data-n="charging"], .hero img[data-n="charging_unlocked"], .hero img[data-n="complete"] { filter: hue-rotate(var(--ds-ac-rot, 0deg)) saturate(var(--ds-ac-sat, 1)); }
 .csw { display:flex; gap:14px; flex-wrap:wrap; padding:6px 2px 10px; } .csw button { flex:none; width:46px; height:36px; min-width:46px; border-radius:8px; padding:0; border:2px solid var(--ds-line); cursor:pointer; box-shadow: inset 0 0 0 2px rgba(0,0,0,.28); transition: scale .32s var(--cp-spring); } .csw button { --cp-press:.92; } .csw button.on { border-color: rgb(var(--ds-info)); box-shadow: 0 0 0 3px rgba(var(--ds-info), .4), inset 0 0 0 2px rgba(0,0,0,.28); }
 :host { display:block; ${VARS} color: var(--ds-fg); }
 ${BASE_CSS}
@@ -513,6 +517,8 @@ function mergeConfig(yaml, local) {
     else if (typeof d === "number") { c[k] = typeof v === "boolean" || v === null || v === "" || !Number.isFinite(Number(v)) ? d : Number(v); }
     else if (d === null) { if (k === "diag" && Array.isArray(v)) c[k] = v.filter((id) => typeof id === "string"); else if (v !== null && v !== undefined && typeof v !== "string" && typeof v !== "number") c[k] = null; }
   }
+  /* Card and popup margins: the highest-priority valid choice wins; an invalid higher-priority value never erases a valid lower-priority one. */
+  for (const k of ["card_padding", "popup_padding"]) { const order = [(local || {})[k], y[k], DEFAULTS[k]]; c[k] = order.find((v) => SPACING_CHOICES.includes(v)) || spacingChoice(DEFAULTS[k]); }
   for (const [k, [lo, hi]] of Object.entries(NUM_RANGE)) c[k] = Math.min(hi, Math.max(lo, Number(c[k]))); /* out-of-range values from YAML or code */
   for (const k of ["images", "entities"]) if (c[k] && typeof c[k] !== "object") c[k] = {};
   for (const k of ["image_path"]) if (c[k] !== null && typeof c[k] !== "string") c[k] = null;
@@ -574,6 +580,30 @@ function runCardComponents(card, phase) {
   for (const id of ids) CARD_COMPONENTS.get(id)?.[phase]?.(card);
 }
 
+/* The three ways to show the charge at the charger. Choices saved with earlier names keep working. */
+function chargeStyle(v) { const k = ({ line: "above", text: "above", big: "above", ring: "above", progress: "above", tag: "beside", panel: "split" })[v] || v; return ["above", "beside", "split", "icons"].includes(k) ? k : "split"; }
+/* What the car image says while the cable is in: charging, complete, waiting for the charge plan, or paused. Charging information only, no battery level. */
+function chargeInfo(d) {
+  const info = (tone, head, subs, chip, left, right, rows) => ({ tone, head, sub: subs.filter(Boolean).join(" · "), chip, left, right, rows: (rows || []).filter((r) => r[1]) });
+  const plugged = [d.typ, T("Plugged in")];
+  if (d.charging) {
+    if (!d.cur && !d.rem && !d.typ) return null;
+    return info("ac", d.cur || T("Charging now"), [d.rem ? T("{0} left", d.rem) : "", d.typ], d.typ, d.cur ? [d.cur, T("Current")] : null, d.rem ? [d.rem, T("Remaining")] : null, [["bolt", d.cur], ["timer", d.rem], ["plug", d.typ]]);
+  }
+  const state = (tone, word, note) => info(tone, word, [note, note ? "" : d.typ, note ? "" : T("Plugged in")], "", [word, T("Charging")], d.typ ? plugged : null, [[word === T("Complete") ? "check" : "poweroff", word], ["plug", note || plugged.filter(Boolean).join(" · ")]]) /* split: the word stands once, beside the charger */;
+  if (d.complete) return state("ok", T("Complete"), d.limit ? T("Charge limit reached") : T("Ready to unplug"));
+  if (d.plan) {
+    const end = d.plan.full ? T("Until full") : d.plan.end;
+    return info("ac", T("Starts {0}", d.plan.start), [T("Charge plan"), d.plan.full ? end : end ? T("until {0}", end) : ""], T("Charge plan"), [d.plan.start, T("Starts")], end ? [end, d.plan.full ? "" : T("Ends")] : null, [["plan", T("Starts {0}", d.plan.start)], ["timer", d.plan.full ? end : end ? T("until {0}", end) : ""]]);
+  }
+  return state("warn", T("Paused"), "");
+}
+function chargeBoxHtml(style, i) {
+  const pair = (cls, p) => p ? `<span class="${cls}"><b>${esc(p[0])}</b><small>${esc(p[1])}</small></span>` : "";
+  if (style === "icons") return i.rows.map((r) => `<span class="ir">${ico(r[0])}${esc(r[1])}</span>`).join("");
+  if (style === "split") return `${i.chip ? `<span class="u">${esc(i.chip)}</span>` : ""}${pair("l", i.left)}${pair("r", i.right)}`;
+  return `<b>${esc(i.head)}</b><small>${esc(i.sub)}</small>`;
+}
 class DeepalS05Card extends HTMLElement {
   constructor() {
     super();
@@ -644,6 +674,7 @@ class DeepalS05Card extends HTMLElement {
 
   disconnectedCallback() {
     runCardComponents(this, "destroy");
+    const en = this._enEl; this._enEl = null; en?.energyCleanup?.();
     clearTimeout(this._pendTick); cancelAnimationFrame(this._scRaf); this._scRaf = 0; cancelAnimationFrame(this._winRaf); this._winRaf = 0;
     for (const a of [this._el && this._el.actions, this._el && this._el.info]) if (a && a._scRO) { a._scRO.disconnect(); a._scRO = null; }
     for (const image of this.shadowRoot.querySelectorAll("img")) { clearTimeout(image._retryTimer); image._retryTimer = null; }
@@ -782,7 +813,7 @@ class DeepalS05Card extends HTMLElement {
     const ms = JSON.stringify(this._compMaintenance || null);
     const cu = [...(this._c.info_custom || [])].map((x) => this._eobj(x.entity)?.state ?? "∅").join("|");
     return [st, cu, ms, Math.floor(Date.now() / 60000), Object.keys(this._pending).join(","),
-      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id : "", String(this._diagSheet), String(this._lockSheet), String(this._lockAsk), String(this._enSheet), String(this._nfSheet), String(this._pcSheet), String(this._planSheet), String(this._locSheet), String(this._heroMap), locSig(this._hass, this._c), String(this._stSheet), this._numSheet ? this._numSheet.id : "", (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
+      Object.entries(this._flashes).map(([k, v]) => k + v.type).join(","), this._confirm ? this._confirm.id + !!this._confirm.expired : "", String(this._lockAsk), SHEETS.map((k) => (k === "_stSheet" ? this[k] : k === "_numSheet" ? this[k]?.id : !!this[k])).join(), String(this._heroMap), locSig(this._hass, this._c), (this._obj("switch.charge_schedule") || {}).state, (this._obj("time.charge_schedule_start") || {}).state, (this._obj("time.charge_schedule_end") || {}).state,
       JSON.stringify(this._c), JSON.stringify(this._opt), String(this._tpend), String(this._moreOpen), String(this._imgOpen), String((this._tgt() || {}).state), String(this._view), JSON.stringify((this._hass && this._hass.locale) || null), String((this._obj("lock.doors") || {}).last_changed), this._toastState ? this._toastState.msg : ""].join("#");
   }
   _force() { this._sig = null; if (this._hass && this._c) this._render(); }
@@ -1015,7 +1046,7 @@ class DeepalS05Card extends HTMLElement {
   _seatInd() { return climateSeatIndicator(this._c, (k) => this._level(k)); }
   _tiresSummary() {
     const rs = TIRES.map((t) => this._tire(t)), vals = rs.map((r) => r.bar).filter((x) => x !== null);
-    const unit = this._c.tire_unit, f = (b) => (unit === "kPa" ? Math.round(b * 100) : unit === "psi" ? (b / 0.0689476).toFixed(1) : b.toFixed(2));
+    const unit = this._c.tire_unit, num = (v, d, min = d) => haNumber(this._hass, v, d, min) || v.toFixed(d), f = (b) => (unit === "kPa" ? (haNumber(this._hass, Math.round(b * 100), 0, 0) || String(Math.round(b * 100))) : unit === "psi" ? num(b / 0.0689476, 1) : num(b, 2));
     const bad = rs.some((r) => r.alarm), warn = rs.some((r) => r.note);
     return { sub: bad ? "alarm" : warn ? "check pressure" : vals.length ? `${f(Math.min(...vals))} ${unit} min` : "--", tone: bad ? "bad" : warn ? "warn" : "" };
   }
@@ -1027,10 +1058,7 @@ class DeepalS05Card extends HTMLElement {
     if (a.open) { this._view = a.open; return this._force(); }
     if (!a.call) { this._flash(id, "error"); this._toast(a.unsupported || "The action is not supported", "error"); return; }
     if (a.confirm && this._c.confirm.includes(a.confirm)) {
-      this._confirm = { id, key: a.confirm };
-      clearTimeout(this._confirmTimer);
-      this._confirmTimer = setTimeout(() => { this._confirm = null; this._force(); }, 8000);
-      return this._force();
+      return this._ask({ id, key: a.confirm });
     }
     this._run(a);
   }
@@ -1127,7 +1155,15 @@ class DeepalS05Card extends HTMLElement {
   /* Lock popup: Lock / Unlock switch with the current state highlighted */
   _lockHtml() {
     const p = this._pending.lock, st = this._status(this._vehicle());
-    return lockSheetMarkup({ state: this._s("lock.doors"), pending: !!p, statusText: st.text, statusSub: p ? "" : this._statusMsgs(st, "roll").map((m) => m.t).join(" · "), ask: this._lockAsk });
+    return lockSheetMarkup({ state: this._s("lock.doors"), pending: !!p, statusText: st.text, statusSub: p ? "" : this._statusMsgs(st, "roll").map((m) => m.t).join(" · "), ask: this._lockAsk, late: this._lockLate });
+  }
+  /* Writes a sheet whose markup is made in one piece, only when it changed or another sheet used the box meanwhile, so a
+     refresh of the card keeps keyboard focus and the scroll position. Returns true when it wrote. */
+  _boxHtml(html) {
+    const box = this._el.box;
+    if (box._html === html && box._first && box.firstElementChild === box._first) return false;
+    box.innerHTML = html; box._html = html; box._first = box.firstElementChild;
+    return true;
   }
   /* Confirmation window: the same layout as the Doors window (header, current state, Cancel / Confirm, question) for every command that asks first */
   _askHtml(key, o = {}) {
@@ -1143,10 +1179,12 @@ class DeepalS05Card extends HTMLElement {
       sub = this._statusMsgs(st, "roll").map((m) => m.t).join(" · ");
     }
     icon = icon || CONF_ICO[key] || "check";
+    if (o.expired) return `${sheetHd(icon, T(CONF_HEAD[key] || "Confirm"))}<div class="lkb w"><div class="lkt">${esc(T("Confirmation expired"))}</div><div class="lks">${esc(T("Nothing was sent. Open it again to confirm."))}</div></div>
+      <div class="lksw"><button data-close data-safe>${ico("close")}<span>${esc(T("Close"))}</span></button></div>`;
     const no = o.no || "data-close", yes = o.yes || 'data-sheet="yes"';
     return `${sheetHd(icon, T(CONF_HEAD[key] || "Confirm"))}<div class="lkb ${String(rgb).includes("warn") ? "w" : String(rgb).includes("bad") ? "b" : ""}"><div class="lkt">${esc(text)}</div><div class="lks">${esc(sub || "")}</div></div>
-      <p class="lkh q">${esc(T(q))}</p>
-      <div class="lksw"><button ${no}>${ico("close")}<span>${esc(T("Cancel"))}</span></button><button ${yes} class="go">${ico(CONF_ICO[key] || "check")}<span>${esc(T("Confirm"))}</span></button></div>`;
+      <p class="lkh q" id="askq">${esc(T(q))}</p>
+      <div class="lksw"><button ${no} data-safe>${ico("close")}<span>${esc(T("Cancel"))}</span></button><button ${yes} class="go">${ico(CONF_ICO[key] || "check")}<span>${esc(T("Confirm"))}</span></button></div>`;
   }
   /* Charging controls: owned by CompanionCharging (source/companion-charging-controls.js). The card keeps which sheet is
      open (_planSheet), the confirm sheet for Charge anyway (_clAsk) and these adapters for the render, the design module and tests. */
@@ -1180,19 +1218,46 @@ class DeepalS05Card extends HTMLElement {
   set _clAt(v) { this._charging().clAt = v; }
   _lockPick(want) {
     const s = this._s("lock.doors");
+    this._lockLate = false;
     if (want === "no") { clearTimeout(this._confirmTimer); this._lockAsk = null; return this._force(); }
     if (want === "yes") { const a = this._actions().find((x) => x.id === "lock"); clearTimeout(this._confirmTimer); this._lockAsk = null; if (a) this._run(a); else this._force(); return; }
     if (this._pending.lock || (want === "lock" && s === "locked") || (want === "unlock" && s === "unlocked") || (s !== "locked" && s !== "unlocked")) return;
     if (this._c.confirm.includes(want)) {
-      this._lockAsk = want; clearTimeout(this._confirmTimer);
-      this._confirmTimer = setTimeout(() => { this._lockAsk = null; this._force(); }, 8000);
-      return this._force();
+      this._lockAsk = want; this._askClock(() => { if (this._lockAsk) { this._lockAsk = null; this._lockLate = true; } });
+      this._force(); this.shadowRoot.querySelector('#box [data-lk="no"]')?.focus({ preventScroll: true }); /* the safe answer first */
+      return;
     }
     this._onAction("lock");
   }
-  _closeSheet() { clearTimeout(this._confirmTimer); if (this._confirm && this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = null; this._diagSheet = false; this._lockSheet = false; this._lockAsk = null; this._enSheet = false; this._enEl = null; this._nfSheet = false; this._nfEl = null; if (this._nfAct) { this._nfAct.destroy(); this._nfAct = null; } this._pcSheet = false; this._pcEl = null; if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); } this._planSheet = false; this._chargingPart?.closePlan(); this._locSheet = false; this._stSheet = null; this._numSheet = null; this._statsPart?.close(); this._force(); }
-  _popupBox() { if (!this._el) return null; if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet || this._locSheet) return this._el.box; return this._view ? this._el.vbox : null; }
-  _closeTop() {     if (this._numSheet || this._confirm || this._diagSheet || this._lockSheet || this._enSheet || this._nfSheet || this._pcSheet || this._planSheet || this._stSheet || this._locSheet) return this._closeSheet(); if (this._view) { this._view = null; this._force(); } }
+  /* Which window is on top: the one answer every other rule reads (render, focus, Escape, swipe, the view behind it). The
+     question comes first, so it always sits above the window that asked it. "_view" is the window under these sheets. */
+  _topSheet() { return SHEETS.find((k) => this[k]) || null; }
+  /* Close all of the card's sheets (the vehicle view under them stays). Explicit on purpose: × , Escape, the backdrop and
+     a swipe go through _closeTop, which closes one window. */
+  _closeSheet() {
+    this._dropConfirm();
+    for (const k of SHEETS) this[k] = typeof this[k] === "boolean" ? false : null;
+    this._lockAsk = null; this._lockLate = false; this._enEl?.energyCleanup?.(); this._enEl = null; this._nfEl = null; this._nfAct?.destroy(); this._nfAct = null; this._pcEl = null;
+    if (this._pcAct) { this._pcAct.destroy(); this._pcAct = null; this._pcFetch(true); }
+    this._chargingPart?.closePlan(); this._statsPart?.close(); this._force();
+  }
+  _popupBox() { return !this._el ? null : this._topSheet() ? this._el.box : this._view ? this._el.vbox : null; }
+  /* Close the topmost window only: a question gives way to the window that asked it, a sheet to the view under it. */
+  _closeTop() {
+    const top = this._topSheet();
+    if (top === "_confirm" && SHEETS.some((k) => k !== "_confirm" && this[k])) { this._dropConfirm(); return this._force(); }
+    if (top) return this._closeSheet();
+    if (this._view) { this._view = null; this._force(); }
+  }
+  /* One question before a command. It stays answerable for CONFIRM_MS, so a question left open can never be answered by a
+     stray tap much later; when the time is over it says so and nothing has been sent. */
+  _ask(question) {
+    this._confirm = question;
+    this._askClock(() => { if (!this._confirm) return; if (this._confirm.temp !== undefined) this._tpend = undefined; this._confirm = { ...this._confirm, expired: true }; });
+    return this._force();
+  }
+  _askClock(expire) { clearTimeout(this._confirmTimer); this._confirmTimer = setTimeout(() => { expire(); this._force(); if (this._confirm?.expired) this._el?.box.querySelector(".lksw [data-safe]")?.focus({ preventScroll: true }); }, CONFIRM_MS); }
+  _dropConfirm() { clearTimeout(this._confirmTimer); if (this._confirm?.temp !== undefined) this._tpend = undefined; this._confirm = null; }
   _key(e) {
     /* inside the card's shadow root e.target is retargeted to this element, so read the real node from the path;
        getRootNode() keeps a document-level listener from acting on another card's tiles */
@@ -1216,17 +1281,22 @@ class DeepalS05Card extends HTMLElement {
     if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); }
   }
+  /* Keyboard focus follows the top window: a new window starts on its first control (a question on its safe answer), and
+     closing one returns to the control that opened it, inside the window under it or on the card. */
   _focusSync() {
-    const open = !!this._popupBox();
-    if (open && !this._wasOpen) {
+    const now = this._topSheet() || (this._view ? "_view" : null), stack = this._openers || (this._openers = []);
+    if (now === (this._focusAt || null)) return;
+    this._focusAt = now;
+    const at = stack.findIndex((x) => x.key === now);
+    const back = now === null ? stack[0] : at >= 0 ? stack[at + 1] : null;
+    if (now === null) stack.length = 0; else if (at >= 0) stack.length = at + 1;
+    if (now && at < 0) {
       const a = this.shadowRoot.activeElement;
-      this._retSel = a ? (a.dataset.id ? `[data-id="${a.dataset.id}"]` : a.dataset.more !== undefined ? "[data-more]" : a.id ? `#${a.id}` : a.getAttribute("class") ? `.${(c => typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(c) : c)(a.getAttribute("class").split(" ")[0])}` : null) : null;
-      requestAnimationFrame(() => { const b = this._popupBox(); const t = b && (b.querySelector(".go") || b.querySelector(".x") || b.querySelector("button")); if (t) t.focus({ preventScroll: true }); });
-    } else if (!open && this._wasOpen && this._retSel) {
-      const sel = this._retSel; this._retSel = null;
-      requestAnimationFrame(() => { let t = null; try { t = this.shadowRoot.querySelector(sel); } catch (_) {} if (t && !t.disabled) t.focus({ preventScroll: true }); });
+      stack.push({ key: now, sel: a ? (a.dataset.id ? `[data-id="${a.dataset.id}"]` : a.dataset.more !== undefined ? "[data-more]" : a.id ? `#${a.id}` : a.getAttribute("class") ? `.${(c => typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(c) : c)(a.getAttribute("class").split(" ")[0])}` : null) : null });
+      requestAnimationFrame(() => { const b = this._popupBox(); if (!b || this._focusAt !== now) return; const t = b.querySelector("[data-safe]") || b.querySelector(".go") || b.querySelector(".x") || b.querySelector("button"); if (t) t.focus({ preventScroll: true }); });
+    } else if (back?.sel) {
+      requestAnimationFrame(() => { if (this._focusAt !== now) return; let t = null; try { t = (now ? this._popupBox() : this.shadowRoot).querySelector(back.sel); } catch (_) {} if (t && !t.disabled) t.focus({ preventScroll: true }); });
     }
-    this._wasOpen = open;
   }
   /* Card-level notifications: owned by CompanionNotificationCard (source/companion-notification-card.js). */
   _notificationPart() {
@@ -1283,10 +1353,7 @@ class DeepalS05Card extends HTMLElement {
   _pcFetch(force) { this._climate.fetch(force); }
   /* Tapping the tile while the charger is held stopped asks first; the answer calls charger_limit_resume (see the confirm sheet). In the settings demo nothing is sent. */
   _clAsk() {
-    this._confirm = { id: "charger_limit", key: "limit_resume", limit: true };
-    clearTimeout(this._confirmTimer);
-    this._confirmTimer = setTimeout(() => { this._confirm = null; this._force(); }, 8000);
-    this._force();
+    this._ask({ id: "charger_limit", key: "limit_resume", limit: true });
   }
   async _loadPrecondition(d) {
     const gone = () => this._pcEl !== d, h = this._hass;
@@ -1295,11 +1362,11 @@ class DeepalS05Card extends HTMLElement {
       const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
-      this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", admin: !!(this._rawHass || this._hass)?.user?.is_admin, onMore: (section) => this._openPreconditionSettings(section),
+      this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
         admin: !(h.user && h.user.is_admin === false), notify: (m, err) => this._toast(m, err ? "error" : undefined), getHass: () => this._hass });
     } catch (e) { if (!gone()) d.innerHTML = `<p class="hint">${esc(T("Could not load preconditioning."))}</p>`; }
   }
-  _vsheetOpen() { return !!this._view && !this._diagSheet && !this._lockSheet && !this._enSheet && !this._nfSheet && !this._pcSheet && !this._planSheet && !this._stSheet && !this._numSheet; }
+  _vsheetOpen() { const top = this._topSheet(); return !!this._view && (!top || top === "_confirm"); } /* a question keeps the view it came from in sight */
 
   /* ───── interior: seat levels / steering wheel / temperature ───── */
   _level(key) {
@@ -1345,10 +1412,7 @@ class DeepalS05Card extends HTMLElement {
   _needTempConfirm() { return !this._climateIsOn() && (this._c.confirm_temp !== false || this._c.confirm.includes("climate")); }
   _failToast(err) { return this._toast(err?.message ? T("Failed: {0}", tError(err.message)) : T("The command failed"), "error"); }
   _askTemp(v) {
-    this._confirm = { id: "climate", key: "climate_temp", temp: v };
-    clearTimeout(this._confirmTimer);
-    this._confirmTimer = setTimeout(() => { this._confirm = null; this._tpend = undefined; this._force(); }, 8000);
-    this._force();
+    this._ask({ id: "climate", key: "climate_temp", temp: v });
   }
   _applyTemp(v) { return this._climate.applyTemp(v); }
   _tempStep(d) { return this._climate.step(d); }
@@ -1570,21 +1634,22 @@ class DeepalS05Card extends HTMLElement {
     this._skyP = ph; el.dataset.p = ph; el.innerHTML = !ph ? "" : ph.startsWith("neon-") ? this._neonImg(ph) : skySvg(ph); this._el.hero.dataset.sky = ph;
   }
   /* "Car View" style hero: 3/4 render with live doors/bonnet/tailgate/windows/lights; when the charger is connected
-     (or the car is charging) it switches to the translucent view (vista_carga) with the cable and the same charging effects as the photos. */
+     (or the car is charging) it switches to the charging scene (the car plugged into a wall charger, images/charge) with its own charging effects. */
   _heroCv(v) {
     const el = this._el, c = this._c, on = c.hero_style === "carview" && !this._cvFail;
+    const view = this._heroView(), plug = !!(v.charging || v.plugged) && view !== "top";
     el.hero.dataset.style = on ? "carview" : "photo";
-    this._skySet(on);
+    el.hero.classList.toggle("chgscene", on && plug); /* the charging scene: the charging details sit at the charger */
+    this._skySet(on && !plug); /* the charging scene has its own studio background */
     el.vtg.hidden = true;
     if (!on) return this._loadPhotos();
     const color = CAR_COLORS.some((x) => x[0] === c.car_color) ? c.car_color : "black", wheels = ["open", "pro"].includes(c.iso_wheels) ? c.iso_wheels : "";
-    const root = this._layerBase(), view = this._heroView();
-    const plug = !!(v.charging || v.plugged) && view !== "top";
+    const root = this._layerBase();
     const sc = (Number(c.image_scale) || 1.2) / 1.2;
     el.hero.style.setProperty("--ds-cvs", String(Math.max(0.5, Math.min(2, sc) * 1.08)));
     el.hero.style.setProperty("--ds-tvs", String(Math.max(0.5, Math.min(1.3, sc * 0.96))));
     el.cv.dataset.v = view; el.cv.classList.toggle("chg", plug);
-    /* Only one set of images is visible and updated at a time: charging (translucent view) → 3/4 or top. The others stay hidden and are not touched. */
+    /* Only one set of images is visible and updated at a time: charging scene → 3/4 or top. The others stay hidden and are not touched. */
     el.cvi.hidden = !(plug || view === "iso"); el.cvt.hidden = plug || view !== "top";
     el.vtg.hidden = !!this._topFail;
     {
@@ -1593,9 +1658,7 @@ class DeepalS05Card extends HTMLElement {
     }
     if (plug) {
       this._cvbEnsure(root);
-      const cb = el.cvb, one = (n) => cb.querySelector(`img[data-n="${n}"]`);
-      this._lazyOn(one("cable_connected"), !v.charging); this._lazyOn(one("cable_charging"), !!v.charging); this._lazyOn(one("base"), true);
-      if (/sweep/.test(el.hero.dataset.fx)) { const sw = cb.querySelector(".sweep"); if (sw && !sw.getAttribute("src")) sw.setAttribute("src", sw.dataset.src); }
+      el.cvb.querySelectorAll("img[data-n]").forEach((im) => this._lazyOn(im, true));
     } else if (view === "top") {
       this._mir = false;
       const key = color + "|" + root;
@@ -1660,14 +1723,22 @@ class DeepalS05Card extends HTMLElement {
 
   /* New image/colour/folder: we retry from the start */
   _cvReset() { this._cvFail = false; this._topFail = false; this._cvKey = this._cvtKey = null; }
-  /* The translucent charging view is built only the first time the charger connects */
+  /* The charging scene is built only the first time the charger connects. Layers: the studio background, the car plugged into the
+     charger (one transparent picture), and the drawn effects in the same 1344×756 frame: the light sweep (only on the car's own pixels),
+     the cable glow with its travelling light, and the charger's light strip in the theme colour. Which effect runs is set by data-fx. */
   _cvbEnsure(root) {
     if (this._cvbRoot === root && this._el.cvb.firstChild) return;
     this._cvbRoot = root;
-    const ci = (n) => `<img data-n="${n}" data-src="${esc(layerAsset(root + "carga/" + n + ".webp"))}" alt="" decoding="async">`;
-    const nb = root + "carga/base.webp";
-    this._el.cvb.innerHTML = `${nfxGround("carga", nb)}${ci("base")}${ci("cable_connected")}${ci("cable_charging")}<svg viewBox="0 0 750 500" preserveAspectRatio="none" aria-hidden="true"><path class="cb" d="${CARGA_D}"/><path class="cf" d="${CARGA_D}"/>
-        <g class="pt" transform="translate(${CARGA_PORT[0]} ${CARGA_PORT[1]})"><circle class="pg" r="9"/><circle class="pr" r="6"/><circle class="pr r2" r="6"/></g></svg><img class="sweep" alt="" data-src="${esc(layerAsset(root + "carga/base.webp"))}">`;
+    const S = CHARGE_SCENE, src = (n) => esc(layerAsset(root + "charge/" + n + ".webp")), cab = (k) => `<path class="${k}" d="${S.cable}"/>`;
+    this._el.cvb.innerHTML = `<div class="chs"><img class="chs-bg" data-n="studio" data-src="${src("studio")}" alt="" decoding="async"><img data-n="scene" data-src="${src("scene")}" alt="" decoding="async">
+      <svg class="chs-fx" viewBox="0 0 ${S.w} ${S.h}" aria-hidden="true"><defs>
+        <filter id="chs-lum"><feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 2.2 2.2 2.2 0 -.55"/></filter>
+        <mask id="chs-carm" maskUnits="userSpaceOnUse" x="0" y="0" width="${S.w}" height="${S.h}"><image href="${src("scene")}" width="${S.w}" height="${S.h}" filter="url(#chs-lum)"/></mask>
+        <clipPath id="chs-carc"><path d="${S.car}"/></clipPath>
+        <linearGradient id="chs-bandg" class="chs-bandg"><stop offset="0" stop-opacity="0"/><stop offset=".5" stop-opacity=".9"/><stop offset="1" stop-opacity="0"/></linearGradient></defs>
+        <g class="chs-sw" clip-path="url(#chs-carc)" mask="url(#chs-carm)"><rect class="chs-band" x="-260" y="150" width="260" height="600" fill="url(#chs-bandg)"/></g>
+        <g class="chs-cab">${cab("chs-br")}${cab("chs-brc")}${cab("chs-c chs-c1")}${cab("chs-c chs-c2")}${cab("chs-c chs-c3")}${cab("chs-c chs-c4")}</g>
+        <g class="chs-led"><path class="chs-ledbg" d="${S.led}"/><g class="chs-ledl"><path class="chs-ledh" d="${S.led}"/><path class="chs-ledc" d="${S.led}"/></g></g></svg></div>`;
   }
   /* The hero photos load only when needed (not in Car View) */
   _loadPhotos() {
@@ -1716,7 +1787,7 @@ class DeepalS05Card extends HTMLElement {
     const imgs = Object.keys(HERO_FILES).map((k) => `<img data-k="${k}" data-i="0" data-src="${esc(this._heroSrc(k, 0))}"${lazyPhotos ? "" : ` src="${esc(this._heroSrc(k, 0))}"`} alt="" decoding="async">`).join("");
     this.shadowRoot.innerHTML = `
       <style>${CSS}</style>
-      <ha-card data-pad="${esc(c.card_padding || "normal")}" data-ppad="${esc(c.popup_padding || "normal")}">
+      <ha-card data-pad="${esc(spacingChoice(c.card_padding))}" data-ppad="${esc(spacingChoice(c.popup_padding))}">
         <div class="hero" id="hero">
           <div class="shade-left"></div><div class="shade-top"></div><div class="shade-bot"></div>
           <div class="hero-top"><div><div class="title" id="ttl"><span id="nm">${esc(c.name || "Deepal S05")}</span><span class="plate" id="plate"></span></div><div class="total" id="total" role="button" tabindex="0"></div></div>
@@ -1730,7 +1801,7 @@ class DeepalS05Card extends HTMLElement {
           <div class="fx fx-handles"><div class="halo"></div><div class="core"></div></div>
           <div class="fxs"><svg viewBox="0 0 500 278" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path class="cb" d="${CHG_D}"/><path class="cf" d="${CHG_D}"/>
             <g class="pt" transform="translate(${CHG_PORT[0]} ${CHG_PORT[1]})"><circle class="pg" r="7"/><circle class="pr" r="5"/><circle class="pr r2" r="5"/></g></svg><img class="sweep" alt="" src=""></div>
-            <div class="chgbox" id="chgbox" hidden></div><i class="chgline" id="chgline" hidden></i>
+            <div class="chgbox" id="chgbox" hidden></div>
           </div>
           <div class="hmap" id="hmap" hidden>
             <div class="hmap-map" data-loc-map></div><div class="hmap-veil" aria-hidden="true"></div>
@@ -1764,7 +1835,7 @@ class DeepalS05Card extends HTMLElement {
     this._skyP = undefined;
     this._el = { card: sr.querySelector("ha-card"), hero: g("hero"), sky: g("sky"), cv: g("cv"), cvi: g("cvi"), cvt: g("cvt"), vtg: g("vtg"), cva: g("cva"), cvb: g("cvb"), sweep: sr.querySelector(".sweep"), imgs: [...sr.querySelectorAll(".stage img")], plate: g("plate"),
       toast: g("toast"), hmap: g("hmap"), locbtn: g("locbtn"), nm: g("nm"), status: g("status"), tells: g("tells"), rfs: g("rfs"), nfbell: g("nfbell"), dgb: g("dgb"), total: g("total"), stats: g("stats"), veh: g("veh"), vtabs: g("vtabs"), vgi: g("vgi"), vgc: g("vgc"), vgs: g("vgs"), viso: g("viso"), vclim: g("vclim"), dov: g("dov"), vseats: g("vseats"), pk: g("pk"), pkp: g("pkp"), pkv: g("pkv"), pkr: g("pkr"), pktk: g("pktk"), vmiss: g("vmiss"), vextra: g("vextra"),
-      vsheet: g("vsheet"), vtctl: g("vtctl"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), chgline: g("chgline"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
+      vsheet: g("vsheet"), vtctl: g("vtctl"), dash: g("dash"), info: g("info"), diag: g("diag"), charge: g("charge"), chgbox: g("chgbox"), actions: g("actions"), foot: g("foot"), sheet: g("sheet"), box: g("box") };
     /* These parts are redrawn on every render. Writing the same markup again only restarts animations and forces layout, so an identical write is skipped. */
     { const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
       for (const n of [this._el.actions, this._el.info, this._el.status, this._el.total, this._el.vtg]) if (n) Object.defineProperty(n, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { if (this._h === v) return; this._h = v; d.set.call(this, v); } }); }
@@ -1791,10 +1862,11 @@ class DeepalS05Card extends HTMLElement {
     this._el.vbox = g("vbox");
     this._el.vbox.addEventListener("click", (e) => { if (e.target.closest("[data-vclose]")) { this._view = null; this._force(); } else if (e.target.closest("[data-precondition]")) { e.stopPropagation(); this._pcSheet = true; this._force(); } else { const q = e.target.closest("[data-pq-t],[data-pq-d],[data-pq-go],[data-pq-back]"); if (q) return this._climate.quickTap(q); } });
     this._swipe(this._el.vbox, this._el.vsheet); this._swipe(this._el.box, this._el.sheet);
-    this._noChain(this._el.vsheet); this._noChain(this._el.sheet);
+    UI.noChain(this._el.vsheet); UI.noChain(this._el.sheet);
     this._climate.wheelInit(); this._bindPress();
     this._el.rfs.addEventListener("click", () => this._onAction("refresh"));
-    this._el.vtg.addEventListener("click", (e) => { e.stopPropagation(); this._toggleView(); });
+    /* With the Hero Map open, choosing a vehicle view leaves the map, so the change is never hidden behind it. */
+    this._el.vtg.addEventListener("click", (e) => { e.stopPropagation(); this._heroMap = false; this._toggleView(); });
     /* Hero Map: a read-only view switch. It never sends a vehicle command. */
     this._el.locbtn.addEventListener("click", (e) => { e.stopPropagation(); if (this._el.locbtn.hidden) return; this._heroMap = !this._heroMap; this._force(); });
     this._el.stats.addEventListener("click", (e) => {
@@ -1826,7 +1898,7 @@ class DeepalS05Card extends HTMLElement {
     this._el.tells.addEventListener("click", (e) => { if (e.target.closest("[data-diag-open]")) { this._diagSheet = true; this._force(); } });
     this._el.foot.addEventListener("click", () => { if (this._c.show_customize === false) return; this._openDashboard(); });
     this._el.sheet.addEventListener("click", (e) => {
-      if (e.target === this._el.sheet) { if (this._el.sheet._scrimDown) this._closeSheet(); return; }
+      if (e.target === this._el.sheet) { if (this._el.sheet._scrimDown) this._closeTop(); return; }
       const pl = e.target.closest("[data-plan-sw],[data-plan-save]"); if (pl) return this._planAct(pl);
       const lk = e.target.closest("[data-lk]");
       if (lk) return this._lockPick(lk.dataset.lk);
@@ -1839,7 +1911,8 @@ class DeepalS05Card extends HTMLElement {
       if (!t) return;
       if (t.dataset.sheet === "yes") {
         const cf = this._confirm, a = this._actions().find((x) => x.id === cf?.id);
-        this._closeSheet(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
+        if (!cf || cf.expired) return;
+        this._closeTop(); if (cf && cf.limit) return this._clResume(); if (cf && cf.temp !== undefined) return this._applyTemp(cf.temp);
         if(cf?.customAction){
           const tg=cf.customAction.entity||cf.customAction.target?.entity_id||cf.entity,eo=tg&&this._eobj(tg);
           if(tg&&(!eo||eo.state==="unavailable"))return this._toast(T("Unavailable"),"error"); /* re-checked at the moment of execution */
@@ -1847,15 +1920,19 @@ class DeepalS05Card extends HTMLElement {
         }
         if (a) this._run(a); return;
       }
-      this._closeSheet();
+      this._closeTop();
     });
     this._el.box.addEventListener("input", (e) => { if (this._numSheet && e.target.matches?.("[data-num-range]")) this._numDraft(Number(e.target.value)); });
     this._built = true;
   }
 
   /* ───── render ───── */
-  /* Next Service: the result calculated by the backend, delivered with the card configuration (bridge: _compMaintenance). The preview shows an example. */
-  _maintenance() { return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null; }
+  /* Next Service: the result calculated by the backend, delivered with the card configuration (bridge: _compMaintenance). The preview shows an example;
+     its "Service overdue" demo shows the same example three days and 150 km past due. */
+  _maintenance() {
+    if (this._isCompanionPreview && this._previewMode === "service-due") return { status: "overdue", item: "general_service", name: "Annual service", remaining_km: -150, remaining_days: -3, due_date: haDayIso(Date.now() - 3 * 864e5, this._hass), due_km: 19850, attention: 1, counts: {}, items: [] };
+    return this._isCompanionPreview ? { status: "ok", item: "general_service", name: "Annual service", remaining_km: 11550, remaining_days: 200, due_date: "2027-06-20", due_km: 31550, attention: 0, counts: {}, items: [] } : this._compMaintenance || null;
+  }
   /* A maintenance date is a calendar day, not an instant: it keeps its day in every time zone and follows the Home Assistant date format. */
   _fmtDate(iso) { return haDateOnly(iso, this._hass); }
   _fmtNum(n, d = 0) { return haNumber(this._hass, n, d, 0); }
@@ -1878,7 +1955,8 @@ class DeepalS05Card extends HTMLElement {
     }
     if (alarm && veh) { tone = "var(--ds-bad)"; note = "alarm"; }
     const unit = c.tire_unit;
-    const txt = bar === null ? "--" : unit === "kPa" ? `${Math.round(bar * 100)}` : unit === "psi" ? `${(bar / 0.0689476).toFixed(1)}` : bar.toFixed(2);
+    const num = (v, d, min = d) => haNumber(this._hass, v, d, min) || v.toFixed(d);
+    const txt = bar === null ? "--" : unit === "kPa" ? (haNumber(this._hass, Math.round(bar * 100), 0, 0) || `${Math.round(bar * 100)}`) : unit === "psi" ? num(bar / 0.0689476, 1) : num(bar, 2);
     return { txt: `${txt}${bar === null ? "" : " " + unit}`, tone, note, stale, alarm: alarm && veh, name: t.name, bar };
   }
 
@@ -2079,7 +2157,7 @@ class DeepalS05Card extends HTMLElement {
     const lvl = (p, t1, t2, t3, top = LC.g) => (p === null ? "148,163,184" : p < t1 ? LC.r : p < t2 ? LC.o : p < t3 ? LC.y : top);
     const evRgb = lvl(bat, Number(c.bat_t1), Number(c.bat_t2), Number(c.bat_t3));
     const fuRgb = lvl(fuelPct, Number(c.fuel_t1), Number(c.fuel_t2), Number(c.fuel_t3));
-    el.card.dataset.pad = c.card_padding || "normal"; el.card.dataset.pfx = ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc"; el.card.dataset.ppad = c.popup_padding || "normal";
+    el.card.dataset.pad = spacingChoice(c.card_padding); el.card.dataset.pfx = ["arc", "pulse", "neon"].includes(c.pending_fx) ? c.pending_fx : "arc"; el.card.dataset.ppad = spacingChoice(c.popup_padding);
     el.card.style.setProperty("--ds-ev", evRgb); el.card.style.setProperty("--ds-fu", fuRgb);
     const num = (n) => (n === null ? "--" : Math.round(n));
     const fu = hasFuel(this._hass, c);
@@ -2095,7 +2173,7 @@ class DeepalS05Card extends HTMLElement {
     /* Energy tile: markup, gauges, charge-limit tick and charging roll in source/companion-energy-tile.js; the card passes its values in. */
     const energyTile = energyTileMarkup({ bat, range, fuel, fuelPct, fu, evRgb, fuRgb, charging: v.charging, leftTxt, remaining: this._s("sensor.remaining_charge_time_h_mm"),
       chargeTarget: c.charge_target, limitOn: this._clCurrent()?.mode === "live", energyUi: c.energy_ui, energySheet: c.energy_sheet, chgRoll: c.chg_roll,
-      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn() });
+      batteryId: this._id("sensor.battery_level"), planButton: this._planBtn(), limitButton: this._charging().limitBtn(), hass: this._hass });
     const statsMarkup = `
       ${c.climate_ui === "circle" ? `<div class="t2 tempc" data-open="climate" data-ent="${esc(this._id("climate.cabin_climate"))}" data-hold="${esc(JSON.stringify({ action: "more-info", entity: this._id("sensor.inside_temperature") }))}" role="button" tabindex="0" aria-label="${esc(T("Climate"))}">
         <div class="tt">${esc(T("Temperature"))}</div>
@@ -2143,10 +2221,10 @@ class DeepalS05Card extends HTMLElement {
     el.diag.innerHTML = ""; el.diag.toggleAttribute("data-empty-diag", true);
 
     /* charging */
-    const showCharge = v.charging || v.plugged, cst = ["text", "line", "big", "beside"].includes(c.charge_style) ? c.charge_style : "line";
-    el.chgbox.className = "chgbox " + cst; el.chgline.className = "chgline s-" + cst;
+    const showCharge = v.charging || v.plugged, cst = chargeStyle(c.charge_style);
+    el.chgbox.className = "chgbox " + cst;
     el.charge.hidden = !showCharge || hidSec.has("charge");
-    el.chgbox.hidden = el.chgline.hidden = !showCharge;
+    el.chgbox.hidden = !showCharge;
     if (showCharge) {
       const left = this._s("sensor.remaining_charge_time_h_mm"), type = this._s("sensor.charging_type");
       const curRaw = this._chargeCurrent(), pre = (curRaw.match(/^(AC|DC)\s/) || [])[1] || "";
@@ -2154,20 +2232,21 @@ class DeepalS05Card extends HTMLElement {
       const known = [cur, rem, typ].filter(Boolean);
       const tgChg = UI.chargeTarget(v.battery, v.charging, left, this._clDemo() && !Number(c.charge_target) ? 80 : c.charge_target);
       const stat = (value, label) => `<div class="cg-stat"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
-      const tgText = tgChg ? (tgChg.reached ? T("Reached") : `${tgChg.goal}%` + (tgChg.eta ? ` · ≈${UI.clock(tgChg.eta)}` : "")) : "";
+      const tgText = tgChg ? (tgChg.reached ? T("Reached") : `${tgChg.goal}%` + (tgChg.eta ? ` · ≈${UI.clock(tgChg.eta, this._hass)}` : "")) : "";
       /* header: what the car is doing and the cost of this charge (filled by the live cost module); below: the figures */
       el.charge.innerHTML = `<div class="cg-head"><span class="cg-state">${ico("bolt")}<b>${esc(T(v.charging?"Charging now":"Charger connected"))}</b>${typ ? `<i>${esc(typ)}</i>` : ""}</span><span class="cg-cost" data-cg-cost></span></div><div class="cg-stats">${stat(cur||"—", T("Current"))}${stat(rem||"—", T("Remaining"))}${tgChg ? stat(tgText, T("Target")) : ""}</div>${this._clRow(tgChg)}`;
-      el.chgbox.hidden = el.chgline.hidden = !known.length; /* if there is no item we show nothing (not "--") */
-      if (cst === "line") el.chgbox.innerHTML = ico("bolt") + known.map((x) => `<span>${esc(x)}</span>`).join("<i>·</i>");
-      else if (cst === "big") { const m = cur && /^(.*?)\s*([A-Za-z]+)$/.exec(cur); el.chgbox.innerHTML = (cur ? `<span class="a">${esc(m ? m[1] : cur)}${m ? `<small>${esc(m[2])}</small>` : ""}</span>` : "") + `<span class="b">${esc([typ, rem].filter(Boolean).join(" · "))}${rem ? ` <em>Remaining</em>` : ""}</span>`; }
-      else el.chgbox.innerHTML = (cur ? `<span class="a">${esc(cur)}</span>` : "") + (rem ? `<span class="b">${esc(rem)} <em>Remaining</em></span>` : "") + (typ ? `<span class="c">${esc(typ)}</span>` : "");
+      const limit = this._clCurrent(), stopped = !!limit && limit.mode === "live" && limit.phase === "stopped";
+      const start = this._planHas() && this._planOn() ? this._planTime("charge_schedule_start") : "", clock = (t) => t ? this._charging().planClock(t) : "";
+      const info = chargeInfo({ charging: v.charging, cur, rem, typ, complete: stopped || (v.battery !== null && Number(v.battery) >= 100), limit: stopped, plan: start ? { start: clock(start), end: clock(this._planTime("charge_schedule_end")), full: this._planFull() } : null });
+      el.chgbox.hidden = !info;
+      if (info) { el.chgbox.className = `chgbox ${cst} t-${info.tone}`; el.chgbox.innerHTML = chargeBoxHtml(cst, info); }
     }
 
     /* sheets */
     if (this._confirm) {
       el.box.className = "box confirm lk";
       const custom=this._confirm.customAction,target=custom?.entity||custom?.target?.entity_id||this._confirm.entity,entity=target&&this._eobj(target);
-      el.box.innerHTML = this._askHtml(this._confirm.key,custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{});
+      this._boxHtml(this._askHtml(this._confirm.key,this._confirm.expired?{expired:true,text:""}:custom?{text:entity?.attributes?.friendly_name||target,sub:T(CUSTOM_TAPS.find(([code])=>code===customTapCode(custom))?.[1]||"Confirm")+" · "+(entity?stateText(entity.state):T("Unavailable")),rgb:"var(--ds-warn)",...(!entity||entity.state==="unavailable"?{yes:'data-sheet="yes" disabled'}:{})}:this._confirm.limit?{text:T("Stopped at {0}%",(this._clInfo&&this._clInfo.target)||80),sub:T("The limit is holding the charger."),rgb:"var(--ds-warn)"}:{}));
       el.sheet.classList.add("show");
     } else if (this._diagSheet) {
       el.box.className = "box wide dg";
@@ -2221,12 +2300,16 @@ class DeepalS05Card extends HTMLElement {
       this._numRender(el.box);
       el.sheet.classList.add("show");
     } else if (this._stSheet) {
-      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; const html = maintenanceSheetHtml(this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtDate: (iso) => this._fmtDate(iso) }); if (el.box.dataset.ms !== html) { el.box.dataset.ms = html; el.box.innerHTML = html; } }
+      if (this._stSheet === "__maintenance") { el.box.className = "box wide ms-sheet"; maintenanceSheetPaint(el.box, this._maintenance(), { fmtNum: (n, d) => this._fmtNum(n, d), fmtLong: (iso) => haDateOnly(iso, this._hass, true) }, (html) => this._boxHtml(html)); }
       else this._stats().render(el.box, this._stSheet); /* sensor statistics: same popup style as the other sheets */
       el.sheet.classList.add("show");
     } else {
       el.sheet.classList.remove("show");
     }
+    const upper = this._topSheet();
+    el.box.setAttribute("role", upper === "_confirm" ? "alertdialog" : "dialog");
+    if (upper === "_confirm" && !this._confirm.expired) el.box.setAttribute("aria-describedby", "askq"); else el.box.removeAttribute("aria-describedby");
+    el.vbox.inert = !!upper; /* only the top window takes focus and keys */
     el.box.setAttribute("aria-label", this._numSheet ? T("Choose value") : this._stSheet ? T("Statistics") : this._confirm ? (CONFIRM_TEXT[this._confirm.key] || ["Confirm"])[0] : this._diagSheet ? "Diagnostics" : this._lockSheet ? "Doors" : this._enSheet ? "Energy" : this._nfSheet ? "Notifications" : this._planSheet ? "Charge plan" : this._locSheet ? T("Vehicle location") : "Deepal Companion");
     this._focusSync();
   }
@@ -2252,99 +2335,19 @@ class DeepalS05Card extends HTMLElement {
     root.addEventListener("pointercancel", () => end(true));
     root.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-ent]")) e.preventDefault(); });
   }
-  /* mobile: the popup closes by dragging down from its top (handle) */
-  /* while a window is open, dragging does not "pass through" to the HA page behind it: only what scrolls inside the window scrolls, and at its ends it does not pass further */
-  _noChain(sheet) {
-    let y0 = 0, x0 = 0, axis = null;
-    /* a wheel on the backdrop must not scroll the dashboard behind it (a modal dialog does not stop scrolling by itself) */
-    sheet.addEventListener("wheel", (e) => {
-      for (const n of e.composedPath()) {
-        if (n === sheet) break;
-        if (!(n instanceof Element)) continue;
-        const oy = getComputedStyle(n).overflowY;
-        if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight + 1) return; /* this part scrolls itself */
-      }
-      if (e.cancelable) e.preventDefault();
-    }, { passive: false });
-    sheet.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; axis = null; }, { passive: true });
-    sheet.addEventListener("touchmove", (e) => {
-      if (!e.cancelable) return;
-      const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
-      /* the direction locks once, after the first ~8px; small accidental movements at the start do not cut the horizontal drag (tab bar) */
-      if (!axis) { if (Math.hypot(dx, dy) < 8) return; axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y"; }
-      const horiz = axis === "x";
-      if (e.composedPath().some((n) => n instanceof Element && n.matches("input[type=range]"))) return; /* dragging a slider must reach the slider */
-      for (const n of e.composedPath()) {
-        if (n === sheet) break;
-        if (!(n instanceof Element)) continue; /* the Settings shadowRoot: we continue to the host, which is what scrolls */
-        if (horiz) { const ox = getComputedStyle(n).overflowX; if ((ox === "auto" || ox === "scroll") && n.scrollWidth > n.clientWidth + 1) return; } /* horizontal scroll (temperature selector) */
-        const oy = getComputedStyle(n).overflowY;
-        if ((oy === "auto" || oy === "scroll") && n.scrollHeight > n.clientHeight + 1) {
-          const top = n.scrollTop <= 0, bot = n.scrollTop + n.clientHeight >= n.scrollHeight - 1;
-          if (!((top && dy > 0) || (bot && dy < 0))) return;
-          break;
-        }
-      }
-      e.preventDefault();
-    }, { passive: false });
-  }
-  /* every popup is a drawer (apple-design): it springs open, follows the finger 1:1 when dragged by its top, resists
-     past the top, and on release projects the flick: it either springs back or closes carrying the finger's speed.
-     Any close (×, background, Esc, swipe) runs the same spring, and the drawer can be grabbed again mid-animation. */
+  /* Every popup is a drawer (UI.drawer in ui/ui-tools.js, shared with the Control Center). The card only says which sheet is
+     shown (class show); this turns that into the shared entrance and exit. Any close (×, background, Esc, swipe) runs the
+     same spring, and the sheet can be grabbed again mid-animation. */
   _swipe(box, sheet) {
-    const mm = (q) => !!(window.matchMedia && window.matchMedia(q).matches);
-    const mobile = () => mm("(max-width: 639px)"), still = () => mm("(prefers-reduced-motion: reduce)");
-    const travel = () => (mobile() ? box.getBoundingClientRect().height || 1 : 40); /* desktop: a short rise with a fade */
-    const paint = (y) => { const t = travel(); sheet.style.setProperty("--dy", `${y}px`); sheet.style.setProperty("--scrim", String(Math.max(0, Math.min(1, 1 - y / t)))); };
-    const sp = UI.spring(paint, () => sheet.isConnected);
-    let open = false, closeTimer = 0, st = null, dragged = false;
-    const finish = () => { clearTimeout(closeTimer); sheet.classList.remove("closing"); sp.set(0); };
+    const d = UI.drawer(sheet, { box: () => box, open: () => sheet.classList.contains("show"), dismiss: () => { this._closeTop(); return !sheet.classList.contains("show"); }, /* still shown: only a question above another sheet went, so the window springs back */
+      phone: "(max-width: 639px)", zone: 84, grip: ".hd,.vtop", close: "[data-close]" });
+    let open = false;
     new MutationObserver(() => {
-      const show = sheet.classList.contains("show");
-      if (show && !open) {
-        open = true; clearTimeout(closeTimer); sheet.classList.remove("closing");
-        if (still()) return sp.set(0);
-        if (!sp.run) sp.set(travel()); /* from below the screen, or from wherever a closing drawer is right now */
-        sp.go(0, { z: 1, r: 0.38 });
-      } else if (!show && open) {
-        open = false; st = null;
-        if (still()) return finish();
-        sheet.classList.add("closing"); /* stays drawn while it slides away */
-        sp.go(travel(), { z: 1, r: 0.3, done: finish });
-        closeTimer = setTimeout(finish, 900); /* a hidden tab pauses animation frames */
-      }
+      const show = sheet.classList.contains("show"); if (show === open) return; open = show;
+      if (show) { sheet.classList.remove("closing"); return d.enter(); }
+      sheet.classList.add("closing"); /* stays drawn while it slides away */
+      d.leave(() => sheet.classList.remove("closing"));
     }).observe(sheet, { attributes: true, attributeFilter: ["class"] });
-    box.addEventListener("pointerdown", (e) => {
-      if (e.button > 0 || !mobile() || !open || e.target.closest("input,select,textarea,a,[role=slider]")) return;
-      const r = box.getBoundingClientRect(); if (e.clientY - r.top > 84 && !e.target.closest(".hd,.vtop")) return;
-      st = { x: e.clientX, y: e.clientY, id: e.pointerId, from: sp.x, lock: false, btn: !!e.target.closest("[data-close]"), x0: e.clientX, y0: e.clientY, s: [[e.clientY, performance.now()]] };
-    });
-    box.addEventListener("pointermove", (e) => {
-      if (!st || e.pointerId !== st.id) return;
-      st.ly = e.clientY; st.lx = e.clientX;
-      if (!st.lock) { /* a horizontal drag (tab bar) stays with the content */
-        const dx = e.clientX - st.x, dy = e.clientY - st.y;
-        if (Math.hypot(dx, dy) < 8) return;
-        if (Math.abs(dy) <= Math.abs(dx)) { st = null; return; }
-        st.lock = true; dragged = true; sp.stop(); st.from = sp.x; st.y = e.clientY; try { box.setPointerCapture(e.pointerId); } catch (_) {}
-      }
-      const now = performance.now(); st.s.push([e.clientY, now]); while (st.s.length > 5 || (st.s.length > 1 && now - st.s[0][1] > 100)) st.s.shift();
-      const y = st.from + e.clientY - st.y;
-      sp.x = y < 0 ? -UI.band(-y, 80) : y; sp.v = 0; paint(sp.x);
-    });
-    const end = (cancel) => {
-      if (!st) return; const s = st; st = null; if (!s.lock) return;
-      /* a tap on × that drifted a few px is still a tap: pointer capture would redirect its click to the drawer and the drag guard would swallow it, so close here */
-      if (s.btn && Math.hypot((s.lx ?? s.x0) - s.x0, (s.ly ?? s.y0) - s.y0) < 24) { dragged = false; sp.go(0, { z: 1, r: 0.3 }); if (sheet.classList.contains("show")) this._closeTop(); return; }
-      setTimeout(() => { dragged = false; }, 0); /* only the click that ends this drag is swallowed */
-      const a = s.s[0], b = s.s[s.s.length - 1], v = b && a && b[1] > a[1] ? ((b[0] - a[0]) / (b[1] - a[1])) * 1000 : 0;
-      if (!cancel && (sp.x + UI.project(v) > travel() * 0.5 || v > 900)) { sp.v = v; return this._closeTop(); } /* the close spring takes over the speed */
-      sp.go(0, { z: v > 300 || sp.x < 0 ? 0.8 : 1, r: 0.3, v }); /* a little bounce only after a flick */
-    };
-    box.addEventListener("pointerup", () => end(false)); box.addEventListener("pointercancel", () => end(true));
-    box.addEventListener("click", (e) => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true); /* a drag that began on × does not also press it */
-    box.addEventListener("pointerdown", () => { dragged = false; }, true);
-    box.addEventListener("dragstart", (e) => { if (e.target.closest?.(".hd,.vtop")) e.preventDefault(); }); /* a native text drag would cancel the gesture */
   }
   /* Statistics sheet: owned by CompanionStats (source/companion-stats.js). The card keeps only which sheet is open (_stSheet). */
   _stats() {
@@ -2411,7 +2414,7 @@ class DeepalS05Card extends HTMLElement {
   _act(cfg, ent) {
     const id = cfg.entity || ent, readOnly = /^(sensor|binary_sensor|weather|sun|zone|person|device_tracker|event|image|camera|calendar)\./.test(id || "");
     const a = cfg.action === "toggle" && readOnly ? "more-info" : cfg.action || "more-info"; /* these domains cannot be toggled */
-    if(cfg.confirmation&&(a==="toggle"||(["perform-action","call-service"].includes(a)&&/\.(turn_on|turn_off|press)$/.test(cfg.perform_action||cfg.service||"")))){this._confirm={id:"custom",key:"custom",customAction:{...cfg,confirmation:false},entity:ent};clearTimeout(this._confirmTimer);this._confirmTimer=setTimeout(()=>{this._confirm=null;this._force();},8000);return this._force();}
+    if(cfg.confirmation&&(a==="toggle"||(["perform-action","call-service"].includes(a)&&/\.(turn_on|turn_off|press)$/.test(cfg.perform_action||cfg.service||"")))){return this._ask({id:"custom",key:"custom",customAction:{...cfg,confirmation:false},entity:ent});}
     if (a === "choose-value" && NUMBER_ID.test(id || "")) { this._noClickUntil = Date.now() + 500; this._numSheet = { id, values: Array.isArray(cfg.values) ? cfg.values.map(Number).filter(Number.isFinite) : [], draft: null }; return this._force(); } /* opening only: nothing is sent until a value is pressed */
     if (a === "more-info" || a === "choose-value") { if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: id } })); return; }
     if (a === "toggle") return this._hass.callService("homeassistant", "toggle", { entity_id: id }).catch((err) => this._failToast(err));

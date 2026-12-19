@@ -106,7 +106,7 @@
   "Stopped by the schedule.": "Σταμάτησε από το πρόγραμμα.",
   "Recovered after a Home Assistant restart.": "Ανακτήθηκε μετά από επανεκκίνηση του Home Assistant.",
   "Command timed out": "Η εντολή έληξε (χρονικό όριο)",
-  "Charge limit reached · {0}%": "Έφτασε το όριο φόρτισης · {0}%",
+  "Charge target reached · {0}%": "Επιτεύχθηκε ο στόχος φόρτισης · {0}%",
   "Dry run: would stop charging at {0}%": "Δοκιμή: θα σταματούσε τη φόρτιση στο {0}%",
   "Charger released": "Ο φορτιστής ελευθερώθηκε",
   "Charging limit paused": "Το όριο φόρτισης σε παύση",

@@ -35,7 +35,13 @@ class CompanionCharging {
   planLocked() { return (this.deps.obj("switch.charge_schedule") || {}).attributes?.controllable === false; }
   /* The editor is read only for a plan set in the app or car, or for a user without permission to control the plan. */
   planReadOnly() { return this.planLocked() || this.planDenied(); }
-  planVal(on, a, b, full) { return on && a && (full || b) ? (full ? T("From {0}", a) : `${a}–${b}`) : T("Off"); }
+  /* A stored HH:MM plan time in the Home Assistant time format (12/24 h, language); no zone conversion. Inputs keep HH:MM. */
+  planClock(v) {
+    if (!v) return "";
+    try { const h = this.deps.hass?.(), U = window.__DEEPAL_COMPANION_UI; return U?.clock?.(v, h) || U?.format?.(h)?.clock?.(v) || v; }
+    catch (_) { return v; }
+  }
+  planVal(on, a, b, full) { const A = this.planClock(a) || "—", B = this.planClock(b) || "—"; return on && a && (full || b) ? (full ? T("From {0}", A) : `${A}–${B}`) : T("Off"); }
   planTime(k) { const v = String(this.deps.s("time." + k) || "").slice(0, 5); return /^\d\d:\d\d$/.test(v) ? v : ""; } /* "" for unknown: a plan without an end reports none */
   planBtn() {
     if (!this.planHas() || this.deps.config().plan_button === false) return "";
@@ -43,7 +49,7 @@ class CompanionCharging {
     return `<button class="cpb${on ? " on" : ""}" data-plan aria-label="${esc(T("Charge plan"))}" title="${esc(T("Charge plan"))}">${ico("plan")}${on ? '<i class="cpd"></i>' : ""}</button>`;
   }
   /* The charge limit button beside the clock: a round button, the size of the clock, with the limit icon and the selected limit under
-     it (97), or the no-limit icon alone when there is none (Off, or 100 %). It opens the Control Center's own Charge target window
+     it (97 %), or the no-limit icon alone when there is none (Off, or 100 %). It opens the Control Center's own Charge target window
      over the card (card.js loads it), so the card has no second limit editor. The number is accent coloured while the limiter is live. Shown when the Companion backend
      is there (the limit itself runs in the backend), and in the settings preview. */
   limitBtn() {
@@ -52,19 +58,20 @@ class CompanionCharging {
        The settings preview shows the button without a user. */
     if (!this.deps.preview() && h.user && h.user.is_admin === false) return "";
     const demo = this.clDemo();
-    const raw = (window.__DEEPAL_COMPANION_UI?.chargeTargetValue || ((v) => Number(v) || 0))(this.deps.config().charge_target);
+    const cfg = this.deps.config(), policy = cfg.constraints?.charge_target; /* the backend's canonical policy, when this card received it */
+    const raw = (window.__DEEPAL_COMPANION_UI?.chargeTargetValue || ((v) => Number(v) || 0))(cfg.charge_target, policy);
     const t = demo && !raw ? 80 : raw;
     /* 100 % is a valid full target, but it never stops a charge: the button shows the no-limit icon for it,
-       exactly as the charger limit treats it. A legacy 45/77/97 stays visible because it still works. */
-    const set = Number.isFinite(t) && t > 0 && t < 100, legacy = !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(t);
+       exactly as the charger limit treats it. A legacy 45/77/91 stays visible because it still works. */
+    const set = Number.isFinite(t) && t > 0 && t < 100, legacy = !!window.__DEEPAL_COMPANION_UI?.chargeTargetLegacy?.(t, policy);
     const live = (this.clCurrent() || {}).mode === "live";
-    const name = T("Charge limit") + ": " + (set ? t + "%" + (legacy ? " · " + T("Legacy target") : "") : T("Off"));
+    const name = T("Charge target") + ": " + (set ? t + "%" + (legacy ? " · " + T("Legacy target") : "") : T("Off"));
     return `<button class="cpb cpl${set ? " n" : ""}${set && live ? " on" : ""}" data-limit aria-label="${esc(name)}" title="${esc(name)}">${set ? `${ico("limit")}<b class="cpn">${t}</b>` : ico("nolimit")}</button>`;
   }
-  planSub(q) { return q.on ? (q.full ? T("Charging from {0} until full", q.start || "--:--") : T("Charging {0}–{1}", q.start || "--:--", q.end || "--:--")) : T("Off"); }
+  planSub(q) { const A = this.planClock(q.start) || "—", B = this.planClock(q.end) || "—"; return q.on ? (q.full ? T("Charging from {0} until full", A) : T("Charging {0}–{1}", A, B)) : T("Off"); }
   /* Minutes from start to end on the car's clock, across midnight. The policy itself lives in one place:
      PLAN_MIN_MINUTES/PLAN_MAX_MINUTES here, plan_window_error() in the backend (which is authoritative). */
-  planGap(a, b) { const m = (t) => { const [h, n] = String(t).split(":").map(Number); return h * 60 + n; }; return ((m(b) - m(a)) % 1440 + 1440) % 1440; }
+  planGap(a, b) { return (((UI.toMinutes(b) ?? NaN) - (UI.toMinutes(a) ?? NaN)) % 1440 + 1440) % 1440; } /* NaN for a time that is not set: never a gap of 0 */
   /* Save stays off until something differs from what the car has now (switch, start, end or Until full). */
   planChanged(q) { const full = this.planFull(); return q.on !== this.planOn() || q.start !== this.planTime("charge_schedule_start") || !!q.full !== full || (!q.full && q.end !== this.planTime("charge_schedule_end")); }
   planSyncSave() { const sv = this.planEl?.querySelector("[data-plan-save]"); if (sv) sv.disabled = !!this.busy || this.planReadOnly() || !this.planOk(this.draft) || !this.planChanged(this.draft); }
@@ -126,14 +133,14 @@ class CompanionCharging {
     if (gap > PLAN_MAX_MINUTES) return T("The end time must be at most 1435 minutes (23 hours 55 minutes) after the start time.");
     return "";
   }
-  /* The commands for a valid draft: the Deepal schedule service, then the Until full switch when it changes. Shared with the
+  /* The commands for a valid draft: the Deepal schedule service, then the Until full switch for an enabled Until full plan
+     (the service writes an end, so also when the switch was already on). Shared with the
      Control Center's plan editor, so both places send exactly the same thing. */
   async planSend(q) {
     const full = !!q.full, tm = /^\d\d:\d\d$/;
     /* The car service always needs an end time; with "until full" the switch replaces it, so the backend uses the
        stored end or start + 8 h. The card computes that fallback only when there is no Companion backend. */
-    const old = this.planTime("charge_schedule_end"), m = (t) => { const [h, n] = t.split(":").map(Number); return h * 60 + n; };
-    const plus8 = (() => { const v = (m(q.start) + 480) % 1440; return String(Math.floor(v / 60)).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0"); })();
+    const old = this.planTime("charge_schedule_end"), plus8 = UI.fromMinutes((UI.toMinutes(q.start) ?? NaN) + 480);
     const usable = (t) => { const gap = tm.test(t) ? this.planGap(q.start, t) : -1; return gap >= PLAN_MIN_MINUTES && gap <= PLAN_MAX_MINUTES; };
     const fallback = usable(q.end) ? q.end : (usable(old) ? old : plus8);
     const change = this.planFullHas() && full !== this.planFull(), open = this.planEndless(q);
@@ -146,9 +153,9 @@ class CompanionCharging {
     }
     /* The backend checks the user's permission on the plan entities, validates the window and owns the end fallback,
        then sends the same two commands. Without the Companion backend the card sends them itself. */
-    if (h.companionRequest) { await h.companionRequest("plan_set", { start_time: q.start, end_time: full || !q.end ? "" : q.end, enabled: !!q.on, ...(change ? { until_full: full } : {}) }); return; }
+    if (h.companionRequest) { await h.companionRequest("plan_set", { start_time: q.start, end_time: full || !q.end ? "" : q.end, enabled: !!q.on, ...(full || change ? { until_full: full } : {}) }); return; }
     await h.callService("deepal", "set_charge_schedule", { start_time: q.start, end_time: fallback, enabled: !!q.on });
-    if (change) await h.callService("switch", full ? "turn_on" : "turn_off", { entity_id: this.deps.id("switch.charge_schedule_to_full") });
+    if (full && q.on && this.planFullHas()) await h.callService("switch", "turn_on", { entity_id: this.deps.id("switch.charge_schedule_to_full") });
   }
   /* Charger limit status for the charging block: asked now and then while the car is plugged in (the limit itself runs in the backend). */
   clFetch(force) {
@@ -174,7 +181,7 @@ class CompanionCharging {
   clRow(tg) {
     const i = this.clCurrent(); if (!i || i.mode === "off" || i.phase === "off") return "";
     const admin = !(this.deps.hass() && this.deps.hass().user && this.deps.hass().user.is_admin === false), g = i.target, num = this.clNum(i), tail = num ? ` · ${num}` : "";
-    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
+    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta, this.deps.hass())}` : "";
     const rows = { waiting: [T("Limit {0}%", g) + eta + tail, "ok"], stopped: [T("Stopped at {0}%", g) + tail, "ok"], paused: [T("Limit paused until you plug in again"), "warn"], would_stop: [T("Dry run: would have stopped at {0}%", g), "info"], failed: [T("Could not stop the charger"), "bad"], unavailable: [T("Charger not available"), "warn"], no_target: [T(i.target_full || g >= 100 ? "Target is 100%, nothing to stop" : "No charging target set"), "warn"] };
     const r = rows[i.phase]; if (!r) return "";
     const btn = admin && i.phase === "stopped" ? `<button class="cg-lbtn" data-cl-resume>${esc(T("Charge anyway"))}</button>` : "";
@@ -185,7 +192,7 @@ class CompanionCharging {
     const i = this.clCurrent();
     if (!i || i.mode === "off" || i.phase === "off") return "";
     const g = i.target, tg = UI.chargeTarget(v.battery, v.charging, this.deps.s("sensor.remaining_charge_time_h_mm"), g), num = this.clNum(i);
-    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta)}` : "";
+    const eta = tg && tg.eta && !tg.reached ? ` · ≈${UI.clock(tg.eta, this.deps.hass())}` : "";
     const vals = { waiting: `${g}%${eta}`, stopped: T("Stopped"), paused: T("Paused"), would_stop: T("Dry run"), failed: T("Failed"), unavailable: T("Unavailable"), no_target: T(i.target_full || g >= 100 ? "Target 100%" : "No target") };
     const val = vals[i.phase]; if (val === undefined) return "";
     return `<div class="tile" data-cl-tile="${esc(i.phase)}" role="button" tabindex="0" title="${esc(T("Charger limit"))}">${ico("bolt")}<div><div class="v">${esc(val)}${num ? `<small>${esc(num)}</small>` : ""}</div><div class="l">${esc(T("Charger limit"))}</div></div></div>`;

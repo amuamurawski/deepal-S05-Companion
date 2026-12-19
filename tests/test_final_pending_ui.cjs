@@ -102,6 +102,10 @@ module.exports = async page => {
   /* ---- STEP 02 Quiet hours ---- */
   const setTime = (key, value) => ev(`(()=>{const n=${q(`[data-ac-field=${key}]`)};n.value=${JSON.stringify(value)};n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   const range = () => ev(`${q('[data-qh-range]')}.textContent.replace(/\\u00a0/g,' ')`);
+  const quietRange = async (from, to, duration) => {
+    const shown = await page.evaluate(([a, b]) => { const f = window.__DEEPAL_COMPANION_UI.format(window.testHass); return f.clock(a) + ' – ' + f.clock(b); }, [from, to]);
+    return duration ? shown + ' (' + duration + ')' : shown;
+  };
   const bars = () => ev(`(${R}).querySelectorAll('.qh .qbar i').length`);
   await nav.open(page, 'quiet'); await page.waitForTimeout(250);
   const geo = await ev(`(()=>{const R=${R},t=[...R.querySelectorAll('.qh-t')].map(n=>n.getBoundingClientRect()),seg=[...R.querySelectorAll('.qh-seg button')].map(n=>n.getBoundingClientRect()),inp=[...R.querySelectorAll('.qh-t input')].map(n=>[n.scrollWidth,n.clientWidth]);return {t:t.map(b=>[b.left,b.right,b.width,b.height]),seg:seg.map(b=>b.width),inp,icons:[...R.querySelectorAll('.qh-t ha-icon')].map(n=>n.getAttribute('icon'))};})()`);
@@ -110,10 +114,10 @@ module.exports = async page => {
   assert.equal(geo.seg.length, 2); assert.ok(Math.abs(geo.seg[0] - geo.seg[1]) <= 1, 'Silent and No notification are equal width ' + JSON.stringify(geo.seg));
   assert.deepEqual(geo.icons, ['mdi:weather-night', 'mdi:weather-sunny'], 'moon for From, sun for To');
   await setTime('from', '22:00'); await setTime('to', '07:00');
-  assert.equal(await range(), '22:00 – 07:00 (9 hours)', 'overnight 22:00-07:00 is 9 hours'); assert.equal(await bars(), 2, 'the timeline shows the overnight interval as two bars');
-  await setTime('from', '09:00'); await setTime('to', '17:30'); assert.equal(await range(), '09:00 – 17:30 (8 h 30 min)', 'same-day span'); assert.equal(await bars(), 1);
-  await setTime('from', '06:00'); await setTime('to', '07:00'); assert.equal(await range(), '06:00 – 07:00 (1 hour)', 'singular hour');
-  await setTime('from', '10:00'); await setTime('to', '10:00'); assert.equal(await range(), '10:00 – 10:00', 'equal times: no duration'); assert.equal(await bars(), 0, 'equal times: no interval (the backend never treats equal times as quiet)');
+  assert.equal(await range(), await quietRange('22:00', '07:00', '9 hours'), 'overnight 22:00-07:00 is 9 hours in the Home Assistant time format'); assert.equal(await bars(), 2, 'the timeline shows the overnight interval as two bars');
+  await setTime('from', '09:00'); await setTime('to', '17:30'); assert.equal(await range(), await quietRange('09:00', '17:30', '8 h 30 min'), 'same-day span'); assert.equal(await bars(), 1);
+  await setTime('from', '06:00'); await setTime('to', '07:00'); assert.equal(await range(), await quietRange('06:00', '07:00', '1 hour'), 'singular hour');
+  await setTime('from', '10:00'); await setTime('to', '10:00'); assert.equal(await range(), await quietRange('10:00', '10:00'), 'equal times: no duration'); assert.equal(await bars(), 0, 'equal times: no interval (the backend never treats equal times as quiet)');
   assert.match(await ev(`${q('.qh-text')}.textContent`), /never apply/, 'the equal-times case is explained');
   await setTime('from', ''); assert.equal(await range(), '—', 'an invalid time shows a dash');
   const before = (await writes()).length; await ev(`${q('[data-ac="draft-save"]')}.click()`); await page.waitForTimeout(250);
@@ -122,7 +126,7 @@ module.exports = async page => {
   assert.ok(await ev(`${qa('.qh-t input').replace(/^\[\.\.\./, '[...')}.every(n => n.disabled)`), 'switched off: the times are disabled'); assert.ok(await ev(`!!${q('.qh-sum[data-off]')}`), 'switched off: the summary is dimmed');
   await ev(`${q('[data-ac-toggle="draft:on"]')}.click()`); await page.waitForTimeout(100);
   await setTime('from', '23:15'); await setTime('to', '06:45'); await ev(`${q('[data-ac-set=mode][data-v=skip]')}.click()`); await page.waitForTimeout(100);
-  assert.equal(await range(), '23:15 – 06:45 (7 h 30 min)');
+  assert.equal(await range(), await quietRange('23:15', '06:45', '7 h 30 min'));
   await page.evaluate(() => { window.calls.length = 0; });
   await ev(`${q('[data-ac="draft-save"]')}.click()`);
   await page.waitForFunction(() => window.calls.some(c => c.op === 'notifications_set'));
@@ -171,7 +175,7 @@ module.exports = async page => {
   const labels = area => ev(`${qa(`[data-hz-area=${area}] .hz-r dt`)}.map(n => n.textContent.trim())`);
   for (const l of ['Notifications', 'Phones', 'Rules', 'Accepted by Home Assistant', 'Failed sends']) assert.ok((await labels('notify')).includes(l), 'Notifications report row: ' + l);
   assert.match(await ev(`${q('[data-hz-area=notify]')}.textContent`), /accepted the alert; it does not confirm that the phone received it/, 'accepted by Home Assistant is not delivery');
-  for (const l of ['Charger availability', 'Configured limit', 'Charger', 'Stop control availability', 'Holding the charger', 'Stop test']) assert.ok((await labels('charger')).includes(l), 'Charging report row: ' + l);
+  for (const l of ['Charger availability', 'Configured target', 'Charger', 'Stop control availability', 'Holding the charger', 'Stop test']) assert.ok((await labels('charger')).includes(l), 'Charging report row: ' + l);
   assert.ok(await ev(`!!${q('[data-hz-area=charger] details.hz-tech')}`), 'technical info is grouped under Technical details');
   const climate = await ev(`(()=>{const r=${q('[data-hz-area=climate] .hz-embed')}.shadowRoot,t=r.textContent;return {t,tech:!!r.querySelector('details.fl-tech'),techOpen:r.querySelector('details.fl-tech').open,tl:r.querySelectorAll('.fl-tl li').length};})()`);
   for (const w of ['Climate operations', 'Last vehicle report', 'Last confirmed state', 'Last successful START', 'Last successful STOP', 'Last failure', 'Session history', 'Operation ID', 'Session ID', 'Tries last time']) assert.ok(climate.t.includes(w), 'Climate report shows ' + w);
@@ -181,7 +185,7 @@ module.exports = async page => {
     for(const a of ['notify','climate']){const e=${q('[data-hz-area=NAME] .hz-embed').replace('NAME', "'+a+'")};}
     return out;})()`).catch(() => null);
   const embeds = await ev(`(()=>{const res={};for(const a of ['notify','climate']){const e=(${R}).querySelector('[data-hz-area='+a+'] .hz-embed'),cs=getComputedStyle(e);res[a]={host:getComputedStyle(e).backgroundColor};}
-    const act=(${R}).querySelector('[data-hz-area=notify] .hz-embed').shadowRoot.querySelector('.activity-alert');
+    const act=(${R}).querySelector('[data-hz-area=notify] .hz-embed').shadowRoot.querySelector('.activity-alert'),hist=(${R}).querySelector('[data-hz-area=notify] .hz-embed').shadowRoot.querySelector('.design-history');res.tones=['bad','warn','info'].map(n=>getComputedStyle(hist).getPropertyValue('--design-'+n).trim());
     res.alert=act?{bg:getComputedStyle(act).backgroundColor,radius:getComputedStyle(act).borderRadius,left:getComputedStyle(act).borderLeftWidth,top:getComputedStyle(act).borderTopWidth}:null;
     const fl=(${R}).querySelector('[data-hz-area=climate] .hz-embed').shadowRoot.querySelector('section.fl');res.fl={bg:getComputedStyle(fl).backgroundColor,border:getComputedStyle(fl).borderTopWidth,radius:getComputedStyle(fl).borderRadius};
     res.cards=(${R}).querySelectorAll('.hz-area-body .ed-card, .hz-area-body .cp-block, .hz-area-body .hz-kv > div:not(.hz-r)').length;
@@ -190,6 +194,7 @@ module.exports = async page => {
   assert.ok(clear(embeds.notify.host) && clear(embeds.climate.host), 'the embedded reports have no dark surface: ' + JSON.stringify(embeds));
   if (embeds.alert) assert.ok(clear(embeds.alert.bg) && embeds.alert.radius === '0px' && embeds.alert.left === '0px', 'activity entries are flat rows: ' + JSON.stringify(embeds.alert));
   assert.ok(clear(embeds.fl.bg) && embeds.fl.border === '0px' && embeds.fl.radius === '0px', 'the Climate report is flat: ' + JSON.stringify(embeds.fl));
+  assert.ok(embeds.tones.every(v => /^\d+ \d+ \d+$/.test(v)), 'the activity icons have their status tones: ' + JSON.stringify(embeds.tones));
   assert.equal(embeds.cards, 0, 'no nested cards inside an area report'); assert.ok(clear(embeds.row.bg) && embeds.row.radius === '0px', 'label/value rows are flat');
   await shot('health-areas-final');
   await nav.close(page);

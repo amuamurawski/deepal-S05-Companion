@@ -190,7 +190,22 @@ def calendar_days(start_ms, end_ms, zone):
     return out
 
 
-def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, currency, has_fuel):
+def odometer_distance(readings, start, end):
+    """Kilometres driven between two moments (seconds): the last known odometer reading at the end minus the one at the
+    start, or the first reading of the period when nothing is known before it. None with fewer than two readings or when the
+    odometer runs backwards; 0 is a real answer (the car did not move). `readings` are (seconds, kilometres)."""
+    known = sorted((t, km) for t, km in readings if _finite(t) and _finite(km) and t <= end)
+    if len(known) < 2:
+        return None
+    first = next((km for t, km in reversed(known) if t <= start), known[0][1])
+    distance = known[-1][1] - first
+    return round(distance, 3) if distance >= 0 else None
+
+
+MIN_COST_KM = 1  # a cost per km needs at least one driven kilometre
+
+
+def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, currency, has_fuel, distance_km=None):
     """The recorded expenses of one period, in one place: electricity (from the priced charges), fuel (from the recorded
     refuellings, a plug-in hybrid only) and their total. The frontend only formats and draws this.
 
@@ -198,6 +213,8 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
     counted as zero; litres and kWh are never added; two currencies are never added; a deleted or dismissed refuelling is not
     counted; days are Home Assistant calendar days. period and chart_rows come from the charging dashboard of the same window,
     fuel_rows are the refuelling rows (time in ms). Returns electricity, fuel (None without fuel), total and the daily list.
+    distance_km is the odometer distance of the period, when it was asked for: total.cost_per_km is the total divided by it,
+    and stays None while the total is unknown, incomplete or in two currencies, or the car drove less than MIN_COST_KM.
     """
     from .refuel import summarise
     period = period if isinstance(period, dict) else {}
@@ -265,5 +282,6 @@ def expense_summary(period, chart_rows, fuel_rows, start_ms, end_ms, zone, curre
         item["elec"], item["fuel"] = round(item["elec"], 4), round(item["fuel"], 4)
     return {"currency": currency, "electricity": electricity, "fuel": fuel,
             "total": {"amount": amount, "unknown": unknown, "complete": not unknown and not mixed, "state": state, "mixed": mixed,
-                      "currency": None if mixed else currency},
+                      "currency": None if mixed else currency, "distance_km": distance_km,
+                      "cost_per_km": amount / distance_km if state in ("priced", "free") and _finite(distance_km) and distance_km >= MIN_COST_KM else None},
             "days": ordered}

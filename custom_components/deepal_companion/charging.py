@@ -70,6 +70,13 @@ class ChargingEngine:
             if charging is not None and state.get("unknown_since") is not None and now - state["unknown_since"] >= GAP:
                 session["gap"] = True  # the car answers again, but it was missing for longer than the normal reading gap
             if level is not None:
+                held_since = state.get("hold_since")
+                if held_since is not None and now - held_since >= GAP and session["to"] is not None and level > session["to"]:
+                    # The battery rose while the car said the charge was only paused: it charged while the car was silent
+                    # (its last values were simply carried forward). Keep the level gained, mark the discontinuity and end
+                    # the session at the first reading that shows it; the time in between stays unverified, never invented.
+                    session["gap"] = True
+                    session["e"] = max(session["s"], now * 1000)
                 if session["from"] is None:
                     session["from"] = level
                 top = session["to"] if session["to"] is not None else level

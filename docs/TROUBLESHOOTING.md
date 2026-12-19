@@ -21,6 +21,14 @@
 2. Fully reload the browser or reopen the Companion App.
 3. Reopen the page and choose **Try again**, if shown. If the page does not load, it shows an error with **Try again** after 45 seconds.
 
+## Settings are missing after an update
+
+After an update, an already open page can keep running the older Companion files until it is reloaded, and the old settings editor then lacks newer groups such as **Vehicle location**. Companion registers its files under an address that carries the version and revision, and on every start it updates its own dashboard resource to that address, so a normal reload loads the new files.
+
+1. Reload the browser page (Ctrl+F5, or Cmd+Shift+R on a Mac). In the Home Assistant app use **Settings → Companion app → Debugging → Reset frontend cache**.
+2. If the group is still missing, open **Settings → Dashboards → the three-dot menu → Resources**. Keep one `/deepal_companion/frontend/loader.js`; remove old or duplicate Deepal Companion entries, such as a second card from an earlier install. Companion updates its own entry but never deletes a resource.
+3. Restart Home Assistant if you copied files by hand, and copy every `.gz` file together with its `.js` file.
+
 ## Card settings do not match Companion
 
 1. Edit the dashboard card.
@@ -140,6 +148,42 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 2. Alerts you saved earlier keep the language they had when saved. Re-save or reset the alert to use the new language.
 3. Titles and messages you wrote yourself are sent exactly as typed.
 4. Times use the Home Assistant time zone. Restart Home Assistant after an update, because the notification code runs in the backend.
+
+## An Intelligent Climate schedule was skipped
+
+A skipped schedule is normal in these cases, and the preconditioning activity says which:
+
+1. **The cabin was comfortable.** Between **Heat below** and **Cool above** (including both values) nothing is needed. Companion compares the cabin temperature, not the outside temperature.
+2. **No recent temperature arrived.** The car was asleep and sent no newer report within 45 seconds (**temperature not current**).
+3. **The climate was already on, another session was running, or battery protection blocked the start.**
+
+A skipped schedule is not run later. To warm or cool the car anyway, press Start on the card. Nothing needs to be reset.
+
+## The Charge plan on the card differs from the car
+
+The card shows the plan that Companion last read from Deepal Alternative. Open **Health** to see whether the car agrees. A plan set in the Deepal app or on the car (S05 plug-in hybrid) cannot be changed from Companion: turn it off there first. **Until full** needs only a start time. Companion cannot control what the car or the Deepal service does with a plan that is no longer active.
+
+## Vehicle data is old, missing or unavailable
+
+1. Open **Settings → Devices & services** and check that the **Deepal Alternative** entries are loaded. Readings and controls come from them; Companion cannot create data they do not provide.
+2. The car sleeps and often reports every few minutes at most, so a reading can be 30 to 60 minutes old. Use the card's refresh button once, rather than repeating commands.
+3. If Deepal Alternative shows the entities as unavailable, the problem is in its connection to the car's cloud; fix it there (see its own documentation). Companion shows the connection badge as **Offline** or **No data** in that case.
+
+## A charger shows unavailable
+
+The charger's control and its power sensor are separate entities, so one can be unavailable while the other still reports a value such as 0 kW. Check the charger's own integration. The Charger limit acts only when the control is available.
+
+## A charge or day is missing from the history
+
+The history combines Home Assistant's recorder with Companion's own archive. A charge that took place while Home Assistant or the car was not reporting can show as one session with a **data gap**, or be missing. Check **Settings → Data management** for the archive status and make sure the period you selected covers the day. Deleted charges stay for 30 days under **Data management → Deleted charges**.
+
+## The vehicle location is missing
+
+Check that **Enable Vehicle location** is on and that a tracker is chosen in **Card & appearance → Layout → Vehicle location**, then see [Vehicle location](VEHICLE_LOCATION.md). With no position the map shows the car at Home with a red mark.
+
+## Home Assistant shows two update entries, and one is unavailable
+
+Home Assistant can keep an older update entry of the same repository, for example after it was renamed or added again in Marketplace or HACS. The entry that belongs to the current repository shows the installed and the latest version and works normally. An older one that stays **unavailable** is a leftover; it does not affect updates and you can remove it in **Settings → Devices & services → Entities**.
 
 ## Before reporting an issue
 

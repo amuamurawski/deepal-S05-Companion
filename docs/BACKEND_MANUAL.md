@@ -50,7 +50,7 @@ These live in a card profile under **Vehicle** and **Advanced**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Charging target** | Off | Off, or 50–100 % in steps of 5. The card shows it. With the Charger limit on, the backend stops the charger at this level. 100 % means full and never stops early. It never changes the car's own limit. |
+| **Charging target** | Off | Off, or 50–100 % (steps of 5 up to 95, then steps of 1). The card shows it. With the Charger limit on, the backend stops the charger at this level. 100 % means full and never stops early. It never changes the car's own limit. |
 | **Charger limit** | Off | The backend watches the battery and stops the charge at the target. It needs the charger switch entity. **Resume** lets the car charge normally again. |
 | **Charging on the card** | Hidden | The **Charging (when plugged in)** section. Turn it on in **Sections** to show the charging block while the car is plugged in. |
 | **Energy tile** | Ring | The look of the battery tile: ring, gauge or liquid. |

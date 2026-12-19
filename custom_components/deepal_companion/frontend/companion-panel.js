@@ -1,6 +1,6 @@
-import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.1.2&rev=20261213-02';
-import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.1.2&rev=20261213-02';
-import "/deepal_companion/frontend/companion-card.js?v=2.1.2&rev=20261213-02";
+import {bindProfileField,syncProfileDesign} from './profile-field.js?v=2.1.3&rev=20261219-02';
+import {costFrame,costCardContent,applyCostDesign,updateCostHeader,renderSessionList,energyChartMarkup,bindEnergyChartZoom} from './companion-cost-design.js?v=2.1.3&rev=20261219-02';
+import "/deepal_companion/frontend/companion-card.js?v=2.1.3&rev=20261219-02";
 
 const PRECOND_SVG='<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path style="fill:currentColor;stroke:none" transform="translate(1 3.273) scale(0.03051)" fill-rule="evenodd" d="M46 548 L46 557 L48 562 L51 566 L61 571 L618 571 L627 567 L631 562 L633 557 L633 548 L630 542 L625 537 L617 534 L292 534 L291 535 L280 535 L279 534 L62 534 L54 537 L48 543 Z M506 0 L498 4 L492 12 L491 17 L491 65 L490 66 L470 55 L453 43 L442 39 L430 42 L425 47 L422 54 L423 65 L429 73 L478 104 L483 106 L491 112 L491 140 L492 141 L492 151 L491 152 L491 214 L489 215 L479 210 L474 206 L457 197 L389 156 L380 155 L371 159 L365 167 L364 177 L366 183 L372 190 L402 207 L410 213 L419 217 L447 235 L469 247 L470 249 L373 303 L367 309 L365 313 L364 323 L366 329 L373 336 L377 338 L388 338 L413 325 L452 302 L478 289 L489 282 L491 283 L491 366 L485 371 L470 379 L428 405 L424 410 L422 416 L422 424 L425 431 L429 435 L435 438 L446 438 L457 432 L465 426 L489 413 L490 414 L490 469 L491 473 L497 481 L503 484 L511 485 L520 481 L524 477 L527 471 L527 457 L528 456 L527 453 L527 434 L528 433 L528 415 L529 414 L544 422 L567 438 L574 441 L583 441 L589 438 L594 433 L597 423 L596 416 L594 412 L589 407 L540 376 L528 367 L528 283 L529 282 L538 286 L548 293 L559 298 L612 329 L616 383 L620 392 L623 395 L632 399 L641 398 L646 395 L652 387 L653 384 L652 362 L651 361 L651 351 L652 350 L697 375 L709 374 L713 372 L718 366 L720 362 L720 351 L718 347 L709 339 L686 327 L670 317 L672 315 L706 299 L711 294 L714 287 L714 280 L712 274 L708 269 L700 265 L691 265 L656 282 L654 282 L632 294 L628 294 L612 284 L601 279 L594 274 L566 259 L559 254 L552 251 L550 248 L629 205 L688 237 L699 238 L705 236 L709 233 L714 224 L714 216 L712 210 L705 203 L672 186 L670 183 L711 161 L716 156 L718 152 L719 142 L717 137 L712 131 L704 128 L698 128 L680 136 L655 150 L654 149 L654 143 L655 142 L658 117 L659 116 L658 105 L656 101 L649 95 L641 93 L635 94 L627 99 L622 109 L622 115 L620 122 L620 128 L619 129 L619 135 L618 136 L618 142 L617 143 L613 171 L610 174 L529 217 L528 216 L528 113 L538 105 L543 103 L592 72 L597 64 L598 55 L595 47 L590 42 L586 40 L578 39 L567 43 L529 67 L528 66 L528 14 L527 11 L520 3 L513 0 Z M243 0 L236 2 L228 10 L208 47 L199 61 L194 72 L181 93 L177 101 L176 111 L179 118 L183 122 L189 125 L222 125 L224 127 L225 146 L230 168 L236 183 L258 224 L264 241 L266 251 L266 265 L262 284 L254 301 L230 337 L218 359 L213 371 L208 394 L208 421 L212 440 L218 456 L229 476 L238 487 L247 491 L256 491 L265 487 L271 480 L273 475 L273 463 L271 458 L262 445 L254 426 L252 417 L253 395 L256 384 L263 368 L289 327 L299 307 L306 287 L307 277 L308 276 L308 268 L309 267 L308 242 L303 220 L297 205 L288 187 L283 180 L273 159 L268 144 L267 127 L269 125 L302 125 L305 124 L313 117 L315 111 L315 104 L310 93 L294 67 L290 58 L285 51 L262 9 L256 3 L252 1 Z M67 0 L56 5 L51 12 L46 23 L42 28 L20 69 L7 90 L1 102 L1 107 L0 108 L2 116 L10 124 L13 125 L46 125 L49 127 L50 144 L55 165 L64 186 L84 221 L90 237 L92 247 L92 266 L87 285 L74 309 L57 332 L47 348 L39 364 L32 391 L32 417 L33 418 L34 428 L37 439 L47 461 L56 475 L65 486 L75 491 L85 491 L93 487 L98 482 L101 475 L101 462 L98 456 L84 437 L78 423 L76 415 L76 393 L80 381 L88 365 L113 329 L126 305 L134 280 L135 264 L136 263 L135 241 L130 219 L114 185 L99 159 L93 141 L92 127 L96 125 L127 125 L131 123 L138 115 L139 103 L86 8 L81 3 L77 1 Z"/></svg>';
 const escape = value => String(value ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -10,7 +10,7 @@ const tabFragments={card:'settings',charging:'chargers',costs:'history',notifica
    workspaces, never a second interface. Old fragments (#card, #sessions, #notifications ...) keep working and are rewritten
    in place (no extra history entry) to #control-center/<workspace>; an unknown fragment falls back to the Overview. */
 const WORKSPACE_OF_MODE={settings:'card',chargers:'tariffs',history:'sessions',notifications:'alerts',preconditioning:'schedules',logs:'activity',maintenance:'maintenance',health:'diagnostics'};
-const WORKSPACE_KINDS=new Set([...Object.values(WORKSPACE_OF_MODE),'charger-setup','energy','fuel','plan','attention','quiet','comfort','protection','charge','battery-history','record','data']);
+const WORKSPACE_KINDS=new Set([...Object.values(WORKSPACE_OF_MODE),'charger-setup','energy','fuel','plan','attention','quiet','comfort','protection','charge','battery-history','record','data','location','location-setup','alerts-rules','alerts-delivery','live']);
 const CHARGER_FRAGMENTS=new Set(['charger','charger-limit']);
 const routeFromHash=()=>{
   const [head,sub]=location.hash.slice(1).split('/');if(!head)return null;
@@ -175,7 +175,7 @@ class DeepalCompanionPanel extends HTMLElement {
     const vehicleField=this.vehicles.length===1?'<p class="vehicle-name">'+escape(car?.name)+'</p>':'<label>'+escape(this.t("Vehicle"))+'<select name="vehicle">'+this.vehicles.map(v=>'<option value="'+escape(v.id)+'"'+(v.id===car?.id?" selected":"")+'>'+escape(v.name)+'</option>').join("")+'</select></label>';
     const setup=this.vehicles.length>1?'<section class="box profile-setup">'+vehicleField+'</section>':"";
     const coffee='<div class="companion-support"><a href="https://ko-fi.com/leftk" target="_blank" rel="noopener noreferrer" aria-label="'+escape(this.t('Support Lefteris on Ko-fi (opens in a new tab)'))+'">'+escape(this.t('Support me on Ko-fi'))+'</a></div>';
-    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.1.2&rev=20261213-02';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
+    if(!this.shadowRoot.querySelector('link[rel=stylesheet]')){const link=document.createElement('link');link.rel='stylesheet';link.href='/deepal_companion/frontend/companion-panel.css?v=2.1.3&rev=20261219-02';link.addEventListener('load',()=>{this.stylesReady=true;window.__DEEPAL_COMPANION_UI.enhanceChoices(this.shadowRoot,this._hass);this.shadowRoot.querySelector('.companion-surface')?.removeAttribute('hidden');this.shadowRoot.querySelector('.companion-boot').hidden=true;this.previewWindowResize?.();});link.addEventListener('error',()=>{const boot=this.shadowRoot.querySelector('.companion-boot');boot.replaceChildren();const message=document.createElement('p'),retry=document.createElement('button');message.textContent=this.t('Dashboard styles could not be loaded.');retry.textContent=this.t('Try again');retry.onclick=()=>{link.remove();boot.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('trunk');this.render();this.mount();};boot.append(message,retry);});this.shadowRoot.append(link);}
     let surface=this.shadowRoot.querySelector('.companion-surface');if(!surface){surface=document.createElement('div');surface.className='companion-surface';this.shadowRoot.append(surface);}
     surface.hidden=!this.stylesReady;
     /* The Control Center is the one application: it carries the only navigation (Overview, Settings, Health), so the panel renders no tab bar. */
@@ -214,7 +214,7 @@ class DeepalCompanionPanel extends HTMLElement {
       this.context=window.__DEEPAL_COMPANION_UI.context(this._hass,this.selected,this.config);
       const stage=this.shadowRoot.querySelector(".stage");stage.innerHTML="";
       /* the Control Center is the only application: it mounts every workspace (card studio, sessions, alerts, schedules, maintenance, activity, health) itself, on the shared components and save paths of this panel */
-      const module=await import("./companion-control-center.js?v=2.1.2&rev=20261213-02");if(revision!==this.mountRevision)return;const center=module.mountControlCenter(this,stage);if(revision!==this.mountRevision){center?.destroy();return;}this.controlCenter=center;this.localBoard=center;
+      const module=await import("./companion-control-center.js?v=2.1.3&rev=20261219-02");if(revision!==this.mountRevision)return;const center=module.mountControlCenter(this,stage);if(revision!==this.mountRevision){center?.destroy();return;}this.controlCenter=center;this.localBoard=center;
     }catch(error){if(revision!==this.mountRevision)return;this.status(error.message||String(error),'error');const stage=this.shadowRoot.querySelector('.stage');if(stage){stage.innerHTML='<section class="box"><p role="alert">'+escape(/Unknown Companion operation/i.test(error.message||String(error))?'Restart Home Assistant to load the updated Companion backend, then try again.':window.__DEEPAL_COMPANION_UI.tError(error.message)||String(error))+'</p><button data-action="retry-page">'+this.t('Try again')+'</button></section>';}}
   }
   /* Charging profiles & tariffs: the one location and price editor (energy ChargingCosts, editor "profiles"). The Classic
@@ -285,7 +285,7 @@ class DeepalCompanionPanel extends HTMLElement {
     if(!car||!view||!this.config)throw Error(this.t("Card settings could not be loaded."));
     const t=(...a)=>this.t(...a),opt=(v,l,cur)=>'<option value="'+escape(v)+'"'+(v===cur?' selected':'')+'>'+escape(l)+'</option>';
     const designs=[['',t("Use profile design")],['mobile',t("Mobile")],['tablet',t("Tablet")],['energy',t("Energy")],['minimal',t("Minimal")],['cockpit',t("Modern Cockpit")],['ultra',t("Ultra minimal")]];
-    const modes=[['live','Live'],['parked','Parked'],['plugged','Plugged in'],['ac','AC charging'],['dc','DC charging'],['complete','Charge complete'],['limit-wait','Charger limit: waiting'],['limit-stop','Charger limit: stopped'],['charge-detected','Charging detected'],['alerts','Alerts'],['doors','Doors, bonnet and trunk open'],['climate','Climate on'],['signals','Turn signals demo'],['lights','Light show demo'],['loc-home','Location: Home'],['loc-work','Location: Work'],['loc-zone','Location: Custom zone'],['loc-away','Location: Away'],['loc-unknown','Location: Unknown']];
+    const modes=[['live','Live'],['parked','Parked'],['plugged','Plugged in'],['ac','AC charging'],['dc','DC charging'],['complete','Charge complete'],['limit-wait','Charger limit: waiting'],['limit-stop','Charger limit: stopped'],['charge-detected','Charging detected'],['alerts','Alerts'],['doors','Doors, bonnet and trunk open'],['unlocked','Unlocked'],['windows','Windows open'],['climate','Climate on'],['heating','Climate heating'],['low-battery','Low battery'],['offline','Offline'],['service-due','Service overdue'],['signals','Turn signals demo'],['lights','Light show demo']];
     const root=document.createElement('div');root.className='studio';root.dataset.view='edit';
     root.innerHTML='<div class="studio-bar"><div class="studio-switch" role="tablist" aria-label="'+escape(t("Card & appearance"))+'"><button type="button" role="tab" data-studio-view="edit" aria-selected="true">'+escape(t("Edit"))+'</button><button type="button" role="tab" data-studio-view="preview" aria-selected="false">'+escape(t("Live preview"))+'</button></div></div>'
       +'<div class="studio-edit"><details class="box studio-profile" data-studio-profile><summary><ha-icon icon="mdi:card-account-details-outline" aria-hidden="true"></ha-icon><span class="sp-t">'+escape(t("Card profile"))+'</span><b class="sp-n">'+escape(view.name)+'</b><ha-icon class="sp-chev" icon="mdi:chevron-down" aria-hidden="true"></ha-icon></summary><div class="studio-row">'
@@ -300,7 +300,7 @@ class DeepalCompanionPanel extends HTMLElement {
     stage.append(root);
     /* the canonical settings widget */
     const widget=document.createElement(UI.settingsTag);
-    widget.mode="card";widget.tab=this.tab;widget.hass=this._hass;
+    widget.mode="card";widget.tab=this.tab;widget.hass=this._hass;widget.readOnly=!admin; /* the shared card profile is changed by administrators only (config_patch) */
     widget.yamlBase={...this.config,type:"custom:deepal-companion-card",...owner};
     widget.cfg=UI.normalize(this.config);widget.onTab=tab=>{this.tab=tab;};widget.onPatch=patch=>this.patch(patch,owner);
     UI.mountAppSettings(this,root.querySelector('.studio-settings'),widget,view.name);
@@ -367,7 +367,7 @@ class DeepalCompanionPanel extends HTMLElement {
     if(owner.vehicle_id!==this.selected.vehicle_id||owner.view_id!==this.selected.view_id||this.pending)return;
     (this.revisions||(this.revisions=new Map())).set(owner.vehicle_id+"|"+owner.view_id,response.revision);
     if(JSON.stringify(this.config)===JSON.stringify(response.config))return;
-    this.config=response.config;syncProfileDesign(this);
+    this.config=response.config;syncProfileDesign(this);this.controlCenter?.applyPopupPadding?.();
     window.__DEEPAL_COMPANION_UI.applyPalette(this,this.config);
     if(this.settings){this.settings.yamlBase={...this.config,type:"custom:deepal-companion-card",...owner};this.settings.cfg=window.__DEEPAL_COMPANION_UI.normalize(this.config);}
     window.__DEEPAL_COMPANION_UI.updatePreview(this.preview,this.config);window.__DEEPAL_COMPANION_UI.updateAppSettings?.(this);
@@ -379,7 +379,7 @@ class DeepalCompanionPanel extends HTMLElement {
     if(!batch){batch={pending:0,confirmed:structuredClone(this.config||{})};this.saveBatches.set(key,batch);}
     batch.pending++;this.pending=(this.pending||0)+1;
     const selected=owner.vehicle_id===this.selected.vehicle_id&&owner.view_id===this.selected.view_id;
-    if(selected){this.config={...this.config,...patch};syncProfileDesign(this);window.__DEEPAL_COMPANION_UI.applyPalette(this,this.config);if(this.settings)this.settings.cfg=window.__DEEPAL_COMPANION_UI.normalize(this.config);window.__DEEPAL_COMPANION_UI.updatePreview(this.preview,this.config);window.__DEEPAL_COMPANION_UI.updateAppSettings?.(this);}
+    if(selected){this.config={...this.config,...patch};syncProfileDesign(this);this.controlCenter?.applyPopupPadding?.();window.__DEEPAL_COMPANION_UI.applyPalette(this,this.config);if(this.settings)this.settings.cfg=window.__DEEPAL_COMPANION_UI.normalize(this.config);window.__DEEPAL_COMPANION_UI.updatePreview(this.preview,this.config);window.__DEEPAL_COMPANION_UI.updateAppSettings?.(this);}
     this.status(this.t("Saving…"),"saving");
     this.queue=this.queue.catch(()=>{}).then(async()=>{
       const rk=owner.vehicle_id+"|"+owner.view_id,revisions=this.revisions||(this.revisions=new Map());
@@ -387,7 +387,7 @@ class DeepalCompanionPanel extends HTMLElement {
       revisions.set(rk,response.revision);
       batch.confirmed=response.config;
       if(owner.vehicle_id===this.selected.vehicle_id&&owner.view_id===this.selected.view_id&&this.pending===1){
-        this.config=response.config;
+        this.config=response.config;this.controlCenter?.applyPopupPadding?.();
         if(this.settings){this.settings.yamlBase={...this.config,type:"custom:deepal-companion-card",...owner};this.settings.cfg=window.__DEEPAL_COMPANION_UI.normalize(this.config);}
         window.__DEEPAL_COMPANION_UI.updatePreview(this.preview,this.config);window.__DEEPAL_COMPANION_UI.updateAppSettings?.(this);
       }
@@ -397,7 +397,7 @@ class DeepalCompanionPanel extends HTMLElement {
       if(!batch.pending){
         this.saveBatches.delete(key);
         if(owner.vehicle_id===this.selected.vehicle_id&&owner.view_id===this.selected.view_id){
-          this.config=batch.confirmed;syncProfileDesign(this);window.__DEEPAL_COMPANION_UI.applyPalette(this,this.config);
+          this.config=batch.confirmed;syncProfileDesign(this);this.controlCenter?.applyPopupPadding?.();window.__DEEPAL_COMPANION_UI.applyPalette(this,this.config);
           if(this.settings){this.settings.yamlBase={...this.config,type:"custom:deepal-companion-card",...owner};this.settings.cfg=window.__DEEPAL_COMPANION_UI.normalize(this.config);}
           window.__DEEPAL_COMPANION_UI.updatePreview(this.preview,this.config);window.__DEEPAL_COMPANION_UI.updateAppSettings?.(this);
           if(batch.stale)this.loadConfig().catch(()=>{});
@@ -451,7 +451,7 @@ class DeepalCompanionPanel extends HTMLElement {
   }
   sessionFormat(){
     const lang=this._hass.locale?.language||'en',currency=this._hass.config?.currency||'EUR',key=JSON.stringify([this._hass.locale,this._hass.config?.time_zone,currency]),ha=window.__DEEPAL_COMPANION_UI.format(this._hass);
-    if(this._sessionFormat?.key!==key)this._sessionFormat={key,lang,number:new Intl.NumberFormat(lang,{maximumFractionDigits:2}),money:new Intl.NumberFormat(lang,{style:'currency',currency}),date:{format:ha.date},time:{format:ha.hm}};
+    if(this._sessionFormat?.key!==key)this._sessionFormat={key,lang,numberLocale:ha.numberLocale||lang,number:new Intl.NumberFormat(ha.numberLocale||lang,{maximumFractionDigits:2}),money:new Intl.NumberFormat(ha.numberLocale||lang,{style:'currency',currency}),date:{format:ha.date},time:{format:ha.hm}};
     return this._sessionFormat;
   }
   sessionState(row){return !Number.isFinite(row.pricing?.cost)?'unpriced':row.pricing.free===true?'free':'paid';} /* free only for an explicitly free profile; a price of 0 is not free */
@@ -485,13 +485,13 @@ class DeepalCompanionPanel extends HTMLElement {
     const ha=()=>window.__DEEPAL_COMPANION_UI.format(this._hass);
     const lang=()=>this._hass?.locale?.language||'en';
     const DR=()=>window.__DEEPAL_COMPANION_DATE_RANGE;
-    const drReady=()=>DR()?Promise.resolve(DR()):import('./date-range.js?v=2.1.2&rev=20261213-02').catch(()=>null).then(()=>DR());
+    const drReady=()=>DR()?Promise.resolve(DR()):import('./date-range.js?v=2.1.3&rev=20261219-02').catch(()=>null).then(()=>DR());
     const css=()=>{const M=DR();if(!M||!this.shadowRoot||this.shadowRoot.querySelector('style[data-dr]'))return;const s=document.createElement('style');s.dataset.dr='1';s.textContent=M.CSS;this.shadowRoot.append(s);};
     const vehicleKey=()=>this.selected?.vehicle_id||'default';
     const range=(period,off)=>{const now=Date.now(),start=ha().dayStart(now,-(period-1)+off*period);return {start,end:Math.min(now,ha().dayStart(now,1+off*period)),period,off};};
     let drOpen=false,editor=null,prefLoaded=false,last=null,navGen=0; /* last: the dates Custom opens again after a preset; navGen drops a late saved choice */
     const paint=(next,open=false)=>{
-      const M=DR(),custom=next.custom||null,label=custom&&M?M.label(custom.from,custom.to,lang(),ha().timeZone,custom.from.slice(0,4)!==custom.to.slice(0,4)):'';
+      const M=DR(),custom=next.custom||null,label=custom&&M?M.label(custom.from,custom.to,lang(),ha().timeZone,custom.from.slice(0,4)!==custom.to.slice(0,4),ha()):'';
       const seg=[[7,'Weekly'],[30,'Monthly']].map(([days,text])=>'<button type="button" data-cost-period="'+days+'" class="'+(!custom&&next.period===days?'on':'')+'" aria-pressed="'+(!custom&&next.period===days)+'">'+escape(this.t(text))+'</button>').join('')
         +'<button type="button" data-cost-period="custom" class="'+(custom?'on':'')+'" aria-pressed="'+!!custom+'">'+escape(this.t('Custom'))+'</button>';
       /* the arrows are drawn here, like the shared calendar icons: no icon set to load, so they show in every host */
@@ -511,7 +511,7 @@ class DeepalCompanionPanel extends HTMLElement {
       const host=nav.querySelector('[data-dr-host]');if(!host)return;
       const current=this.costChartPeriod?.custom||last||null;
       editor?.destroy();
-      editor=M.editor(host,{t:(key,...args)=>this.t(key,...args),lang:lang(),tz:ha().timeZone,from:current?.from||'',to:current?.to||'',
+      editor=M.editor(host,{t:(key,...args)=>this.t(key,...args),lang:lang(),tz:ha().timeZone,fmt:ha(),from:current?.from||'',to:current?.to||'',
         onCancel:()=>{drOpen=false;editor=null;paint(this.costChartPeriod||range(7,0));},
         onApply:async(from,to)=>{
           try{
@@ -622,19 +622,13 @@ class DeepalCompanionPanel extends HTMLElement {
     try{await this.request('session_delete',{session_id:ident});this.status(this.t('Charge deleted. Restore it from "Deleted charges" within 30 days.'),'success');await this.mount();}
     catch(error){button.disabled=false;this.status(error.message||this.t('The charge could not be deleted.'),'error');}
   }
-  confirmDialog(title,text,label){
-    return new Promise(resolve=>{const dialog=document.createElement('dialog');dialog.className='session-price-dialog companion-confirm';window.__DEEPAL_COMPANION_UI.applyPalette(dialog,this.config);
-      dialog.innerHTML='<style>.companion-confirm{box-sizing:border-box;width:min(420px,calc(100vw - 24px));margin:auto;padding:18px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));font-family:inherit}.companion-confirm::backdrop{background:rgba(0,0,0,.55)}.companion-confirm h2{margin:0 0 8px;font-size:16px;font-weight:600;font-family:inherit}.companion-confirm p{margin:0 0 14px;font-size:12px;line-height:1.5;color:var(--ds-fg2,var(--secondary-text-color,#aaa))}.companion-confirm .row{display:flex;justify-content:flex-end;gap:8px}.companion-confirm button{min-height:40px;padding:8px 14px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:10px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}.companion-confirm button.primary{background:rgb(var(--ds-bad,248,113,113));border-color:transparent;color:#fff;font-weight:600}</style><h2></h2><p></p><div class="row"><button type="button" data-no></button><button type="button" class="primary" data-yes></button></div>';
-      dialog.querySelector('h2').textContent=title;dialog.querySelector('p').textContent=text;dialog.querySelector('[data-yes]').textContent=label;dialog.querySelector('[data-no]').textContent=this.t('Cancel');
-      const done=value=>{dialog.remove();resolve(value);};dialog.querySelector('[data-no]').onclick=()=>done(false);dialog.querySelector('[data-yes]').onclick=()=>done(true);
-      const oc=(d,f)=>{let down=false;const out=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};d.addEventListener('pointerdown',e=>{down=out(e);});d.addEventListener('click',e=>{if(down&&out(e))f();down=false;});};oc(dialog,()=>done(false));dialog.addEventListener('cancel',event=>{event.preventDefault();done(false);});this.shadowRoot.append(dialog);dialog.showModal();});
-  }
+  /* The one question dialog (UI.confirmDialog), in the panel's colours. */
+  confirmDialog(title,text,label){return window.__DEEPAL_COMPANION_UI.confirmDialog(this.shadowRoot,title,text,label,this.config);}
   async showDeletedCharges(){
     const dialog=document.createElement('dialog');dialog.className='session-price-dialog companion-deleted';window.__DEEPAL_COMPANION_UI.applyPalette(dialog,this.config);
-    dialog.innerHTML='<style>.companion-deleted{box-sizing:border-box;width:min(560px,calc(100vw - 24px));max-height:85dvh;margin:auto;padding:16px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));overflow:auto;font-family:inherit}.companion-deleted::backdrop{background:rgba(0,0,0,.55)}.companion-deleted header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;min-height:44px}.companion-deleted h2{margin:0;font-size:16px;font-weight:600;font-family:inherit}.companion-deleted header button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:12px;background:transparent;color:inherit;cursor:pointer}.companion-deleted header svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.companion-deleted .note{font-size:11px;color:var(--ds-fg2,var(--secondary-text-color,#aaa));line-height:1.5;margin:0 0 12px}.companion-deleted ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}.companion-deleted li{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:12px;font-size:12px}.companion-deleted li>div{flex:1 1 auto;min-width:0}.companion-deleted li strong{display:block;font-size:13px}.companion-deleted li small{color:var(--ds-fg2,var(--secondary-text-color,#aaa))}.companion-deleted li button{min-height:38px;padding:6px 12px;border:1px solid rgb(var(--ds-ok,52,211,153));border-radius:10px;background:transparent;color:rgb(var(--ds-ok,52,211,153));font:inherit;font-size:12px;cursor:pointer}.companion-deleted li button:disabled{opacity:.4}.companion-deleted </style><header><h2>'+escape(this.t("Deleted charges"))+'</h2><button type="button" aria-label="'+escape(this.t("Close"))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><p class="note">'+escape(this.t("Deleted charges stay here for 30 days and can be restored."))+'</p><div class="body"></div>';
+    dialog.innerHTML='<style>.companion-deleted{box-sizing:border-box;width:min(560px,calc(100vw - 24px));max-height:85dvh;margin:auto;padding:16px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:20px;color:var(--ds-fg,var(--primary-text-color,#eee));background:var(--ds-card,var(--card-background-color,#222));overflow:auto;font-family:inherit}.companion-deleted header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;min-height:44px}.companion-deleted h2{margin:0;font-size:16px;font-weight:600;font-family:inherit}.companion-deleted header button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:12px;background:transparent;color:inherit;cursor:pointer}.companion-deleted header svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}.companion-deleted .note{font-size:11px;color:var(--ds-fg2,var(--secondary-text-color,#aaa));line-height:1.5;margin:0 0 12px}.companion-deleted ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}.companion-deleted li{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--ds-line,var(--divider-color,#444));border-radius:12px;font-size:12px}.companion-deleted li>div{flex:1 1 auto;min-width:0}.companion-deleted li strong{display:block;font-size:13px}.companion-deleted li small{color:var(--ds-fg2,var(--secondary-text-color,#aaa))}.companion-deleted li button{min-height:38px;padding:6px 12px;border:1px solid rgb(var(--ds-ok,52,211,153));border-radius:10px;background:transparent;color:rgb(var(--ds-ok,52,211,153));font:inherit;font-size:12px;cursor:pointer}.companion-deleted li button:disabled{opacity:.4}.companion-deleted </style><header><h2>'+escape(this.t("Deleted charges"))+'</h2><button type="button" aria-label="'+escape(this.t("Close"))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header><p class="note">'+escape(this.t("Deleted charges stay here for 30 days and can be restored."))+'</p><div class="body"></div>';
     const body=dialog.querySelector('.body');body.innerHTML=window.__DEEPAL_COMPANION_UI.loaderHtml('bolt');
-    dialog.querySelector('header button').onclick=()=>dialog.remove();dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.remove();});
-    const oc=(d,f)=>{let down=false;const out=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};d.addEventListener('pointerdown',e=>{down=out(e);});d.addEventListener('click',e=>{if(down&&out(e))f();down=false;});};oc(dialog,()=>dialog.remove());this.shadowRoot.append(dialog);dialog.showModal();
+        this.shadowRoot.append(dialog);const leave=window.__DEEPAL_COMPANION_UI.modal(dialog,()=>close()),close=()=>leave(()=>dialog.remove());dialog.querySelector('header button').onclick=close;
     const f=this.sessionFormat();let changed=false;
     const paint=async()=>{try{const page=await this.request('sessions_deleted');if(!dialog.isConnected)return;
       if(!page.rows.length){body.innerHTML='<p class="cp-empty">'+escape(this.t("No deleted charges."))+'</p>';return;}
@@ -652,7 +646,7 @@ class DeepalCompanionPanel extends HTMLElement {
     await this.flushAutosave();
     if(this.costs?.dirty){this.status(this.t('Save or cancel your changes first.'),'warning');return;}
     const revision=this.mountRevision,owner=this.selected.vehicle_id;
-    const module=await import('./charging-curve.js?v=2.1.2&rev=20261213-02');
+    const module=await import('./charging-curve.js?v=2.1.3&rev=20261219-02');
     if(revision!==this.mountRevision||owner!==this.selected.vehicle_id||!this.isConnected)return;
     const record=this.archiveRows?.find(row=>row.id===ident),tools=this._hass.user?.is_admin&&record&&!record.live?{sessionId:ident,mode:typeof record.dc==='boolean'?(record.dc?'DC':'AC'):null,request:(op,data)=>this.request(op,data),onChanged:kind=>{this.status(kind==='deleted'?this.t('Charge deleted. Restore it from "Deleted charges" within 30 days.'):kind==='mode'?this.t('Charge type changed.'):this.t('Readings removed from the curve.'),'success');this.mount();}}:null;
     this.sessionDialog?.remove();this.sessionDialog=module.openCurveDialog(this.shadowRoot,this._hass,async()=>{const data=await this.request('session_curve',{session_id:ident}),record=this.archiveRows?.find(row=>row.id===ident);return {...data,mode:data.mode||(typeof record?.dc==='boolean'?(record.dc?'DC':'AC'):null)};},this.config,tools);
@@ -670,13 +664,14 @@ class DeepalCompanionPanel extends HTMLElement {
     if(!session)return;
     const inline=document.createElement("dialog"),area=document.createElement("div");this.sessionDialog=inline;
     inline.className="session-price-dialog";inline.setAttribute("aria-label","Edit charge price and location");area.className="history-editor";
-    inline.append(area);this.shadowRoot.append(inline);inline.showModal();
+    let giveUp=()=>inline.remove(); /* Escape or a tap outside, also while the editor still loads */
+    inline.append(area);this.shadowRoot.append(inline);const leave=window.__DEEPAL_COMPANION_UI.modal(inline,()=>giveUp());
     const host=document.createElement("div");host.className="enpanel charging-settings history-session";
     host.innerHTML="<style>"+energy.styles+'</style><div class="cc-editor"></div>';area.append(host);
     const manager=new energy.ChargingCosts(this.context,host);this.costs=manager;manager.onSaved=()=>this.status(this.t("Saved"),"success");manager.onCanceled=()=>this.status(this.t("Changes canceled"),"success");manager.onDirtyChange=dirty=>{if(!dirty&&this.unsavedWarning)this.status("");};await manager.ready;
     if(revision!==this.mountRevision)return;
-    const close=()=>{if(inline.open)inline.close();inline.remove();if(this.sessionDialog===inline)this.sessionDialog=null;if(this.costs===manager)this.costs=null;};
-    inline.addEventListener('cancel',event=>{event.preventDefault();if(!manager.saving)manager.cancelChanges();});const oc=(d,f)=>{let down=false;const out=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};d.addEventListener('pointerdown',e=>{down=out(e);});d.addEventListener('click',e=>{if(down&&out(e))f();down=false;});};oc(inline,()=>{if(!manager.saving)manager.cancelChanges();});
+    const close=()=>{leave(()=>inline.remove());if(this.sessionDialog===inline)this.sessionDialog=null;if(this.costs===manager)this.costs=null;};
+    giveUp=()=>{if(!manager.saving)manager.cancelChanges();};
     manager.onSaved=()=>{this.status(this.t('Saved'),'success');queueMicrotask(close);};
     manager.onCanceled=()=>{close();this.status(this.t("Changes canceled"),"success");};
     manager.editor=String(record.s);manager.editorNode=host.querySelector(".cc-editor");
@@ -710,7 +705,7 @@ class DeepalCompanionPanel extends HTMLElement {
       if(action==='sync-recorder'){button.disabled=true;try{await this.importRecorderCharges();await this.mount();}finally{button.disabled=false;}return;}
       if(action==="vehicle-settings"){this.settings?._setTab("vehicle");this.settings?.scrollIntoView({block:"start",behavior:"smooth"});return;}
       if(action==="dashboard-guide"){const guide=this.shadowRoot.querySelector(".dashboard-guide");if(guide){guide.open=true;guide.scrollIntoView({block:"nearest",behavior:"smooth"});}return;}
-      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.1.2&rev=20261213-02");await module.showDashboardAdd(this);return;}
+      if(action==="add-dashboard"){const module=await import("./companion-dashboard.js?v=2.1.3&rev=20261219-02");await module.showDashboardAdd(this);return;}
       if(action==="edit-session"){await this.editSession(button.dataset.start);return;}
       if(action==='view-curve'){await this.showSessionCurve(button.dataset.sessionId);return;}
       if(action==='delete-session'){await this.deleteSession(button.dataset.sessionId,button);return;}

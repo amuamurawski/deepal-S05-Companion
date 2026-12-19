@@ -66,7 +66,7 @@ module.exports=async page=>{
 
   /* 3. Charge limit follow, placeholder buttons at the cursor, icon picker (rule editor). */
   const panelConfig=value=>page.evaluate(v=>{const p=document.querySelector('deepal-companion-panel');p.config={...p.config,charge_target:v};},value);
-  assert.equal(shown.includes('charge_target'),true,'The Charge limit reached alert exists on the test car');
+  assert.equal(shown.includes('charge_target'),true,'The Charge target reached alert exists on the test car');
   {
    await panelConfig(80);
    await open('rules');
@@ -108,6 +108,21 @@ module.exports=async page=>{
   assert.match(await text('.ac-iconrow'),/mdi:power-plug/,'The chosen icon is previewed');
   await click('[data-ac="draft-save"]');
   await waitSaved(()=>window.localNotifications.rules.find(r=>r.preset==='charge_done')?.data?.notification_icon==='mdi:power-plug');await view('rules');
+  /* F-04 (data integrity audit 2026-12-18): the stored Vehicle warning text "Active: {items}.{items}{items}" is exactly what two taps on
+     {items} give with the caret at the end of the untouched default. The field shows what is saved; nothing is appended out of sight. */
+  assert.equal(shown.includes('warn'),true,'The Vehicle warning alert exists on the test car');
+  await click('[data-ac-rule="warn"]');await view('rule');
+  const warnText=()=>page.evaluate(()=>window.__dq('textarea[data-ac-field="text"]').value);
+  assert.equal(await warnText(),'Active: {items}.','The editor starts from the shipped text');
+  await page.evaluate(()=>{const n=window.__dq('textarea[data-ac-field="text"]');n.focus();n.setSelectionRange(n.value.length,n.value.length);});
+  await click('[data-ac-var="items"]');
+  assert.equal(await warnText(),'Active: {items}.{items}','One tap inserts one token at the caret, visibly');
+  await click('[data-ac-var="items"]');
+  assert.equal(await warnText(),'Active: {items}.{items}{items}','A second tap gives the stored text: user input, not a save or migration defect');
+  await confirmWith(true);
+  await click('[data-ac="draft-cancel"]');await view('rules');
+  const storedWarn=(await saved()).rules.find(r=>r.preset==='warn'||r.id==='warn');
+  assert.equal(JSON.stringify(storedWarn||{}).includes('{items}{items}'),false,'Cancel saves nothing: '+JSON.stringify(storedWarn||{}).slice(0,200));
   const rule=(await saved()).rules.find(r=>r.preset==='charge_done');
   assert.equal(rule.message,'Ready{battery} now','The message is saved');
   assert.equal(rule.title,'{name}Car','The title is saved');

@@ -1,5 +1,61 @@
 # Changelog
 
+## 2.1.3 — Stable
+
+Deepal Companion 2.1.3 adds Intelligent Climate schedules, a new Maintenance timeline, a charging scene in Car View and a search that finds every setting. It also makes dates, times and numbers follow your Home Assistant preferences everywhere, and tidies popups, charts and charging history. After updating, restart Home Assistant and refresh the page (see **Upgrade** in the [installation guide](docs/INSTALLATION.md)).
+
+### New Features
+
+- **Intelligent Climate for schedules.** A schedule can now warm or cool the car **only when it is needed**. Turn on **Intelligent Climate** in the schedule editor, set a **Cabin target**, and drag the two handles of the **Activation temperature** range: below the lower handle the cabin is warmed, above the upper handle it is cooled, and between them (including the two handle values) the schedule skips. The decision uses the **cabin** temperature, not the outside temperature. Companion uses recent car data when it has it, asks the car for one refresh when it does not, allows a short time for the new readings to arrive and skips the schedule if no suitable reading comes in time. A skipped schedule is never run later. Battery protection applies as before. See the [Preconditioning guide](docs/PRECONDITIONING.md).
+- **Service timeline in Maintenance.** The card and the Control Center show the next service, its status, and the time and distance left. Below it, services that fall due together are grouped (for example “20,000 km service · 17 items”); the nearest group is open and later ones are closed.
+- **A charging scene in Car View.** While the charger is connected, the 3/4 view shows the car plugged into a wall charger. Three effects in your theme colour (**Cable flow**, **Light pulse** and **Light sweep**) are chosen under **Card & appearance → Charging → Charging effect**.
+- **Four new ways to show charging on the card:** **Above**, **Beside**, **Split** and **Icons**. They show the charging information only, and say when charging is paused, complete or waiting for the Charge plan. **Split** is the default; a style you had saved moves to the closest new one.
+- **Settings search finds every setting.** The search now covers every window, tab, section and setting, in all five languages. Results show their path, open the right place, scroll to the setting and highlight it. Searching **Location** now finds Vehicle location; searching **charge limit** still finds the Charge target.
+- **More preview states in the Appearance Studio:** Unlocked, Windows open, Climate heating, Low battery, Offline and Service overdue. They only change the preview; nothing is sent to the car and nothing is saved.
+- **A Sparkles icon marks Intelligent schedules** in the schedule lists. It describes the setting, not whether the climate is running.
+
+### Improvements
+
+- **Dates, times and numbers follow Home Assistant everywhere.** The card, Control Center, Energy and Costs, Maintenance, Alert Center, Car Log and the charging curve use your Home Assistant date format, 12- or 24-hour time, number format, language and time-zone preference. These preferences are independent: an English page can show `29,8 kWh` and `1.234,50 €` if your number format asks for it. Prices keep their precision, an unknown currency keeps its code, and a missing value is never shown as zero. Only what you see changes, never what is saved.
+- **Consistent popups.** Energy, Costs, Diagnostics and Control Center windows share one outer margin and open, move and close like the vehicle card's popups. Escape, a tap outside and a flick close only the top window; the X closes all of them. A confirmation before a command starts on **Cancel**, and tells you when it has expired and nothing was sent.
+- **Card margins and Popup margins start at None** for new cards and new display profiles. They are two independent settings, and any choice you have already saved (Normal, Half or None) stays as it is. **Popup margins** now also applies to Control Center windows on a phone.
+- **One chart style.** The Energy history, charging curve, statistics, charging dashboard, Control Center Energy charts and the Costs timeline share the same line weight, grid, labels and tooltips, with stronger contrast in light themes.
+- **A new Maintenance design.** The old grid of six boxes and the long repeated list are replaced by the summary and the Service timeline. Reminders, intervals, **Record Service** and the history are unchanged.
+- **Costs are calculated in one place.** The total, the electricity and fuel parts and the cost per kilometre come from Companion's backend, which also reads the distance (miles are converted first). An unknown or incomplete total is shown as unknown, never as 0.
+- **Clearer charging words.** **Charge target** is the battery level you want, **Charger limit** stops your own charger, and **Charge plan** is the schedule sent to the car. The old “Charge limit” row is now **Charge target** everywhere, in all five languages. When the target is **Off**, the slider rests on its own Off stop and no longer looks like 50 %. Steps are 5 % up to 95 %, then 1 % from 96 to 100 %, and a stored 45, 77 or 91 % still works.
+- **Charging that happened while the car was silent is recorded.** If the car stops reporting for hours and comes back with a higher battery level, the charge is saved as one session with the level it gained and a data gap, instead of being cut short. Only the time actually seen charging counts as charging time. The charging curve draws the silent stretch as **Missing car data**, uses fewer dots and no longer redraws when only the last-updated time changes.
+- **Vehicle location.** The map shows a small top view of the car in your paint colour, pointing the way it drives (at Home with a red mark when there is no position). **Hide when the location is unavailable** is now off by default for new setups; a saved choice stays. Settings lists **Vehicle location** with a shortcut, the map is called **Location map**, and **Enable Vehicle location** and the **Location section** on the card are two separate switches. The black car's glass roof has a softer reflection, and the map and vehicle-view buttons are clearer.
+- **Settings and notifications are easier to reach.** Searching finds Notification rules, Recipients, Live notifications, Quiet hours and Quick alerts and opens the right tab. Non-administrators see **Card & appearance** as read-only, with a note, instead of switches that cannot save.
+- **Updates load the new files.** At every start Home Assistant brings Companion's own dashboard resource to the installed version, so an old address cannot keep an old card running. A page that is already open keeps its old files until you reload it.
+- **Health shows more.** Changes to the Charge plan start and end time appear in the plan activity, and notification activity icons show their status colour again.
+- **Greek and Italian text clears the energy gauge** on narrower cards.
+
+### Bug Fixes
+
+- **No second “Charging complete” after a reload.** When Deepal Alternative reloads, or the car's sensors are briefly unavailable and return with the same values, alerts no longer treat that as new. A real change while the sensors were unavailable, such as a charge that finished meanwhile, is still reported.
+- **Energy charts count each reading once.** Combining Home Assistant's history with Companion's archive no longer lists the same reading twice, so a single faulty reading cannot inflate the battery or fuel used per day. Totals on clean data are unchanged.
+- **Charge plan with Until full.** **Save plan** no longer fails with “Choose a start and end time” when the car already has Until full on. An Until full plan is saved with only a start time, switching it off no longer turns it back on, and the Control Center can save it too. This has not been confirmed on a real car.
+- **Car Log counts match what is shown.** The tiles, the range summary and each day's header count grouped entries the same way, so a locked-and-closed pair counts once.
+- **The empty Fuel history message follows the period.** It says **No refuelling in this period** instead of naming a month that may not be the selected range.
+- **The tablet card no longer overlaps at medium widths.** Below a card width of 920 px the card uses the single-column layout, so the vehicle details and the controls do not run into each other. Wider cards keep the two-column layout.
+- **On an iPhone the keyboard no longer covers the field you are typing in,** in every editor.
+- **The Costs tab keeps its Monthly / Custom choice in view** when you scroll, and the fuel icons in the Refuellings list are readable on dark surfaces again.
+- **Opening the Energy history no longer changes the Overview.** The Overview keeps its own period and figures.
+- **Maintenance:** the card's Maintenance window always shows maintenance, and the card tells you about every item that becomes due soon, also when the next service already had that status.
+
+### Compatibility and Localization
+
+- Companion follows the effective Home Assistant date format, time format, number format, language and time zone for everything it draws. They are independent of each other.
+- The labels of the new features are translated into German, Greek, Spanish and Italian.
+- Requirements are unchanged: Home Assistant 2026.7.0 or newer and Deepal Alternative v1.9.0 or newer.
+
+### Known Limitations
+
+- The browser's own date and time pickers may show dates and times in the browser's or the operating system's format instead of your Home Assistant format. The value you pick is saved and scheduled correctly.
+- Notification and activity texts that Companion builds on the server use plain numbers: Home Assistant offers no number-format preference for each recipient there.
+- Intelligent Climate cannot see which values a car report contains. The 15-second wait after the first newer report is based on recorded reports, not on a signal from the car, and an unchanged temperature or battery level is accepted. If no suitable reading arrives within 45 seconds, the schedule is skipped.
+- The Until full plan and the S05 EV start-only plan have not been confirmed on a real car.
+
 ## 2.1.2 — Stable
 
 ### New Features

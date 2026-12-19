@@ -4456,6 +4456,40 @@
       "order": 230
     },
     {
+      "name": "Python test_charging_silent_charge.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_charging_silent_charge.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_charging_silent_charge",
+      "kind": "python_module",
+      "category": "python",
+      "order": 239
+    },
+    {
       "name": "test_runner_exit.cjs",
       "cmd": [
         "{node}",
@@ -4516,6 +4550,211 @@
       "kind": "python_module",
       "category": "python",
       "order": 232
+    },
+    {
+      "name": "test_settings_search.cjs",
+      "cmd": [
+        "{node}",
+        "tests/test_settings_search.cjs"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": true,
+      "ci": true,
+      "scope": "local",
+      "covered_by": null,
+      "npm_script": "test:settings-search",
+      "evidence": "PASS:",
+      "contract": "evidence",
+      "count_regex": null,
+      "risk": "low",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 120,
+      "measured_ms": 200,
+      "groups": [
+        "frontend_all"
+      ],
+      "id": "test_settings_search",
+      "kind": "node",
+      "category": "node",
+      "order": 233
+    },
+    {
+      "name": "Python test_validation_reuse.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_validation_reuse.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [
+        "validation_tooling"
+      ],
+      "id": "py:test_validation_reuse",
+      "kind": "python_module",
+      "category": "python",
+      "order": 234
+    },
+    {
+      "name": "test_browser.cjs CONTROL_CENTER_ONLY, group charge (targeted retry)",
+      "cmd": [
+        "{node}",
+        "tests/test_browser.cjs"
+      ],
+      "env": {
+        "CONTROL_CENTER_ONLY": "1",
+        "CC_GROUP": "charge"
+      },
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "browser_CONTROL_CENTER_ONLY",
+      "npm_script": null,
+      "evidence": null,
+      "contract": "harness_exit_code",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [
+        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+      ],
+      "parallel_safe_future": false,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "browser_CONTROL_CENTER_GROUP_charge",
+      "kind": "browser_mode",
+      "mode": "CONTROL_CENTER_ONLY",
+      "category": "browser",
+      "order": 235,
+      "level": "required"
+    },
+    {
+      "name": "test_browser.cjs CONTROL_CENTER_ONLY, group intelligent (targeted retry)",
+      "cmd": [
+        "{node}",
+        "tests/test_browser.cjs"
+      ],
+      "env": {
+        "CONTROL_CENTER_ONLY": "1",
+        "CC_GROUP": "intelligent"
+      },
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "browser_CONTROL_CENTER_ONLY",
+      "npm_script": null,
+      "evidence": null,
+      "contract": "harness_exit_code",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [
+        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+      ],
+      "parallel_safe_future": false,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "browser_CONTROL_CENTER_GROUP_intelligent",
+      "kind": "browser_mode",
+      "mode": "CONTROL_CENTER_ONLY",
+      "category": "browser",
+      "order": 236,
+      "level": "required"
+    },
+    {
+      "name": "test_browser.cjs CONTROL_CENTER_ONLY, group precondition (targeted retry)",
+      "cmd": [
+        "{node}",
+        "tests/test_browser.cjs"
+      ],
+      "env": {
+        "CONTROL_CENTER_ONLY": "1",
+        "CC_GROUP": "precondition"
+      },
+      "cwd": ".",
+      "requires_build": true,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "browser_CONTROL_CENTER_ONLY",
+      "npm_script": null,
+      "evidence": null,
+      "contract": "harness_exit_code",
+      "count_regex": null,
+      "risk": "medium",
+      "artifacts": [
+        "screenshots/cc-*.png (written by the module for review; removed after inspection)"
+      ],
+      "parallel_safe_future": false,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "browser_CONTROL_CENTER_GROUP_precondition",
+      "kind": "browser_mode",
+      "mode": "CONTROL_CENTER_ONLY",
+      "category": "browser",
+      "order": 237,
+      "level": "required"
+    },
+    {
+      "name": "Python test_ui_contracts.py",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_ui_contracts.py"
+      ],
+      "env": {},
+      "cwd": ".",
+      "requires_build": false,
+      "mandatory": false,
+      "ci": false,
+      "scope": "local",
+      "covered_by": "py_unittest",
+      "npm_script": null,
+      "evidence": "(?m)^OK\\b",
+      "contract": "evidence",
+      "count_regex": "Ran (\\d+) tests?",
+      "risk": "medium",
+      "artifacts": [],
+      "parallel_safe_future": true,
+      "timeout_s": 600,
+      "measured_ms": null,
+      "groups": [],
+      "id": "py:test_ui_contracts",
+      "kind": "python_module",
+      "category": "python",
+      "order": 238
     }
   ],
   "components": {
@@ -4704,7 +4943,9 @@
         "browser_CHARGER_CARD_ONLY",
         "test_charge_plan",
         "card_components",
-        "test_next_service"
+        "test_next_service",
+        "browser_CONTROL_CENTER_ONLY",
+        "test_maintenance_page"
       ],
       "integration": [
         "test_tokens",
@@ -4864,6 +5105,7 @@
     "tests/layout_validation.cjs": "harness validator (default and NAV_ONLY)",
     "tests/settings_menus.cjs": "harness validator (default)",
     "tests/settings_roundtrip.cjs": "harness validator (default and SETTINGS_ONLY)",
+    "tests/charge_target_probe.cjs": "helper of test_charge_target_consumers.py: runs the frontend Charge Target helpers for the Python comparison",
     "tests/seg_parity.cjs": "shared check called by test_charger_page, test_notifications_recommended, test_preconditioning_ui",
     "tests/visual_review_health.cjs": "manual visual review utility (screenshots, no assertions); never run by CI or the validator",
     "tests/visual_review_maintenance.cjs": "manual visual review utility (screenshots, no assertions); never run by CI or the validator"
@@ -4872,7 +5114,11 @@
     "tests/ha_selector_double.js": "fake Home Assistant loaded by the harness and standalone browser tests",
     "tests/page_mocks.js": "page mocks for LANG_ONLY",
     "tests/language_known_missing.json": "data file read and rewritten by test_language_keys.cjs",
-    "tests/vehicle_view_baseline.json": "deterministic Vehicle Visualization baseline read by test_vehicle_view.cjs (rewritten only with --record)"
+    "tests/vehicle_view_baseline.json": "deterministic Vehicle Visualization baseline read by test_vehicle_view.cjs (rewritten only with --record)",
+    "tests/settings_search_exclusions.json": "data file read by the Settings search coverage check in test_control_center.cjs (setting keys that are stored but not user-facing, each with its reason)",
+    "tests/intelligent_cases.json": "shared Intelligent Climate decision cases read by test_preconditioning.py and by the Control Center intelligent group (backend and card preview must agree)",
+    "tests/fixtures/cost_timeline_contract.json": "written by test_ui_contracts.py from the real backend code and compared with it on every run; read by test_energy_cost_regressions.cjs and test_energy_sheet.cjs",
+    "tests/fixtures/maintenance_contract.json": "written by test_ui_contracts.py from the real backend code and compared with it on every run; read by test_next_service.cjs"
   },
   "groups": {
     "build_pipeline": [
@@ -4929,6 +5175,14 @@
     ],
     "python_backend": [
       "py_backend"
+    ],
+    "preconditioning": [
+      "py:test_preconditioning",
+      "browser_PRECOND_UI_ONLY",
+      "browser_PRECOND_NOTIFY_LINK_ONLY",
+      "browser_PRECOND_HERO_ONLY",
+      "browser_CONTROL_CENTER_GROUP_precondition",
+      "browser_CONTROL_CENTER_GROUP_intelligent"
     ]
   },
   "reference_scan_exclude": [
@@ -4941,6 +5195,7 @@
     "test_deploy_sync",
     "test_release_engine",
     "test_task_workflow",
+    "test_validation_reuse",
     "test_validation_runner"
   ],
   "python_tooling_note": "Development-tool tests (task helper, release engine, validation runner, deployment script). --affected runs the Python suite as py_backend (scripts/run_python_tests.py --skip-tooling, without these) and selects each of them only through its own files (areas validation_tooling, workflow_tooling, release_tooling, deployment_tooling, test_python). --full, --release, --backend and CI keep py_unittest (every module).",
@@ -5030,7 +5285,8 @@
     ".claude/worktrees/",
     ".claude/tmp/",
     ".pytest_cache/",
-    "__pycache__/"
+    "__pycache__/",
+    "screenshots/"
   ],
   "visual_classification": {
     "description": "Reduced selection for a PROVEN style-only change (validate.py visual_change): the task snapshot must hold the file's baseline text, every difference must lie inside the named static template literals, and no changed line may contain '${', a backtick or '<'. Anything else is FULL_AFFECTED. Never used by --files without a snapshot, --full, --release or CI.",
@@ -5315,5 +5571,21 @@
       "risk": "low",
       "select": []
     }
-  ]
+  ],
+  "shared_harness": [
+    "tests/test_browser.cjs",
+    "tests/cc_nav.cjs"
+  ],
+  "focus_groups": {
+    "custom_components/deepal_companion/frontend/precondition-controls.js": [
+      "browser_PRECOND_UI_ONLY",
+      "browser_CONTROL_CENTER_GROUP_precondition",
+      "browser_CONTROL_CENTER_GROUP_intelligent"
+    ],
+    "custom_components/deepal_companion/frontend/companion-precondition.js": [
+      "browser_PRECOND_UI_ONLY",
+      "browser_CONTROL_CENTER_GROUP_precondition",
+      "browser_CONTROL_CENTER_GROUP_intelligent"
+    ]
+  }
 }

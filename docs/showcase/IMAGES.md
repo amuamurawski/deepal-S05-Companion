@@ -52,3 +52,7 @@ New subjects with no old image: feature-card-energy, feature-maintenance, featur
 ## Not shown any more
 
 The old iPhone and Android lock-screen pictures were drawings, not screenshots, so they were not remade. The saved charging curve, the charge-cost reminder and custom sensors and buttons have their own banners (feature-charging-curve, feature-cost-reminder and feature-custom-tiles).
+
+## Outdated in 2.1.3
+
+`feature-maintenance` shows the Maintenance window of 2.1.0 (tabs Overview, Schedule, History, Setup). 2.1.3 replaced it with the summary and the Service timeline, so the banner is no longer used in the README until it is rebuilt from the current frontend with synthetic data. Other banners still show an accurate interface; the chart banners and the preconditioning schedule banner predate the 2.1.3 chart style and Intelligent Climate but remain correct.

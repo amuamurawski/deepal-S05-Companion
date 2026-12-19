@@ -98,13 +98,15 @@ const TITLES={
 };
 const short=id=>String(id||'').slice(-6);
 const clock=(sec,hass)=>{const f=window.__DEEPAL_COMPANION_UI.format(hass),ms=sec*1000,same=f.date(ms)===f.date(Date.now()),time=f.hm(ms,true);return same?time:f.dm(ms)+' '+time;};
-const span=(start,end)=>(start||'?')+'-'+(end||'full');
-const planText=p=>short(p.id)+(p.active?' on ':' off ')+span(p.start,p.end);
-function describe(row){
+const span=(start,end,clock=v=>v)=>(clock(start||'?')||'?')+'-'+(end?clock(end):'full');
+const planClockFor=hass=>{const F=window.__DEEPAL_COMPANION_UI?.format?.(hass);return v=>{if(!v)return '';try{return F?.clock?.(v)||v;}catch(_){return v;}};};
+const planText=(p,hass)=>{const cl=planClockFor(hass);return short(p.id)+(p.active?' on ':' off ')+span(p.start,p.end,cl);};
+function describe(row,hass){
+  const cl=planClockFor(hass);
   switch(row.event){
     case 'state':return String(row.entity||'?').split('.').pop()+': '+(row.old??'?')+' > '+(row.new??'?');
     case 'service':return row.service+' '+JSON.stringify(row.data||{});
-    case 'plan_added':case 'plan_changed':case 'plan_removed':return 'Car plan '+row.event.slice(5)+': '+short(row.plan_id)+' '+span(row.start,row.end)+(row.active?' (on)':' (off)');
+    case 'plan_added':case 'plan_changed':case 'plan_removed':return 'Car plan '+row.event.slice(5)+': '+short(row.plan_id)+' '+span(row.start,row.end,cl)+(row.active?' (on)':' (off)');
     default:return row.event;
   }
 }
@@ -244,7 +246,8 @@ export async function mountHealth(panel,stage,options={}){
     if(planView.pending){const p=document.createElement('p');p.className='health-meta';p.textContent=t("Waiting for the car's plan list. Showing what Home Assistant has.");box.append(p);}
     const facts=document.createElement('div');facts.className='health-plan-facts';
     const shown=planView.pending&&planView.times?.start&&planView.times?.end&&planView.switch?{start:planView.times.start,end:planView.times.end,active:planView.switch==='on'}:(planView.plans||[]).find(p=>p.id===planView.shown);
-    for(const [label,value] of [[t('Plan the app shows'),shown?shown.start+' - '+(shown.end||t('until full'))+' ('+(shown.active?t('on'):t('off'))+')':t('None')],[t('Active plans'),String((planView.active||[]).length)],[t('Switch in Home Assistant'),planView.switch==='on'?t('on'):planView.switch==='off'?t('off'):t('unknown')],...(planView.plan?[[t('Until full'),!planView.plan.full_supported?t('Not reported'):planView.plan.until_full===true?t('on'):planView.plan.until_full===false?t('off'):t('unknown')]]:[]),...((planView.requested_differs||[]).length?[[t('Last request'),t('Differs')]]:[])]){
+    const cl=planClockFor(panel._hass);
+    for(const [label,value] of [[t('Plan the app shows'),shown?(cl(shown.start)||'?')+' - '+(shown.end?cl(shown.end):t('until full'))+' ('+(shown.active?t('on'):t('off'))+')':t('None')],[t('Active plans'),String((planView.active||[]).length)],[t('Switch in Home Assistant'),planView.switch==='on'?t('on'):planView.switch==='off'?t('off'):t('unknown')],...(planView.plan?[[t('Until full'),!planView.plan.full_supported?t('Not reported'):planView.plan.until_full===true?t('on'):planView.plan.until_full===false?t('off'):t('unknown')]]:[]),...((planView.requested_differs||[]).length?[[t('Last request'),t('Differs')]]:[])]){
       const cell=document.createElement('div'),a=document.createElement('span'),b=document.createElement('b');a.textContent=label;b.textContent=value;cell.append(a,b);facts.append(cell);
     }
     box.append(facts);
@@ -258,7 +261,7 @@ export async function mountHealth(panel,stage,options={}){
       const first=plan.followed??(plan===(planView.plans||[])[0]);
       const who=plan.source==='app_or_car'||plan.id==='1'?t('app or car'):'HA';
       const id=plan.id+' ('+who+', '+(first?t('followed by the car'):t('older record'))+')';
-      for(const value of [id,plan.active?t('on'):t('off'),plan.start,plan.end||t('until full')])tr.insertCell().textContent=value;
+      for(const value of [id,plan.active?t('on'):t('off'),cl(plan.start)||'?',plan.end?cl(plan.end):t('until full')])tr.insertCell().textContent=value;
     }
     if(!(planView.plans||[]).length){const tr=body.insertRow(),td=tr.insertCell();td.colSpan=4;td.textContent=t('None');}
     scroll.append(table);box.append(scroll);
@@ -267,7 +270,7 @@ export async function mountHealth(panel,stage,options={}){
     const rows=planView.log||[];
     for(const row of rows){
       const line=document.createElement('div'),when=document.createElement('time'),from=document.createElement('em'),text=document.createElement('span');
-      when.textContent=clock(row.time,panel._hass);from.textContent=row.source==='deepal'?'car':'HA';if(row.event==='service'){const name=document.createElement('b');name.textContent=row.service;text.append(name);for(const [key,value] of Object.entries(row.data||{})){const chip=document.createElement('i');chip.className='chip';chip.textContent=key+': '+(value&&typeof value==='object'?JSON.stringify(value):String(value));text.append(' ',chip);}}else text.textContent=describe(row);
+      when.textContent=clock(row.time,panel._hass);from.textContent=row.source==='deepal'?'car':'HA';if(row.event==='service'){const name=document.createElement('b');name.textContent=row.service;text.append(name);for(const [key,value] of Object.entries(row.data||{})){const chip=document.createElement('i');chip.className='chip';chip.textContent=key+': '+(value&&typeof value==='object'?JSON.stringify(value):String(value));text.append(' ',chip);}}else text.textContent=describe(row,panel._hass);
       line.append(when,from,text);log.append(line);
     }
     if(!rows.length){const p=document.createElement('p');p.className='cp-empty';p.textContent=t('No plan activity in the last 7 days.');log.append(p);}

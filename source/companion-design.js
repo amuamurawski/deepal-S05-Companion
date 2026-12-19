@@ -45,9 +45,9 @@ const companionFuelCss=`
 const companionDesignCss = `
 :host{width:100%;margin-inline:auto;container-type:inline-size}
 ha-card[data-companion-design]{position:relative}
-/* The scrim is a real backdrop even when it is visually transparent: it covers the viewport, takes the tap that dismisses
-   the popup, and keeps the wheel and the touches from reaching the card and the dashboard behind it. */
-.sheet{pointer-events:auto;background:transparent;overscroll-behavior:contain}
+/* The backdrop covers the viewport, takes the tap that dismisses the popup, and keeps the wheel and the touches from
+   reaching the card and the dashboard behind it. Its colour and blur are POPUP_CSS (ui/ui-tools.js). */
+.sheet{pointer-events:auto}
 .sheet>.box{pointer-events:none;box-shadow:0 14px 60px #0009}.sheet.show>.box{pointer-events:auto}
 ha-card[data-companion-design=energy]{display:flex;flex-direction:column}
 ha-card[data-companion-design=energy]>.hero{order:1!important}
@@ -192,9 +192,9 @@ ha-card[data-companion-design=cockpit]>.actions{grid-column:2;grid-row:2;align-s
 ha-card[data-companion-design=cockpit]>.info{grid-column:1/-1;grid-row:3}
 ha-card[data-companion-design=cockpit]>.diag,ha-card[data-companion-design=cockpit]>.foot,ha-card[data-companion-design=cockpit]>.charge,ha-card[data-companion-design=cockpit]>.companion-cost-launch,ha-card[data-companion-design=cockpit]>.charging-curve-block{grid-column:1/-1}
 }
-@container(min-width:620px){
+@container(min-width:920px){
 ha-card[data-companion-design=tablet]{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:10px;align-items:start}
-ha-card[data-companion-design=tablet]>.hero{grid-column:1;grid-row:1/4;align-self:stretch;min-height:320px}
+ha-card[data-companion-design=tablet]>.hero{grid-column:1;grid-row:1/4;align-self:stretch;min-height:320px;min-width:0}
 ha-card[data-companion-design=tablet]>.stats{grid-column:2;grid-row:1}
 ha-card[data-companion-design=tablet]>.actions{grid-column:2;grid-row:2}
 ha-card[data-companion-design=tablet]>.info{grid-column:2;grid-row:3}

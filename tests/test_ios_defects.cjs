@@ -231,7 +231,8 @@ module.exports = async page => {
       await ev('window.calls.length = 0');
       const out = await ev(`(()=>{const i=${q('.cc-sheet [data-ac-field=from]')};i.focus();i.value='23:15';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));return {same:i===${q('.cc-sheet [data-ac-field=from]')},focus:${R}.activeElement===i,range:${q('[data-qh-range]')}.textContent}})()`);
       assert.equal(out.same && out.focus, true, entry + ': the time field is not replaced ' + JSON.stringify(out));
-      assert(out.range.startsWith('23:15'), entry + ': the summary follows ' + out.range);
+      const shown = await ev(`window.__DEEPAL_COMPANION_UI.format(window.testHass).clock('23:15')`);
+      assert(shown && out.range.startsWith(shown), entry + ': the summary follows the Home Assistant time format ' + shown + ' (' + out.range + ')');
       assert.equal(await ev(`window.calls.filter(c => c.op === 'notifications_set').length`), 0, entry + ': nothing is saved before Save');
       await ev(`${C}.closeSheet(false,false,true)`);
     }
@@ -497,5 +498,6 @@ module.exports = async page => {
   await size(1280, 900);
   assert.equal(await ev('(window.serviceCalls||[]).length'), commands0, 'no vehicle or charger command was sent');
   assert.equal(failures.length, 0, 'iPhone defect checks\n' + failures.join('\n'));
+  await require('./test_keyboard_viewport.cjs')(page); /* the on-screen keyboard in a popup (fake visual viewport) */
   console.log('IOS_DEFECTS: all checks passed');
 };

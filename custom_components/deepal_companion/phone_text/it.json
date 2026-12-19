@@ -106,7 +106,7 @@
   "Stopped by the schedule.": "Interrotto dalla programmazione.",
   "Recovered after a Home Assistant restart.": "Ripristinato dopo un riavvio di Home Assistant.",
   "Command timed out": "Comando scaduto (tempo massimo superato)",
-  "Charge limit reached · {0}%": "Limite di ricarica raggiunto · {0}%",
+  "Charge target reached · {0}%": "Obiettivo di ricarica raggiunto · {0}%",
   "Dry run: would stop charging at {0}%": "Prova: fermerebbe la ricarica al {0}%",
   "Charger released": "Caricatore sbloccato",
   "Charging limit paused": "Limite di ricarica in pausa",

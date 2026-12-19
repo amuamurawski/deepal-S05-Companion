@@ -50,7 +50,7 @@ async function open(page, kind) {
   await page.waitForFunction(k => {
     const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center');
     const veil = center.shadowRoot.querySelector('.cc-veil');
-    return !!(center.sheetOpen && center.sheetKind === k && veil && !veil.hidden && veil.querySelector('.cc-sheet[data-kind="' + k + '"] .sh-body'));
+    return !!(center.sheetOpen && center.sheetKind === k && veil && !veil.hidden && !veil.hasAttribute('data-moving') && veil.querySelector('.cc-sheet[data-kind="' + k + '"] .sh-body')); /* at rest: the entrance has finished */
   }, kind, { timeout: 30000 });
 }
 

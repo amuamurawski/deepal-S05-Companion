@@ -78,7 +78,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual({t["mode"] for t in entries}, modes)
         for t in entries:
             self.assertEqual(t["cmd"][1:], ["tests/test_browser.cjs"])
-            self.assertEqual(t["env"], {t["mode"]: "1"})
+            self.assertEqual({k: v for k, v in t["env"].items() if k != "CC_GROUP"}, {t["mode"]: "1"})  # CC_GROUP only narrows a Control Center group
 
     def _copy(self):
         tmp = pathlib.Path(tempfile.mkdtemp())
@@ -156,6 +156,79 @@ class RegistryTests(unittest.TestCase):
         self.assertLess(entries.index("gz_precheck"), entries.index("build"))
         self.assertLess(entries.index("build"), entries.index("generated_unchanged"))
         self.assertLess(entries.index("build"), entries.index("browser_default"))
+
+
+def focused_for(*paths):
+    plan = V.Plan("affected")
+    plan.level = "focused"
+    V.select(ROOT, REGISTRY, [{"path": p, "change": "modified", "source": "test"} for p in paths], plan)
+    return plan, [e["id"] for e in V.finalise(REGISTRY, plan)]
+
+
+FE = "custom_components/deepal_companion/frontend/"
+
+
+class FocusedTests(unittest.TestCase):
+    """--focused is targeted; --affected keeps its broad rules."""
+
+    def test_a_high_risk_backend_module_selects_the_tests_that_load_it_not_the_whole_suite(self):
+        plan, ids = focused_for("custom_components/deepal_companion/preconditioning.py")
+        self.assertIn("py:test_preconditioning", ids)
+        self.assertNotIn("py_backend", ids)
+        self.assertEqual(plan.escalations, [])
+        self.assertLessEqual(len([i for i in ids if i.startswith("py:")]), 3, ids)
+        _, wide = plan_for("custom_components/deepal_companion/preconditioning.py")
+        self.assertIn("py_backend", wide, "--affected keeps the whole Python suite")
+
+    def test_the_integration_level_still_runs_the_whole_suites(self):
+        code, out, _ = run_main(["--plan", "--integration", "--files", "custom_components/deepal_companion/preconditioning.py"])
+        self.assertEqual(code, 0)
+        self.assertIn("py_backend", out)
+
+    def test_a_registry_edit_selects_its_own_check_not_the_tooling_tests(self):
+        plan, ids = focused_for("scripts/test-registry.json")
+        self.assertEqual(ids, ["registry_check"])
+        self.assertTrue(plan.registry_changed)
+        _, wide = plan_for("scripts/test-registry.json")
+        self.assertIn("py:test_validation_runner", wide)
+
+    def test_a_file_with_declared_focus_groups_selects_them_instead_of_the_default_suite(self):
+        plan, ids = focused_for(FE + "precondition-controls.js")
+        for want in ("browser_PRECOND_UI_ONLY", "browser_CONTROL_CENTER_GROUP_precondition", "browser_CONTROL_CENTER_GROUP_intelligent"):
+            self.assertIn(want, ids)
+        for unwanted in ("browser_default", "browser_CONTROL_CENTER_ONLY", "browser_SECTIONS_ONLY", "browser_NOTIFY_RESTORE_ONLY", "py_backend"):
+            self.assertNotIn(unwanted, ids)
+        self.assertEqual(plan.escalations, [])
+
+    def test_the_shared_harness_helpers_select_a_mode_only_when_they_name_the_changed_file(self):
+        _, ids = focused_for(FE + "companion-control-center.js")
+        _, wide = plan_for(FE + "companion-control-center.js")
+        self.assertIn("browser_CONTROL_CENTER_ONLY", ids)
+        self.assertLess(len(ids), len(wide) + 1)
+
+    def test_every_focus_group_exists_and_is_covered_by_a_parent_or_runs_alone(self):
+        tests = V.by_id(REGISTRY)
+        for path, groups in REGISTRY["focus_groups"].items():
+            self.assertTrue((ROOT / path).exists(), path)
+            for gid in groups:
+                self.assertIn(gid, tests)
+        for tid in REGISTRY["groups"]["preconditioning"]:
+            self.assertIn(tid, tests)
+
+    def test_an_unmapped_file_needs_an_explicit_escalation(self):
+        code, _, err = run_main(["--focused", "--files", "totally_unmapped_file.xyz"], runner=never_run)
+        self.assertEqual(code, 2)
+        self.assertIn("ESCALATION_REQUIRED", err)
+        code, out, _ = run_main(["--plan", "--focused", "--escalate", "new file type, needs the broad selection", "--files", "totally_unmapped_file.xyz"])
+        self.assertEqual(code, 0)
+
+    def test_a_registry_group_can_be_run_directly_and_plans_its_checks(self):
+        code, out, _ = run_main(["--plan", "--group", "preconditioning"], runner=never_run)
+        self.assertEqual(code, 0)
+        for tid in ("py:test_preconditioning", "browser_CONTROL_CENTER_GROUP_intelligent"):
+            self.assertIn(tid, out)
+        code, _, err = run_main(["--plan", "--group", "nonsense"], runner=never_run)
+        self.assertEqual(code, 2)
 
 
 class SelectionTests(unittest.TestCase):
@@ -259,7 +332,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(entry["covered_by"], "py_unittest", "--full and --release run every module once")
         self.assertEqual(REGISTRY["affected_python_suite"], "py_backend")
         self.assertEqual(set(REGISTRY["python_tooling_tests"]),
-                         {"test_task_workflow", "test_release_engine", "test_validation_runner", "test_deploy_sync"})
+                         {"test_task_workflow", "test_release_engine", "test_validation_runner", "test_validation_reuse", "test_deploy_sync"})
         spec = importlib.util.spec_from_file_location("deepal_run_python_tests", ROOT / "scripts" / "run_python_tests.py")
         runner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner)

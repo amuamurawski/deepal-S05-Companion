@@ -4,6 +4,16 @@
 
 Open **Deepal Companion** from the sidebar. The paths below use the English menu names. **Card & appearance** is under **Settings** in the Control Center; **Charger setup**, **Charging profiles & tariffs** and the **Alert Center** are there too. Vehicle-specific controls and fields appear when the required entities are available.
 
+## Searching the settings
+
+**Settings → Search settings** looks through every setting, not only the main categories: the windows, every tab, section and setting of **Card & appearance**, and the settings inside Charger setup, Alert Center, Automation protection, Comfort defaults, Maintenance, Data management and Health. It reads names, descriptions, common synonyms (for example GPS and map for Vehicle location) and the translated names, ignoring capitals and accents; a part of a word is enough.
+
+- A name that matches ranks above a description that mentions the word, so **Location** lists **Vehicle location** first.
+- Each result shows its icon, its name, a short description and where it lives, for example *Settings › Card & appearance › Layout › Vehicle location*.
+- Choose a result: the right window opens (on the right tab and section), scrolls to the setting and marks it for a moment.
+- Settings that are switched off, and settings of the other vehicle type, follow the same rules as the pages themselves: a fuel setting is offered only for a plug-in hybrid.
+- **×** (or **Esc**) clears the search and shows the normal Settings page. **↓** moves into the results, **↑** back, **Enter** opens the first result.
+
 ## Card & appearance → Card profile and Card design
 
 The **Profile** box starts closed. Use the arrow next to the connection badge to open or close it; the badge stays visible.
@@ -94,7 +104,7 @@ Climate on-mode (the HVAC mode used when turning climate on) is in **Advanced �
 | Setting | Available choices |
 | --- | --- |
 | Charging details | Line, Text, Large or At the port |
-| Charging effect | Cable flow + port pulse, cable flow, port pulse, light sweep or None |
+| Charging effect | Cable flow + light pulse, cable flow, light pulse, light sweep or None. In Car View the charging scene shows the car plugged into a wall charger: the cable glows with a travelling light, the light pulse is on the charger's light strip and the light sweep passes over the car |
 
 The image’s charging details remain visible when the separate Charging section is hidden. The charging-curve switch is in **Advanced → Charging records**.
 
@@ -172,6 +182,8 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Space around the car | Compact, Standard or Roomy |
 | Card margins | Normal, Half or None |
 | Popup margins | Normal, Half or None |
+
+**Defaults:** **Card margins** and **Popup margins** are **None**. Popup margins also sets the outer margin of Control Center windows on a phone: 6 px at None, 9 px at Half and 18 px at Normal. **Card margins** and **Popup margins** are two independent settings: changing one never changes the other. A choice you saved earlier (Normal, Half or None) is kept; only new cards and new display profiles start at None. The highest-priority valid choice is used: an invalid local or profile value does not erase a valid lower-priority value, and **None** applies only when no value is valid. Stored invalid values are left unchanged.
 
 #### Colours
 
@@ -251,7 +263,7 @@ Advanced holds the settings most people set once. It has four categories: **App*
 | Duration | 1–15 minutes (the car limits remote climate to 15 minutes). The last value you use is remembered |
 | Start / Stop | In the Start panel here or in the card's Preconditioning panel. Start is disabled while an operation runs or when battery protection blocks it |
 | Scheduled preconditioning | Main switch for all schedules. Off by default; manual Start still works |
-| Schedules (up to 20) | Name, Repeat (Once, Daily, Mon–Fri, Custom days), Mode (Start at, Ready by), Date (Once), Start or Ready time, Duration or Preparation time, Temperature and an on/off switch |
+| Schedules (up to 20) | Name, Repeat (Once, Daily, Mon–Fri, Custom days), Mode (Start at, Ready by), Date (Once), Start or Ready time, Duration or Preparation time, Temperature (or, with **Intelligent Climate** on, its Cabin target and the two-handle Activation temperature range (Heat below, Cool above)) and an on/off switch |
 | Battery protection | Off by default. Minimum battery 10–50 % in 5 % steps, Block START at or below the minimum, Request STOP at the minimum, Apply while charging (on by default) |
 | Notifications | Set in **Alert Center → Rules → Preconditioning messages**: main switch, phones, events and test button |
 | Advanced: retries and checks | Attempts 1–3 (default 3), Wait between attempts 10–120 s (default 30 s), Wait for the car to answer 30–180 s (default 90 s) |
@@ -261,11 +273,19 @@ Battery protection and retries are under **Settings → Automation protection**;
 
 ## Charger setup → Charger limit
 
-The **Charger limit**, under **Settings → Charger setup**, stops charging at the **charging target**, which you set here with **Charge limit** (**Off**, or a slider from **50 to 100 % in steps of 5**). **100 %** is a valid full target: the charger is not stopped early, and the block says so. A stored 45, 77 or 97 % from an earlier version keeps its limit and is shown as a legacy target until you save a value from 50 to 100 in steps of 5. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
+Three words are used for charging, and each means one thing:
+
+| Term | Meaning |
+| --- | --- |
+| **Charge target** | The battery percentage you want. You set it in the Charge target editor (the limit button on the Energy tile, or **Settings → Charge target**) |
+| **Charger limit** | The mechanism that enforces the Charge target: it stops your own charger when the battery reaches it. You set it up under **Settings → Charger setup** |
+| **Charge plan** | The charging schedule that is sent to the car (start and end time, or start only) |
+
+The **Charger limit**, under **Settings → Charger setup**, stops charging at the **Charge target**, which you set in the Charge target editor (**Off**, or a slider from **50 to 100 %**: steps of 5 up to 95, then 1 % steps; the slider has its own **Off** stop at the far left, so Off never looks like 50 %, and Cancel keeps the saved value). The accepted values come from the backend, so the editor, the slider, the steppers and the arrow keys always agree with what a save accepts. **100 %** is a valid full target: the charger is not stopped early, and the block says so. A stored 45 or 77 % from an earlier version keeps its limit and is shown as a legacy target until you save a value from 50 to 100 %. The card's ring, estimate and notices use the same target. Companion needs no charger brand: you only pick your charger and it finds the rest. Settings need Home Assistant administrator rights; everyone can see the status. The same status also shows as the **Charger limit** tile in the card's info row, which you can hide or move under Card Settings → Layout → Info.
 
 | Setting | Available choices |
 | --- | --- |
-| Charge limit | The charging target: **Off**, or the slider (**50–100 % in steps of 5**). **100 %** means full and never stops early. A legacy 45/77/97 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
+| Charge target | The desired battery percentage: **Off**, or the slider (**50–100 %**: steps of 5 up to 95, then 1 % steps). **100 %** means full and never stops early. A legacy 45/77 % still works and is shown until you choose a new value. Shared by every display profile of the car and shown on the card |
 | Charger | The device of your wallbox. Choosing it fills in the stop control, the power and energy sensors, and which way it stops, from the device's own lock or switch. Changing it resets only the stop control and its direction; the power and energy sensors you chose are kept |
 | Charger type | **Auto (switch or lock)** (default) works as before. **Feyree (Tuya Local)** is for a wallbox that takes Start and Stop commands. Companion picks the charger's Start/Stop charging command (a dropdown or buttons), its power sensor and its status sensor. A line shows which command stops and which restarts the charge. Two small pickers appear only if the commands cannot be found. The stop is confirmed by the power and status sensors. For a Tuya cloud integration EV charger, choose **Auto (switch or lock)** (not yet tested on hardware): its on/off switch is the stop control, and Companion uses its status sensor (such as charger_charging, charger_pause or charger_end), its power sensor (kW) and its session energy sensor, not the total energy counter |
 | Stop control | The lock or switch that stops the charging, from any device (for a Feyree (Tuya Local) charger, the charger's Start/Stop charging command). Filled in automatically from the charger, and you can change it. **Choose another…** (last in the list) lists every lock and switch except the car's own door lock |
@@ -380,7 +400,7 @@ Three controls look similar and do different jobs. Keep them apart:
 
 | Control | What it decides | Where you set it | Who needs it |
 |---|---|---|---|
-| **Charge target** | The battery level you want, as a number (Off, or 50–100 % in steps of 5). The card's ring, the estimate and the notices use it | **Quick access → Charge target**, the Charger limit tile, or the card's Charge target control | Everyone |
+| **Charge target** | The battery level you want, as a number (Off, or 50–100 %: steps of 5 up to 95, then 1 % steps). The card's ring, the estimate and the notices use it | **Quick access → Charge target**, the Charger limit tile, or the card's Charge target control | Everyone |
 | **Charger limit** | Whether Companion switches **your own charger** off when the car reaches the target | **Settings → Charger setup** (the block on Charging Profiles & tariffs) | Owners of a switchable charger. Administrators set it |
 | **Charge plan** | The window the **car** may charge in: start at, end by, or **Until full** on the plug-in hybrid and on the S05 EV with a start-only plan | The **Charge plan** tile, the Energy tile, or **Quick access → Charge plan** | Everyone; a fixed window needs the car's own schedule support |
 
@@ -388,7 +408,7 @@ Practical rules:
 
 - The **Charge target** is a number; the **Charger limit** is the switch that acts on it. The limit does nothing when the target is Off or 100 %, because a full target never stops early.
 - The **Charge plan** belongs to the car. Companion sends it and reads it back; it does not act as a charger switch.
-- A saved 45, 77 or 97 % target from an older version keeps its enforcement and is shown as a legacy target until you save a value from 50 to 100 in steps of 5. The slider and the presets now accept exactly that range, so the panel never offers a value the backend refuses.
+- A saved 45 or 77 % target from an older version keeps its enforcement and is shown as a legacy target until you save a value from 50 to 100 %. The slider and the presets now accept exactly that range, so the panel never offers a value the backend refuses.
 - All three need administrator rights to change; everyone can read them. Each one is stored per vehicle, and the target also applies to every card profile of that car.
 
 ## Fixed times
@@ -464,7 +484,7 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `location_on` | off |
 | `location_entity` | "" |
 | `location_mode` | "expand" |
-| `location_hide` | on |
+| `location_hide` | off |
 | `info_custom` | [] |
 | `entities` | {} |
 | `images` | {} |
@@ -504,8 +524,8 @@ absent, so an upgraded profile needs no migration for a new key. The table is co
 | `pending_fx` | "arc" |
 | `charge_fx` | "flow_port" |
 | `toasts` | on |
-| `card_padding` | "half" |
-| `popup_padding` | "half" |
+| `card_padding` | "none" |
+| `popup_padding` | "none" |
 | `target_style` | "wheel" |
 | `accent_color` | "green" |
 | `toast_position` | "bottom" |

@@ -25,7 +25,8 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  const q=(f,a)=>page.evaluate(f,a);let fails=0;const ok=(n,c)=>{console.log(c?"ok  ":"FAIL",n);if(!c)fails++};
  const tile=()=>q(()=>{const t=card.shadowRoot.querySelector(".tile[data-ms]");return t?{v:t.querySelector(".v").childNodes[0].textContent.trim(),sub:t.querySelector(".sub")?.textContent||"",l:t.querySelector(".l").textContent,tone:t.dataset.tone||"",dot:!!t.querySelector(".cpd"),label:t.getAttribute("aria-label")}:null});
  const set=(ms)=>q(m=>{card._compMaintenance=m;card._force()},ms);
- const base={status:"ok",item:"general_service",name:"Annual service",remaining_km:11550,remaining_days:200,due_date:"2027-06-20",due_km:31550,progress:0.4,attention:0,time_only:false,mileage_unavailable:false,counts:{},items:[{id:"general_service",name:"Annual service",status:"ok",due_date:"2027-06-20",due_km:31550,remaining_days:200,remaining_km:11550},{id:"tyres",name:"Tyres",status:"overdue",due_date:"2026-01-01",due_km:1000,remaining_days:-300,remaining_km:-350}]};
+ /* the real backend answer (tests/test_ui_contracts.py), with the figures the tile tests read */
+ const cases=require("./fixtures/maintenance_contract.json"),base={...cases.overdue.card,status:"ok",remaining_km:11550,remaining_days:200,due_date:"2027-06-20",due_km:31550,progress:0.4};
  const before=await q(()=>card.shadowRoot.querySelectorAll(".info .tile:not([data-ms])").length);
  await set(base);
  let t=await tile();
@@ -53,9 +54,16 @@ const server=http.createServer((q,r)=>{const u=new URL(q.url,"http://x");const r
  ok("maintenance off: no tile", (await tile())===null);
  await set(base);
  await q(()=>card.shadowRoot.querySelector(".tile[data-ms]").click());await page.waitForTimeout(500);
- const sheet=await q(()=>({open:card._stSheet==="__maintenance",text:card._el.box.textContent,link:card._el.box.querySelector("a.msopen")?.getAttribute("href"),rows:card._el.box.querySelectorAll(".msr").length,req:window.calls.length}));
- ok("tap opens the read-only Maintenance details sheet", sheet.open&&/Next scheduled service/.test(sheet.text)&&/Tyres/.test(sheet.text)&&/350 km overdue/.test(sheet.text));
- ok("sheet lists all enabled items and links to the backend page", sheet.rows>=3&&sheet.link==="/deepal-companion#maintenance"&&sheet.req===0);
+ const sheet=await q(()=>({open:card._stSheet==="__maintenance",text:card._el.box.textContent,link:card._el.box.querySelector("a.msopen")?.getAttribute("href"),groups:[...card._el.box.querySelectorAll("details[data-mg]")].map(g=>g.open),rows:card._el.box.querySelectorAll(".mv-item").length,boxes:card._el.box.querySelectorAll(".msgrid,.msr").length,req:window.calls.length}));
+ ok("tap opens the read-only Maintenance sheet: one summary and the service groups", sheet.open&&/Next scheduled service/.test(sheet.text)&&/200 days remaining/.test(sheet.text)&&/Due at 31,550 km/.test(sheet.text)&&/20,000 km service/.test(sheet.text)&&sheet.boxes===0);
+ ok("every enabled item is in exactly one group, only the nearest is open, and the sheet links to the page", sheet.rows===cases.overdue.card.items.length&&sheet.groups.length===cases.overdue.card.groups.length&&sheet.groups.every((open,i)=>open===(i===0))&&sheet.link==="/deepal-companion#maintenance"&&sheet.req===0);
+ await q(()=>card._el.box.querySelectorAll("details[data-mg] summary")[2].click());await set({...base,remaining_km:11540});
+ ok("a data update keeps the opened groups and shows the new figure", await q(()=>/11,540 km remaining/.test(card._el.box.textContent)&&card._el.box.querySelectorAll("details[data-mg]")[2].open));
+ await q(()=>{card._stSheet=null;card._diagSheet=true;card._force();card._closeSheet();card._stSheet="__maintenance";card._force();});
+ ok("the sheet is written again after another sheet used the same window", await q(()=>/Next scheduled service/.test(card._el.box.textContent)));
+ await set({...base,groups:undefined});
+ ok("an older backend without groups asks for the restart and still shows the summary", await q(()=>/Restart Home Assistant/.test(card._el.box.textContent)&&/Annual service/.test(card._el.box.textContent)));
+ await set(base);
  ok("sheet has no editing controls", await q(()=>!card._el.box.querySelector("input,select,textarea")));
  await q(()=>card._closeSheet());
  await set({...base,remaining_km:10000});t=await tile();

@@ -3,7 +3,7 @@
  * and persistence stay with their owners in card.js and the bridge. */
 class DeepalS05Settings extends HTMLElement {
   connectedCallback() { I18N.watch(this.shadowRoot); }
-  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; }
+  disconnectedCallback() { this._tro?.disconnect(); this._tro = null; clearTimeout(this._hlTimer); }
   constructor() {
     super();
     this.attachShadow({ mode: "open" }); I18N.watch(this.shadowRoot);
@@ -17,7 +17,8 @@ class DeepalS05Settings extends HTMLElement {
     this._sig = s; this._cfg = c; this._render();
   }
   get cfg() { return this._cfg; }
-  _emit(p) { this.onPatch && this.onPatch(p); }
+  /* readOnly: a user who cannot change the shared card profile (the backend allows config_patch to administrators only) sees the settings but never sends a change. */
+  _emit(p) { if (this.readOnly) return; this.onPatch && this.onPatch(p); }
   _setTab(t) { this._tabRequest=(this._tabRequest||0)+1;this._tabLoading=false;this.tab=t;this.onTab&&this.onTab(t);this._render(); }
   async _navigateTab(t){
     if(t===this.tab&&!this._tabLoading)return;
@@ -145,11 +146,12 @@ class DeepalS05Settings extends HTMLElement {
       ${this._infoHtml(c)}
       <h4>Vehicle location</h4>
       <p class="hint">${esc(T("Native Home Assistant map — no API key or subscription needed."))}</p>
-      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card.")))}
+      ${this._tg("location_on", !!c.location_on, esc(T("Enable Vehicle location")), esc(T("Off: nothing is added to the card. The Location section in Sections only shows or hides its place on the card; it never turns the feature on.")))}
+      ${c.location_on && (c.hidden || []).includes("location") ? `<p class="hint">${esc(T("The location section is hidden in Sections above. The feature stays on and the map stays in the Control Center."))}</p>` : ""}
       ${c.location_on ? `<label class="field">${esc(T("Location entity"))}<input type="text" ${ENTITY_FIELD_ATTRS} data-set="location_entity" data-text value="${esc(c.location_entity || "")}" placeholder="${esc(locEntity(this._hass, c) || T("Automatic"))}"></label>
       <p class="hint">${esc(T("Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen."))}</p>
       ${this._opt(T("Display mode"), this._seg("location_mode", locMode(c), [["embed", T("Embedded")], ["expand", T("Expandable")], ["popup", T("Popup")], ["hero", T("Hero map")]]), T("Embedded: a compact ambient map. Expandable: a compact location strip. Popup: a Quick Action that opens the window. Hero map: a button in the vehicle image switches it between the vehicle and the map."))}
-      ${this._tg("location_hide", c.location_hide !== false, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
+      ${this._tg("location_hide", c.location_hide === true, esc(T("Hide when the location is unavailable")), esc(T("On: no empty place and no map. Off: a short note stays.")))}
       ${locMode(c) === "popup" ? `<p class="hint">${esc(T("The Location button follows Control buttons above."))}</p>` : ""}` : ""}`;
   }
   _tiles(items) { return `<div class="tgrid">${items.map(([attr, k, l, on, ic]) => `<button class="tile ${on ? "on" : ""}" ${attr}="${esc(k)}" aria-pressed="${!!on}">${ic || ""}<span>${l}</span><i class="tk"></i></button>`).join("")}</div>`; }
@@ -163,19 +165,19 @@ class DeepalS05Settings extends HTMLElement {
       flow_port: `<path class="fl" d="M5 35Q12 22 27 17"/>${dot(32, 15, 4)}`,
       sweep: `<clipPath id="fxc"><rect x="8" y="14" width="28" height="16" rx="6"/></clipPath><rect class="cr" x="8" y="14" width="28" height="16" rx="6"/><g clip-path="url(#fxc)"><rect class="bd" x="0" y="10" width="9" height="24"/></g>`
     };
-    const items = [["none", "None", "None"], ["port", "Port pulse", "Pulse at the charge port"], ["flow", "Cable flow", "Energy flow along the cable"], ["flow_port", "Flow + pulse", "Cable flow + port pulse"], ["sweep", "Light sweep", "Light sweep across the car"]];
+    const items = [["none", "None", "None"], ["port", "Light pulse", "Pulse of the charger light (at the charge port on photos)"], ["flow", "Cable flow", "Energy flow along the cable"], ["flow_port", "Flow + pulse", "Cable flow + light pulse"], ["sweep", "Light sweep", "Light sweep across the car"]];
     return `<div class="fxg">${items.map(([k, l, long]) => `<button class="fx ${cur === k ? "on" : ""}" data-sset="charge_fx|${k}" aria-pressed="${cur === k}" title="${esc(T(long))}"><i class="fxp"><svg viewBox="0 0 44 44" aria-hidden="true">${art[k]}</svg></i><span>${l}</span></button>`).join("")}</div>`;
   }
   _pick(key, cur, items) { return `<div class="fxg pvg">${items.map(([v, l, art]) => `<button class="fx pv ${cur === v ? "on" : ""}" data-sset="${key}|${v}" aria-pressed="${cur === v}"><i class="pvp" aria-hidden="true">${art}</i><span>${esc(T(l))}</span></button>`).join("")}</div>`; }
-  _chgPreviews(c) {
-    /* the card's own car photo (same colour as the card), small, so the preview shows the real result */
-    const color = CAR_COLORS.some((x) => x[0] === c.car_color) ? c.car_color : "black", src = `${SCRIPT_BASE}images/` + "iso/" + color + "/base.webp";
-    const car = `<img class="pcar" src="${esc(layerAsset(src))}" alt="" loading="lazy" decoding="async">`;
+  _chgPreviews() {
+    /* the charging scene picture the card shows while the charger is connected, with each style where the card puts it */
+    const src = `${SCRIPT_BASE}images/` + "charge/scene.webp";
+    const car = `<img class="pscene" src="${esc(layerAsset(src))}" alt="" loading="lazy" decoding="async">`;
     return [
-      ["line", "Line", `${car}<b class="pl line">⚡ 7.2 kW · 1h 20m · AC</b>`],
-      ["text", "Text", `${car}<b class="pl txt"><em>7.2 kW</em><small>1h 20m remaining</small><small class="u">AC</small></b>`],
-      ["big", "Large", `${car}<b class="pl big"><em>7.2<small>kW</small></em><small>AC · 1h 20m</small></b>`],
-      ["beside", "At the port", `${car}<b class="pl port"><em>7.2 kW</em><small>1h 20m</small></b><i class="pdot"></i>`]
+      ["above", "Above", `${car}<b class="pl above"><em>16 A</em><small>1h 20m · AC</small></b>`],
+      ["beside", "Beside", `${car}<b class="pl beside"><em>16 A</em><small>1h 20m · AC</small></b>`],
+      ["split", "Split", `${car}<b class="pl lft"><em>16 A</em></b><b class="pl rgt">1h 20m</b>`],
+      ["icons", "Icons", `${car}<b class="pl icn"><span>${ico("bolt")}16 A</span><span>${ico("timer")}1h 20m</span><span>${ico("plug")}AC</span></b>`]
     ];
   }
   _tilePreviews() { /* mini copies of the real Energy tile (title, range lines, ring or half gauge), so the choice looks like the result */
@@ -374,8 +376,8 @@ class DeepalS05Settings extends HTMLElement {
       ${this._opt("Car side (3/4 view)", this._seg("car_side", ["driver", "passenger"].includes(c.car_side) ? c.car_side : "auto", [["auto", "Auto"], ["driver", "Driver"], ["passenger", "Passenger"]]), "Which side of the car the 3/4 view shows. Auto: the passenger side while only passenger-side doors or windows are open. Driver / Passenger: always that side; the doors, windows and signals follow it.")}
       <h4>Margins</h4>
       <div class="cvrow">
-      ${this._opt("Card margins", this._seg("card_padding", c.card_padding || "normal", [["normal", "Normal"], ["half", "Half"], ["none", "None"]]), "“None”: the image goes edge to edge.")}
-      ${this._opt("Popup margins", this._seg("popup_padding", c.popup_padding || "normal", [["normal", "Normal"], ["half", "Half"], ["none", "None"]]))}
+      ${this._opt("Card margins", this._seg("card_padding", spacingChoice(c.card_padding), [["normal", "Normal"], ["half", "Half"], ["none", "None"]]), "“None”: the image goes edge to edge.")}
+      ${this._opt("Popup margins", this._seg("popup_padding", spacingChoice(c.popup_padding), [["normal", "Normal"], ["half", "Half"], ["none", "None"]]))}
       </div>
       <h4>Messages</h4>
       <div class="mrow">
@@ -410,7 +412,7 @@ class DeepalS05Settings extends HTMLElement {
   _tabCharge(c) {
     const fu = hasFuel(this._hass, c);
     return `<h4>Charging details</h4>
-      ${this._opt("Style", this._pick("charge_style", ["line", "text", "big", "beside"].includes(c.charge_style) ? c.charge_style : "line", this._chgPreviews(c)), "Current, time remaining and charging type as text on the image.")}
+      ${this._opt("Style", this._pick("charge_style", ({ line: "above", text: "above", big: "above", ring: "above", progress: "above", tag: "beside", panel: "split" })[c.charge_style] || c.charge_style || "split", this._chgPreviews()), "Current, time remaining and charging type as text on the image.")}
       <h4>Charging effect</h4>
       <div class="field">Charging effect on the car${this._fxCards(c.charge_fx || "flow_port")}</div>
       <h4>Energy tile</h4>
@@ -508,6 +510,90 @@ class DeepalS05Settings extends HTMLElement {
     return out.map((x) => `<h4 data-cat="${esc(x.cat)}">${x.title}</h4>${x.html}`).join("");
   }
 
+  /* The searchable list of this editor's own settings (Settings search in the Control Center). It is read from the editor's
+     own markup, tab by tab and section by section, so a setting added to a tab is searchable without a second list, and
+     the list always follows the vehicle type and the other conditions the editor itself applies. Texts are the English
+     keys (the caller translates them). Each entry: tab, section, label, note and the setting keys the row writes. */
+  catalog(c) {
+    const saved = I18N.tdict, plain = (h) => String(h || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), out = [], at = new Map();
+    const text = (el, drop) => { if (!el) return ""; const k = el.cloneNode(true); k.querySelectorAll(drop || "small,i,input,select,textarea,svg,ha-icon,style").forEach((x) => x.remove()); return k.textContent.replace(/\s+/g, " ").trim(); };
+    /* A setting stays findable while the feature that owns it is switched off: the editor hides the options of an
+       off feature, so the list is read three times (as configured, every switch on, every switch off) and merged. */
+    const flip = (on) => { const v = { ...c }; for (const k of Object.keys(DEFAULTS)) if (typeof DEFAULTS[k] === "boolean") v[k] = on; return on ? { ...v, refuel_source: "level", tire_check: "both" } : v; }; /* a choice that adds options of its own (fuel level, own tyre limits) */
+    const tabs = [["layout", "Layout"], ["look", "Appearance"], ["controls", "Controls"], ["charge", "Charging"], ["vehicle", "Vehicle"], ["advanced", "Advanced"]];
+    /* the setting keys one piece of markup writes: switches, choices, numbers, steppers, and the lists that hold an order and a hidden set */
+    const listKeys = (kind) => ({ sec: ["order", "hidden"], top: ["top_buttons", "top_buttons_hidden"], info: ["info_order"], info_custom: ["info_custom"] }[kind] || ["buttons", "buttons_hidden"]);
+    const keysOf = (html) => {
+      const out = new Set();
+      for (const m of html.matchAll(/\sdata-(?:set|sset|tgl|stp)="([^"|]+)/g)) out.add(m[1]);
+      for (const [attr, key] of [["hs", "hero_show"], ["conf", "confirm"], ["info", "info"], ["dreset", "diag_ignore"], ["dall", "diag_ignore"], ["diag", "diag"], ["img", "images"], ["addent", "entities"]]) if (html.includes(` data-${attr}`)) out.add(key);
+      for (const m of html.matchAll(/\sdata-(?:dk|vis|mv|add)="([^"|]+)/g)) listKeys(m[1]).forEach((k) => out.add(k));
+      return [...out];
+    };
+    I18N.tdict = null;
+    try {
+      for (const cfg of [c, flip(true), flip(false)]) {
+        const fns = { vehicle: () => this._tabVehicle(cfg), layout: () => this._tabLayout(cfg), look: () => this._tabLook(cfg), controls: () => this._tabControls(cfg), charge: () => this._tabCharge(cfg) };
+        for (const [tab, tabName] of tabs) {
+          const body = tab === "advanced" ? this._tabAdvanced(cfg) : this._arrange(tab, fns[tab]());
+          const parts = body.split(/<h4(?: data-cat="[^"]*")?>/), cats = [...body.matchAll(/<h4(?: data-cat="([^"]*)")?>/g)].map((m) => m[1] || "");
+          parts.slice(1).forEach((x, i) => {
+            const cut = x.indexOf("</h4>"), section = plain(x.slice(0, cut)), rest = x.slice(cut + 5), group = cats[i] || "";
+            const base = { tab, tabName, group, section };
+            const put = (row) => { const id = `${tab}|${section}|${row.head ? "" : row.label}`, seen = at.get(id); if (seen) { for (const k of row.keys) if (!seen.keys.includes(k)) seen.keys.push(k); if (!seen.note && row.note) seen.note = row.note; return; } at.set(id, row); out.push(row); };
+            const head = { ...base, label: section, note: "", keys: [], head: true };
+            put(head);
+            const tpl = document.createElement("template"); tpl.innerHTML = rest;
+            const rows = [...tpl.content.querySelectorAll(".opt,.orow,.row.tg,button.tile,label.field,.lvrow,label.sw-c,.row[data-dk],.row.status-tile")], taken = new Set();
+            for (const el of rows) {
+              if (rows.some((o) => o !== el && o.contains(el))) continue;
+              let label, note = "";
+              if (el.matches(".opt")) { label = text(el.querySelector(".ol")); note = text(el.querySelector(".ol small"), "i,svg,style"); }
+              else if (el.matches(".orow")) { label = text(el.querySelector("summary span")); note = text(el.querySelector("details p"), "svg,style"); }
+              else if (el.matches("button.tile")) { label = text(el.querySelector("b") || el.querySelector("span")); note = text(el.querySelector("small"), "svg,style"); }
+              else if (el.matches(".row.tg")) { label = text(el.querySelector("span")); note = text(el.querySelector("span small"), "i,svg,style"); }
+              else if (el.matches(".lvrow,label.sw-c")) { label = text(el.querySelector(".sw-c span") || el.querySelector("span")); }
+              else if (el.matches(".row[data-dk],.row.status-tile")) { label = text(el.querySelector(":scope > span")); }
+              else { label = text(el); }
+              if (!label || label.length > 120) continue;
+              const keys = keysOf(el.outerHTML); keys.forEach((k) => taken.add(k));
+              put({ ...base, label, note, keys, head: false });
+            }
+            /* a key the section writes that no row above names (a custom control): it stays reachable through the section */
+            for (const k of keysOf(rest)) if (!taken.has(k) && !at.get(`${tab}|${section}|`).keys.includes(k)) at.get(`${tab}|${section}|`).keys.push(k);
+          });
+        }
+      }
+    } finally { I18N.tdict = saved; }
+    return out;
+  }
+  /* Opens the tab and section of a setting found by the search, scrolls to it and marks it for a moment. */
+  reveal(target) {
+    const sr = this.shadowRoot, fold = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    if (target.tab && target.tab !== this.tab) this._setTab(target.tab);
+    const ids = [`${target.tab}:${target.section}`, `${target.tab}:${T(target.section)}`];
+    const grp = [...sr.querySelectorAll(".grp[data-sec]")].find((g) => ids.includes(g.dataset.sec));
+    if (!grp) return false;
+    if (grp.classList.contains("cl")) grp.querySelector(":scope > .gh")?.click();
+    let row = null;
+    if (!target.head) for (const k of target.keys || []) {
+      const hit = sr.querySelector(`[data-set="${k}"],[data-sset^="${k}|"],[data-tgl="${k}"],[data-stp^="${k}|"]`);
+      if (hit && grp.contains(hit)) { row = hit.closest(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c") || hit; break; }
+    }
+    if (!row && !target.head) {
+      const want = fold(T(target.label)), en = fold(target.label);
+      row = [...grp.querySelectorAll(".opt,.orow,.field,.row.tg,button.tile,.lvrow,.sw-c,.row[data-dk]")].find((el) => { const v = fold(el.textContent); return v.startsWith(want) || v.startsWith(en); }) || null;
+    }
+    /* an option hidden because its feature is off: mark the switch that turns the feature on */
+    if (!row && !target.head) row = grp.querySelector(".row.tg");
+    const mark = row || grp;
+    const calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    mark.scrollIntoView({ block: row ? "center" : "start", behavior: calm ? "auto" : "smooth" });
+    sr.querySelectorAll(".hl").forEach((x) => x.classList.remove("hl"));
+    mark.classList.add("hl"); clearTimeout(this._hlTimer); this._hlTimer = setTimeout(() => mark.classList.remove("hl"), 2400);
+    return true;
+  }
+
   _render() {
     const c = this._cfg;
     if (!c) return;
@@ -527,9 +613,10 @@ class DeepalS05Settings extends HTMLElement {
     }).join("");
     const snap = UI.pillSnap(this.shadowRoot), flips = UI.flipSnap(this.shadowRoot);
     this._keepScroll(() => {
-      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap">${this._tabs()}${grouped}</div>`;
+      this.shadowRoot.innerHTML = `<style>${SETTINGS_CSS}</style><div class="wrap${this.readOnly ? " ro" : ""}">${this._tabs()}${this.readOnly ? `<p class="hint ro-note" role="note">${esc(T("Only an administrator can change the card settings. You can look at them here."))}</p>` : ""}${grouped}</div>`;
       const flip = UI.flipPrime(this.shadowRoot, flips);
       this._bind(); this._wireTabs(); UI.pillApply(this.shadowRoot, snap);
+      if (this.readOnly) this.shadowRoot.querySelectorAll(".gb input,.gb select,.gb textarea,.gb button").forEach((el) => { el.disabled = true; }); /* the section headers, tabs and the collapse choice stay personal and usable */
       this.shadowRoot.querySelectorAll(".grp > .gh").forEach((h) => h.addEventListener("click", () => { const g = h.parentElement, open = g.classList.toggle("cl") === false, st = lsRead(SEC_KEY), m = st && typeof st === "object" ? { ...st } : {}; delete m.all; this.shadowRoot.querySelectorAll(".grp[data-sec]").forEach((x) => { m[x.dataset.sec] = !x.classList.contains("cl"); }); h.setAttribute("aria-expanded", String(open)); lsWrite(SEC_KEY, m); this._fitTiles?.(); }));
       this._tro?.disconnect(); const wr = this.shadowRoot.querySelector(".wrap"); this._fitTiles();
       if (wr && typeof ResizeObserver === "function") { let lw = wr.clientWidth; this._tro = new ResizeObserver(() => { if (wr.clientWidth !== lw) { lw = wr.clientWidth; this._fitTiles(); } }); this._tro.observe(wr); }
@@ -574,7 +661,7 @@ class DeepalS05Settings extends HTMLElement {
     const c = new Proxy({}, { get: (_, k) => (this._cfg ? this._cfg[k] : undefined) });
     /* drag-and-drop reordering (sections / buttons): you grab the handle on the left; the arrows stay as an alternative */
     sr.addEventListener("pointerdown", (e) => {
-      const g=e.target.closest?.('.grip');if(!g||(e.pointerType==='mouse'&&e.button!==0))return;
+      const g=e.target.closest?.('.grip');if(this.readOnly||!g||(e.pointerType==='mouse'&&e.button!==0))return;
       const row=g.closest('.row'),list=row?.parentElement;if(!list)return;
       startReorder(e,g,row,list,(from,to)=>{
         const rows=[...list.children],kind=row.dataset.dk,key=this._sortKey(kind),arr=[...c[key]];
@@ -607,7 +694,7 @@ class DeepalS05Settings extends HTMLElement {
         s.has(id) ? s.delete(id) : s.add(id);
         return this._emit({ [key]: [...s] });
       }
-      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const now = window.__DEEPAL_COMPANION_UI?.chargeTargetValue?.(cur) ?? 0; v = dir > 0 ? (now === 0 ? 50 : Math.min(100, Math.ceil((now + 1) / 5) * 5)) : (now <= 50 ? 0 : Math.max(50, Math.floor((now - 1) / 5) * 5)); } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
+      if (d.stp) { const [key, dl] = d.stp.split("|"), r = NUM_RANGE[key] || [0, 1e9], cur = Number(c[key] ?? DEFAULTS[key]) || 0, dir = Number(dl); let v = Math.round((cur + dir) * 100) / 100; if (key === "charge_target") { const ui = window.__DEEPAL_COMPANION_UI, policy = c.constraints?.charge_target, now = ui?.chargeTargetValue?.(cur, policy) ?? 0; v = ui?.chargeTargetStep ? ui.chargeTargetStep(now, dir, policy) : now; } return this._emit({ [key]: Math.min(r[1], Math.max(r[0], v)) }); }
       if (d.sset) { const i = d.sset.indexOf("|"), key = d.sset.slice(0, i), value = d.sset.slice(i + 1); return this._emit({ [key]: typeof DEFAULTS[key] === "number" ? Number(value) : value }); }
       if (d.tgl) return this._emit({ [d.tgl]: c[d.tgl] === false });
       if (d.hs) { const x = new Set(c.hero_show || []); x.has(d.hs) ? x.delete(d.hs) : x.add(d.hs); return this._emit({ hero_show: HERO_SHOW_OPTS.map((o) => o[0]).filter((k) => x.has(k)) }); }

@@ -93,16 +93,37 @@ window.__DEEPAL_COMPANION_UI = {
   pillSnap: (root) => UI.pillSnap(root),
   pillApply: (root, snap) => UI.pillApply(root, snap),
   pillKey: (box) => UI.pillKey(box),
+  /* the shared popup lifecycle (ui/ui-tools.js): the same spring, backdrop, drag and question dialog as the card's sheets */
+  popupCss: POPUP_CSS,
+  controlsCss: CONTROLS_CSS, /* one button and one tab switch for every workspace */
+  drawer: (layer, options) => UI.drawer(layer, options),
+  noChain: (layer) => UI.noChain(layer),
+  outsideClose: (dialog, close) => UI.outsideClose(dialog, close),
+  modal: (dialog, close) => UI.modal(dialog, close),
+  confirmDialog: (host, title, text, label, config) => UI.confirmDialog(host, title, text, label, config),
+  /* minutes of the day <-> "HH:MM" */
+  toMinutes: (hhmm) => UI.toMinutes(hhmm),
+  fromMinutes: (minutes) => UI.fromMinutes(minutes),
+  /* the Service Timeline shown by the card's Maintenance sheet and the Maintenance workspace (companion-info-tiles.js) */
+  maintenance: { css: () => maintenanceCss(), summary: maintenanceSummary, groups: maintenanceGroups, open: maintenanceOpen },
   /* Pages outside the card (dashboard, notifications) use the same translation dictionary as the card. */
   watchLanguage(root) { I18N.watch(root); },
   /* A page that writes translated text itself (not watched text) redraws it when the dictionary changes; returns the unsubscribe. */
+  lang: () => I18N.lang,
   onLanguage(redraw) { const sub = { _force: redraw }; I18N.subs.add(sub); return () => I18N.subs.delete(sub); },
   /* A page that left the DOM drops its observer, so a closed dashboard is not kept in memory. */
   pruneLanguage() { I18N.prune(); },
   t: (s, ...a) => I18N.t(s, a),
-  /* the one charging-target range, shared by the card, the Control Center and the settings */
-  chargeTargetValue: (raw) => UI.chargeTargetValue(raw),
-  chargeTargetLegacy: (raw) => UI.chargeTargetLegacy(raw),
+  /* the one Charge Target policy, shared by the card, the Control Center and the settings; `policy` is the backend's
+     config.constraints.charge_target (the built-in copy is only the fallback for an older backend) */
+  chargeTargetPolicy: (raw) => UI.chargeTargetPolicy(raw),
+  chargeTargetValue: (raw, policy) => UI.chargeTargetValue(raw, policy),
+  chargeTargetValid: (raw, policy) => UI.chargeTargetValid(raw, policy),
+  chargeTargetLegacy: (raw, policy) => UI.chargeTargetLegacy(raw, policy),
+  chargeTargetOffPos: (policy) => UI.chargeTargetOffPos(policy),
+  chargeTargetSliderValue: (target, policy) => UI.chargeTargetSliderValue(target, policy),
+  chargeTargetSnap: (raw, policy) => UI.chargeTargetSnap(raw, policy),
+  chargeTargetStep: (raw, dir, policy) => UI.chargeTargetStep(raw, dir, policy),
   tError,
   settingsTag: SETTINGS_TAG,
   version: CARD_VERSION,
@@ -144,6 +165,8 @@ window.__DEEPAL_COMPANION_UI = {
   displayZone: hass => haDisplayZone(hass),
   /* Page-level regional presentation, always from the effective Home Assistant settings (never a Companion setting). */
   dateOnly: (iso, hass, long) => haDateOnly(iso, hass, long),
+  dateLabel: (iso, hass, opts) => haDateLabel(iso, hass, opts),
+  clock: (hhmm, hass) => haClock(hhmm, hass),
   money: (hass, value, currency, digits) => haMoney(hass, value, currency, digits),
   numberLocale: hass => haNumberLocale(hass),
   loadEnergy,
@@ -210,11 +233,18 @@ window.__DEEPAL_COMPANION_UI = {
       put('lock.doors','locked');put('binary_sensor.cloud_connection','on');
       const sim=mode==='limit-wait'?'ac':mode==='limit-stop'?'plugged':mode,charging=sim==='ac'||sim==='dc',plugged=charging||sim==='plugged'||sim==='complete';
       put('binary_sensor.charging',charging?'on':'off');put('binary_sensor.charger_plugged',plugged?'on':'off');
-      put('sensor.battery_level',mode==='complete'?100:mode==='limit-stop'?80:68,{unit_of_measurement:'%'});
+      put('sensor.battery_level',mode==='complete'?100:mode==='limit-stop'?80:mode==='low-battery'?12:68,{unit_of_measurement:'%'});
       put('sensor.ac_charge_current',sim==='ac'?16:0,{unit_of_measurement:'A'});put('sensor.dc_charge_current',sim==='dc'?120:0,{unit_of_measurement:'A'});put('sensor.charge_current',sim==='ac'?16:0,{unit_of_measurement:'A'});
       put('sensor.charging_type',sim==='dc'?'DC':plugged?'AC':'');put('sensor.remaining_charge_time_h_mm',charging?(sim==='dc'?'00:25':'01:20'):'00:00');
       put('sensor.last_updated',now);put('binary_sensor.climate_on',mode==='climate'?'on':'off');put('climate.cabin_climate',mode==='climate'?'cool':'off',{temperature:22,current_temperature:28,hvac_action:mode==='climate'?'cooling':'off',hvac_modes:['off','auto','cool','heat'],min_temp:16,max_temp:30});
       if(mode==='alerts'){put('binary_sensor.tire_pressure_warning','on');put('binary_sensor.12_v_battery_warning','on');}
+      /* More card states to look at: unlocked (handles light up), windows open (front half, rear fully), heating a cold cabin,
+         low battery, no connection to the car (data three hours old). Service overdue is the card's own maintenance example (card.js). */
+      if(mode==='unlocked')put('lock.doors','unlocked');
+      if(mode==='windows')for(const [p,v] of [['front',40],['rear',100]])for(const sd of ['left','right']){put(`sensor.${p}_${sd}_window_opening`,v,{unit_of_measurement:'%'});put(`binary_sensor.${p}_${sd}_window_open`,'on');}
+      if(mode==='heating'){put('binary_sensor.climate_on','on');put('climate.cabin_climate','heat',{temperature:22,current_temperature:6,hvac_action:'heating'});put('sensor.inside_temperature',6,{unit_of_measurement:'°C'});}
+      if(mode==='low-battery')put('sensor.remaining_range',45,{unit_of_measurement:'km'});
+      if(mode==='offline'){put('binary_sensor.cloud_connection','off');put('sensor.last_updated',new Date(Date.parse(now)-3*3600000).toISOString());}
       const demo=this.demoAt(mode,card?._demoT||0),lamp=demo.lamp;
       if(mode==='lights'&&(lamp.l||lamp.r))for(const sd of ['left','right'])put(`binary_sensor.front_${sd}_door`,'on'); /* the front doors open while the signals flash, so both mirrors show theirs */
       if(this.LAMP_DEMOS[mode]&&mode==='lights')for(const p of ['front','rear'])for(const sd of ['left','right'])put(`sensor.${p}_${sd}_window_opening`,demo.w,{unit_of_measurement:'%'});

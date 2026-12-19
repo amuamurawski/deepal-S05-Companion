@@ -37,8 +37,8 @@ module.exports = async page => {
       precondition_set: payload => { Object.assign(cc.precondition, payload.value || {}); return snapshot(); },
       charger_limit_get: charger,
       charger_limit_set: () => charger(),
-      /* The backend's plan_set: it sends the schedule command, then the Until full switch when asked (same list the card test reads). */
-      plan_set: d => { window.serviceCalls.push(['deepal', 'set_charge_schedule', { start_time: d.start_time, end_time: d.end_time, enabled: d.enabled }]); if ('until_full' in d) window.serviceCalls.push(['switch', d.until_full ? 'turn_on' : 'turn_off', { entity_id: 'switch.s05_charge_schedule_to_full' }]); return { ok: true }; },
+      /* The backend's plan_set: an enabled Until full save is recorded as its request, every other save as the schedule command. */
+      plan_set: d => { if (d.no_end && d.enabled) { window.serviceCalls.push(['plan_set', 'no_end', { start_time: d.start_time }]); return { ok: true }; } if (d.until_full && d.enabled) { window.serviceCalls.push(['plan_set', 'until_full', d]); return { ok: true }; } window.serviceCalls.push(['deepal', 'set_charge_schedule', { start_time: d.start_time, end_time: d.end_time, enabled: d.enabled }]); return { ok: true }; },
       plan_debug_get: () => ({ available: true, pending: false, plans: [{ id: 'plan-1', start: '23:00', end: '07:00', days: [0, 1, 2, 3, 4] }], active: [], shown: 'plan-1', switch: null, mismatch: false, log: [], retention_days: 30, now: nowMs / 1000 }),
       /* The owner's car logs: several changes of one parking session, one whole charge, one other event. */
       car_log_get: () => ({
@@ -211,7 +211,8 @@ module.exports = async page => {
   const agendaWith = patch => page.evaluate(patch => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); center.__ag = center.__ag || { data: { ...center.data }, errors: { ...center.errors } }; Object.assign(center.data, patch.data || {}); for (const key of patch.unset || []) delete center.data[key]; Object.assign(center.errors, patch.errors || {}); center.paint(); }, patch);
   await agendaWith({ data: { plan: { available: true, switch: 'on', times: { start: '22:00', end: '06:00' }, plans: [], active: [] } } });
   ag = await agenda();
-  assert.match(ag.plan.text, /Daily 22:00–06:00/, 'the plan window as the car reports it, overnight included, no date computed');
+  const planDaily=await page.evaluate(()=>{const f=window.__DEEPAL_COMPANION_UI.format(window.testHass);return 'Daily '+f.clock('22:00')+'–'+f.clock('06:00');});
+  assert.ok(ag.plan.text.includes(planDaily), 'the plan window in the Home Assistant time format, overnight included, no date computed: '+ag.plan.text);
   await agendaWith({ data: { plan: { available: false } }, unset: ['maintenance'] });
   ag = await agenda();
   assert.match(ag.plan.text, /Not reported/, 'a car without a plan says so');
@@ -307,7 +308,7 @@ module.exports = async page => {
   /* Every overlay mounts the existing canonical editor, never a second form. */
   const openSheet = async action => {
     await click('[data-act="' + action + '"]');
-    await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+    await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden); await page.waitForFunction(`!(${root()}).querySelector('.cc-veil').hasAttribute('data-moving')`);
   };
   const closeSheet = async () => {
     await click('.cc-veil [data-act="dismiss"]');
@@ -417,6 +418,338 @@ module.exports = async page => {
   await closeSheet();
 
   const writes = () => page.evaluate(() => window.calls.filter(call => /_set$|_save$|config_set|^set_/.test(call.op || '')).map(call => call.op));
+  /* Functional groups: CC_GROUP=<name> runs the shared start-up and then only that group (a targeted retry, about a minute
+     instead of six); the whole module still runs every group in order. A failure names its group: [cc-group:<name>]. */
+  const ONLY = process.env.CC_GROUP || '';
+  const group = async (name, body) => { try { await body(); } catch (error) { error.message = '[cc-group:' + name + '] ' + error.message; throw error; } };
+  const chargeGroup = async () => {
+    /* The charge target editor: graphical, and Cancel never writes. */
+    await openSheet('open:charge');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .ct-gauge'));
+    /* D-03: the stored target is Off. The slider shows it on its own Off stop, below 50 %, and not as a 50 % target; opening the editor writes nothing. */
+    const ctState = () => page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); return { min: r.min, max: r.max, value: r.value, off: r.dataset.off, text: r.getAttribute('aria-valuetext'), label: r.getAttribute('aria-label'), readout: root.querySelector('.cc-sheet [data-ct-val]').textContent.trim(), fill: r.style.getPropertyValue('--p'), apply: root.querySelector('.cc-sheet [data-act="sheet:apply"]').disabled }; });
+    const key = name => page.evaluate(k => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; root.querySelector('.cc-sheet input[data-ed="target"]').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true })); }, name);
+    await page.evaluate(() => { window.calls.length = 0; });
+    const ctOpened = await ctState();
+    assert.deepEqual({ min: ctOpened.min, max: ctOpened.max, value: ctOpened.value, off: ctOpened.off, text: ctOpened.text, label: ctOpened.label, readout: ctOpened.readout, apply: ctOpened.apply }, { min: '45', max: '100', value: '95', off: 'false', text: '95%', label: 'Charge target', readout: '95%', apply: true }, 'the stored 95 % sits on its own position of the 45–100 slider and the editor starts unchanged: ' + JSON.stringify(ctOpened));
+    assert.deepEqual(await writes(), [], 'opening the editor writes nothing');
+    /* Off, chosen deliberately with the Off preset, is its own stop: empty track, neutral thumb, named Off, and not a 50 % target. */
+    await click('.cc-sheet .ct-presets [data-v="0"]');
+    const ctOff = await ctState();
+    assert.deepEqual({ value: ctOff.value, off: ctOff.off, text: ctOff.text, readout: ctOff.readout, apply: ctOff.apply }, { value: '45', off: 'true', text: 'Off', readout: 'Off', apply: false }, 'Off sits on the Off stop below 50 %: ' + JSON.stringify(ctOff));
+    assert.equal(parseFloat(ctOff.fill), 0, 'the Off stop has an empty track, so Off never looks like 50 %');
+    await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); r.value = '47'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
+    assert.equal((await ctState()).readout, 'Off', 'dragging inside the Off stop (45–47) stays Off');
+    await key('ArrowRight');
+    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['50%', '50', 'false'], 'one deliberate step up from Off is the lowest target, 50 %');
+    await key('ArrowLeft');
+    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['Off', '45', 'true'], 'one step down from 50 % is Off again');
+    await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); r.value = '46'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
+    assert.equal((await ctState()).value, '45', 'a position inside the Off stop is placed on the Off stop when released');
+    await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const range = root.querySelector('.cc-sheet input[data-ed="target"]'); range.value = '80'; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); });
+    assert.match(await read('.cc-sheet .ct-gauge'), /80%/, 'the gauge follows the draft');
+    /* The top of the range takes 1 % steps: a slider position that is not on the 5 % grid snaps to the nearest value a
+       save accepts (94 → 95, 97 stays 97), and 97 % is a target, not a legacy value. */
+    const fine = await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const r = root.querySelector('.cc-sheet input[data-ed="target"]'); const fire = (type) => r.dispatchEvent(new Event(type, { bubbles: true }));
+      r.value = '94'; fire('input'); const duringDrag = r.value; const gauge94 = root.querySelector('.cc-sheet .ct-gauge').textContent; fire('change'); const snapped = r.value;
+      const again = root.querySelector('.cc-sheet input[data-ed="target"]'); /* the editor is redrawn when the gesture ends */
+      again.value = '97'; again.dispatchEvent(new Event('input', { bubbles: true })); again.dispatchEvent(new Event('change', { bubbles: true })); const r2 = root.querySelector('.cc-sheet input[data-ed="target"]'); return { duringDrag, gauge94: /95%/.test(gauge94), snapped, value: r2.value, legacy: root.querySelectorAll('.cc-sheet [data-ct-legacy]').length }; });
+    assert.deepEqual(fine, { duringDrag: '94', gauge94: true, snapped: '95', value: '97', legacy: 0 }, 'the slider is not rewritten while it is dragged (the readouts already show the accepted 95), it is placed on 95 when released, and 97 stays a 1 % step');
+    assert.match(await read('.cc-sheet .ct-gauge'), /97%/, 'a 97 % target is drawn');
+    /* D-04: the keyboard crosses the 95 % boundary in both directions (1 % above it, 5 % below it) and reaches Off from the lowest target. */
+    const walked = [];
+    for (const k of ['ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft']) { await key(k); walked.push((await ctState()).readout); }
+    assert.deepEqual(walked, ['96%', '95%', '90%', '85%'], 'from 97 %: 96, 95, then 5 % steps');
+    for (let i = 0; i < 7; i++) await key('ArrowLeft');
+    assert.equal((await ctState()).readout, '50%', 'the lowest target is 50 %');
+    await key('ArrowLeft');
+    assert.deepEqual([(await ctState()).readout, (await ctState()).value, (await ctState()).off], ['Off', '45', 'true'], 'one more step is Off');
+    await key('ArrowRight'); await key('ArrowRight');
+    assert.equal((await ctState()).readout, '55%', 'and up again by 5 %');
+    for (let i = 0; i < 8; i++) await key('ArrowRight');
+    assert.equal((await ctState()).readout, '95%');
+    await key('ArrowRight');
+    assert.equal((await ctState()).readout, '96%', 'above 95 % the step is 1 %');
+    await page.screenshot({ path: shot('cc-charge-limit.png') });
+    await click('.cc-sheet [data-act="sheet:cancel"]');
+    await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+    assert.deepEqual(await writes(), [], 'Cancel writes nothing');
+  };
+  /* Intelligent Climate in the schedule editor and the Overview widget (synthetic data, mocked service; nothing reaches a car).
+     INTEL_SHOTS=1 also writes the review screenshots (screenshots/intel-*.png, git-ignored). */
+  const intelligentGroup = async () => {
+    const SHOTS = !!process.env.INTEL_SHOTS, sheet = sel => `(${root()}).querySelector('.cc-sheet ${sel}')`;
+    const center = "document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center')";
+    const click = async selector => { const hit = await page.evaluate(`(() => { const e = (${root()}).querySelector(${JSON.stringify(selector)}); if (e) e.click(); return !!e; })()`); assert.ok(hit, 'missing ' + selector); };
+    const shoot = async name => { if (SHOTS) { const tall = /^(range|heating-needed|cooling-needed|outdated|unavailable|card-list|light|narrow|sched-enabled|sched-disabled)$/.test(name), keep = tall ? page.viewportSize() : null; if (tall) await page.setViewportSize({ width: 430, height: 1500 }); await page.waitForTimeout(400); await page.screenshot({ path: shot('intel-' + name + '.png') }); if (tall) await page.setViewportSize(keep); } };
+    const cabin = async (temperature, status = 'ok') => { await page.evaluate(`(() => { const c = ${center}; c.data.precondition = { ...c.data.precondition, cabin: { temperature: ${JSON.stringify(temperature)}, status: ${JSON.stringify(status)} } }; c.paintEditor(); })()`); };
+    const text = sel => page.evaluate(`${sheet(sel)}?.textContent.replace(/\\s+/g, ' ').trim() || ''`);
+    const has = sel => page.evaluate(`!!${sheet(sel)}`);
+    const calls = () => page.evaluate(() => window.calls.filter(call => call.op === 'precondition_set').map(call => (call.data || call).value));
+    /* the card's preview is the backend's decision: the same cases (tests/intelligent_cases.json) as test_preconditioning.py */
+    const { decideIntelligent } = await import(require('url').pathToFileURL(path.join(__dirname, '..', 'custom_components', 'deepal_companion', 'frontend', 'precondition-controls.js')).href);
+    const cases = JSON.parse(require('fs').readFileSync(path.join(__dirname, 'intelligent_cases.json'), 'utf8'));
+    for (const c of cases) { const got = decideIntelligent({ strategy: c.strategy, heat_below: c.heat_below, cool_above: c.cool_above, target: c.target }, c.cabin, c.status); assert.deepEqual({ activate: got.activate, mode: got.mode, reason: got.reason }, c.expect, 'preview decision ' + JSON.stringify(c)); }
+    /* the backend gives a new schedule its id */
+    await page.evaluate(() => { const set = window.pageMocks.precondition_set; window.pageMocks.precondition_set = payload => { (payload.value?.schedules || []).forEach((item, index) => { if (!item.id) item.id = 'new' + index; }); return set(payload); }; });
+    await page.evaluate(() => { window.calls.length = 0; });
+    await openSheet('open:schedules');
+    await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || '').includes('Morning'));
+    await click('.cc-sheet [data-act="sched-new"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
+    /* 1. off by default: the existing comfort presentation, the standard-schedule preview, and no intelligent controls */
+    assert.equal(await page.evaluate(`${sheet('[data-toggle="ed-intelligent"]')}.checked`), false, 'Intelligent Climate is off by default');
+    assert.equal(await has('.ir'), false, 'no activation range while it is off');
+    assert.equal(await has('.se-temp'), true, 'the existing cabin temperature control is shown while it is off');
+    assert.equal(await has('.ic-prev'), false, 'a standard schedule adds no preview: the editor stays short');
+    /* 1b. Schedule enabled sits first, right under the header, as one compact row; the old bottom block is gone */
+    assert.deepEqual(await page.evaluate(`[...${sheet('.se')}.children].slice(0, 2).map(e => e.className.split(' ')[0])`), ['se-en', 'se-tile'], 'the enabled row is first, the Once / Repeat tile follows');
+    assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet [data-toggle="ed-enabled"]').length`), 1, 'one Schedule enabled switch, no duplicate');
+    assert.equal(await has('.se-on'), false, 'the old bottom block is removed');
+    assert.match(await text('.se-en'), /^Schedule enabled\s?Ready for scheduled execution$/, 'enabled title and subtitle');
+    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'true', 'a new schedule starts enabled');
+    await shoot('sched-enabled');
+    await page.evaluate(`window.__name = ${sheet('.se-name')}; window.__sc = ${sheet('.sh-body')}.scrollTop; window.calls.length = 0`);
+    await click('.cc-sheet [data-toggle="ed-enabled"]');
+    assert.match(await text('.se-en'), /^Schedule disabled\s?Schedule will not run$/, 'disabled title and subtitle');
+    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'false');
+    assert.equal(await page.evaluate(`${sheet('.se-name')} === window.__name && ${sheet('.sh-body')}.scrollTop === window.__sc`), true, 'toggling redraws nothing and the page does not move');
+    assert.equal(await page.evaluate(`${sheet('input[data-ed="name"]')}.disabled || ${sheet('input[data-ed="time"]')}.disabled`), false, 'the other settings stay editable while disabled');
+    assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), false, 'only the draft changed'); assert.deepEqual(await calls(), [], 'nothing is sent by the switch');
+    await shoot('sched-disabled');
+    await click('.cc-sheet [data-toggle="ed-enabled"]'); assert.equal(await page.evaluate(`${center}.editor.draft.enabled`), true);
+    /* 2. on: ONE range with two handles; no mode selector, no separate stepper blocks, no passive band */
+    await click('.cc-sheet [data-toggle="ed-intelligent"]');
+    for (const gone of ['.ic-seg', '[data-strategy]', '.ic-cond', '[data-ic-val]', '.ic-band', '.ic-bar', '.ic-cur', 'button.ic-pm']) assert.equal(await has(gone), false, gone + ' no longer exists');
+    assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-sheet .ir').length`), 1, 'exactly one range control');
+    assert.equal(await text('.se-temp > strong'), 'Cabin target', 'the standard temperature card becomes the cabin target');
+    const shown = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-pcc-val="temperature"], .cc-sheet .ir-v')].map(e => e.textContent.replace(/\\s/g, ''))`);
+    assert.deepEqual(shown, ['21°C', '18°', '26°'], 'the target starts at the Comfort Defaults temperature, the handles show their own temperature ' + JSON.stringify(shown));
+    assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-ir-th]')].map(e => [e.getAttribute('role'), e.getAttribute('aria-label'), e.getAttribute('aria-valuenow'), e.getAttribute('aria-valuemin'), e.getAttribute('aria-valuemax')])`),
+      [['slider', 'Heat below', '18', '5', '21'], ['slider', 'Cool above', '26', '21', '40']], 'both handles are labelled sliders whose limits are the canonical ones');
+    assert.match(await text('.ir-leg'), /Heat.*18.*26.*Skip.*Cool/, 'the legend names the three regions');
+    assert.equal(await page.evaluate(`${sheet('input.se-trng')}.value`), '21', 'the temperature bar sits on the target');
+    assert.equal(await has('.ic-act .ic-lab'), true, 'one short title above the range');
+    /* 3. the preview follows the one decision contract and describes what WOULD happen, never a running climate */
+    const previews = [[null, 'unavailable', /Temperature unavailable.*fresh temperature reading cannot be obtained/, 'neutral', 'unavailable'], [12, 'stale', /Temperature outdated.*Vehicle data will be refreshed at scheduled start\./, 'neutral', 'outdated'],
+      [12, 'ok', /Heating needed.*12\s?°C → 21\s?°C.*Cabin temperature is up to date/, 'heat', 'heating-needed'], [31, 'ok', /Cooling needed.*31\s?°C → 21\s?°C/, 'cool', 'cooling-needed'],
+      [22, 'ok', /No activation needed.*22\s?°C · Within selected range/, 'ok', ''], [18, 'ok', /No activation needed/, 'ok', ''], [26, 'ok', /No activation needed/, 'ok', ''],
+      [17.9, 'ok', /Heating needed/, 'heat', ''], [26.1, 'ok', /Cooling needed/, 'cool', '']];
+    for (const [value, status, pattern, tone, name] of previews) {
+      await cabin(value, status); const preview = await text('.ic-prev'); assert.match(preview, pattern, 'preview for ' + value + ' ' + status);
+      assert.equal(await page.evaluate(`${sheet('.ic-prev')}.dataset.tone`), tone, 'tone for ' + value + ' ' + status);
+      assert.equal(/Vehicle data will refresh at scheduled start if outdated\./.test(preview), status !== 'stale', 'the refresh information row is shown, except for an outdated reading whose own message already says it');
+      assert.equal(/Running|Climate active|is running/.test(preview), false, 'the preview never implies a running climate');
+      if (status !== 'ok') assert.equal(/Heating needed|Cooling needed/.test(preview), false, 'no definitive decision on a reading that is not current');
+      if (name) await shoot(name);
+    }
+    await cabin(23); assert.equal(await has('.ir-cab'), true, 'a current reading draws the cabin marker');
+    assert.equal(await page.evaluate(`${sheet('.ir-cab')}.getAttribute('aria-hidden')`), 'true', 'the marker is not a control');
+    await cabin(23, 'stale'); assert.equal(await has('.ir-cab'), false, 'an outdated reading draws no marker');
+    await cabin(23); await shoot('range');
+    /* 4. dragging: real mouse, one gesture travels the range; nothing is redrawn, requested or saved while it moves */
+    const box = sel => page.evaluate(`(() => { const r = ${sheet(sel)}.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+    const draft = () => page.evaluate(`({ ...${center}.editor.draft.intelligent })`);
+    await page.evaluate(`window.__keep = ${sheet('.ic-head')}; window.calls.length = 0; window.__scroll = ${sheet('.sh-body')}.scrollTop`);
+    let heat = await box('[data-ir-th="heat_below"]'); const track = await box('.ir-box');
+    await page.mouse.move(heat.x + heat.w / 2, heat.y + heat.h / 2); await page.mouse.down();
+    await page.mouse.move(heat.x + heat.w / 2 - 40, heat.y + 2, { steps: 5 });
+    const mid = await draft(); assert.ok(mid.heat_below < 18, 'dragging left lowers the heating temperature while the button is still down: ' + mid.heat_below);
+    assert.equal((await text('.ir-v[data-ir-v="heat_below"]')).replace(/\s/g, ''), mid.heat_below + '°', 'the label above the handle follows immediately');
+    assert.equal((await draft()).cool_above, 26, 'the other handle is never moved');
+    await page.mouse.move(track.x + track.w + 200, heat.y + 2, { steps: 8 }); /* far past the right end */
+    const high = await draft(); assert.equal(high.heat_below, 21, 'the heating handle stops at the cabin target: ' + high.heat_below);
+    assert.deepEqual([high.target, high.cool_above], [21, 26], 'no other temperature is changed to resolve the combination');
+    await page.mouse.move(track.x - 200, heat.y + 2, { steps: 8 }); assert.equal((await draft()).heat_below, 5, 'the heating handle stops at the lower bound');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(`${sheet('.ic-head')} === window.__keep`), true, 'the editor was not redrawn');
+    assert.equal(await page.evaluate(`${sheet('.sh-body')}.scrollTop === window.__scroll`), true, 'the page did not jump');
+    assert.deepEqual(await calls(), [], 'nothing is sent while dragging');
+    assert.match(await text('.ir-leg'), /5.*26.*Skip/, 'the legend follows the handles');
+    /* the cooling handle: it cannot cross the target */
+    const cool = await box('[data-ir-th="cool_above"]');
+    await page.mouse.move(cool.x + cool.w / 2, cool.y + cool.h / 2); await page.mouse.down(); await page.mouse.move(track.x - 200, cool.y + 2, { steps: 8 });
+    assert.equal((await draft()).cool_above, 21, 'the cooling handle stops at the cabin target'); await page.mouse.move(track.x + track.w + 200, cool.y + 2, { steps: 8 });
+    assert.equal((await draft()).cool_above, 40, 'the cooling handle stops at the upper bound'); await page.mouse.up();
+    /* touch: the same gesture from a touch pointer, with the page scroll disabled on the handle */
+    assert.equal(await page.evaluate(`getComputedStyle(${sheet('[data-ir-th]')}).touchAction`), 'none', 'a touch on a handle never scrolls the page');
+    await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, heat_below: 18, cool_above: 26 }; ${center}.paintEditor(); })()`);
+    await page.evaluate(`(() => { const th = ${sheet('[data-ir-th="heat_below"]')}, r = th.getBoundingClientRect(), fire = (type, x) => th.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: r.y + 10, bubbles: true, cancelable: true, button: 0 })); fire('pointerdown', r.right - 6); fire('pointermove', r.right - 40); fire('pointermove', r.right - 70); fire('pointerup', r.right - 70); })()`);
+    const touched = await draft(); assert.ok(touched.heat_below < 18 && touched.heat_below >= 5, 'a touch drag moves the heating handle: ' + touched.heat_below);
+    /* keyboard: arrows step 0.5, Page keys 2, Home and End the limits; each key is one change and the handle keeps focus */
+    await page.evaluate(`${sheet('[data-ir-th="heat_below"]')}.focus()`);
+    await page.keyboard.press('Home'); assert.equal((await draft()).heat_below, 5, 'Home goes to the lower bound');
+    await page.keyboard.press('ArrowRight'); assert.equal((await draft()).heat_below, 5.5, 'an arrow steps 0.5');
+    await page.keyboard.press('PageUp'); assert.equal((await draft()).heat_below, 7.5, 'Page Up steps 2');
+    await page.keyboard.press('End'); assert.equal((await draft()).heat_below, 21, 'End goes to the highest value the rules allow');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft'); assert.equal((await draft()).heat_below, 18, 'the arrow keys step down');
+    assert.equal(await page.evaluate(`${sheet('[data-ir-th="heat_below"]')} === (${root()}).activeElement`), true, 'the handle keeps focus');
+    assert.equal((await page.evaluate(`${sheet('[data-ir-th="heat_below"]')}.getAttribute('aria-valuetext')`)).replace(/\s/g, ''), '18°C', 'the screen-reader value follows');
+    await page.evaluate(`${sheet('[data-ir-th="cool_above"]')}.focus()`); await page.keyboard.press('Home'); assert.equal((await draft()).cool_above, 21, 'Home on the cooling handle stops at the cabin target');
+    await page.keyboard.press('End'); for (let i = 0; i < 8; i++) await page.keyboard.press('ArrowLeft'); assert.equal((await draft()).cool_above, 36, 'the cooling handle steps from the upper bound');
+    assert.deepEqual(await calls(), [], 'the keyboard sends nothing either');
+    /* the cabin target stays between the thresholds */
+    await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, heat_below: 18, cool_above: 26, target: 21 }; ${center}.paintEditor(); })()`);
+    const setTarget = value => page.evaluate(`(() => { const i = ${sheet('input.se-trng')}; i.value = ${JSON.stringify(String(value))}; i.dispatchEvent(new Event('input', { bubbles: true })); return i.value; })()`);
+    assert.equal(await setTarget(24), '24', 'a target inside the interval is accepted'); assert.equal((await draft()).target, 24);
+    assert.equal(await setTarget(30), '26', 'the target cannot pass the cooling temperature'); assert.equal((await draft()).target, 26);
+    assert.equal(await setTarget(18), '18', 'the target may equal the heating temperature'); assert.equal((await draft()).target, 18);
+    assert.equal(await setTarget(32), '26', 'and is held at the cooling temperature from below too');
+    await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, target: 21 }; ${center}.paintEditor(); })()`);
+    /* 5. the shared rules of the range, without a browser */
+    const { intelligentSet, intelligentLimits, intelligentTargetLimits, intelligentProblem } = await import(require('url').pathToFileURL(path.join(__dirname, '..', 'custom_components', 'deepal_companion', 'frontend', 'precondition-controls.js')).href);
+    const auto = { enabled: true, strategy: 'auto', target: 24, heat_below: 20, cool_above: 26 };
+    assert.deepEqual(intelligentLimits(auto), { heat: [5, 24], cool: [24, 40] }, 'the limits come from the other values');
+    assert.equal(intelligentSet(auto, 'heat_below', 30).heat_below, 24, 'heat cannot pass the target'); assert.equal(intelligentSet({ ...auto, target: 26, cool_above: 26 }, 'heat_below', 30).heat_below, 25.5, 'heat stays below cool by one step');
+    assert.equal(intelligentSet(auto, 'cool_above', 10).cool_above, 24, 'cool cannot pass the target'); assert.equal(intelligentSet({ ...auto, target: 18, heat_below: 18 }, 'cool_above', 10).cool_above, 18.5, 'cool stays above heat by one step');
+    assert.equal(intelligentSet(auto, 'heat_below', 20.26).heat_below, 20.5, 'values snap to half degrees'); assert.equal(intelligentSet(auto, 'heat_below', 20), auto, 'an unchanged value returns the same object');
+    assert.deepEqual(intelligentTargetLimits(auto), [20, 26], 'the target lies between the thresholds');
+    assert.deepEqual(intelligentTargetLimits({ ...auto, heat_below: 5, cool_above: 40 }), [18, 32], 'and always inside the vehicle range');
+    for (let h = 5; h <= 40; h += 0.5) for (const [c, tg] of [[26, 22], [26.5, 26], [19, 19], [40, 32]]) {
+      const cfg = { enabled: true, strategy: 'auto', heat_below: h, cool_above: c, target: tg };
+      for (const field of ['heat_below', 'cool_above']) for (const value of [5, 18, 21.5, 26, 40]) if (!intelligentProblem(cfg)) assert.equal(intelligentProblem(intelligentSet(cfg, field, value)), '', 'a valid combination stays valid: ' + JSON.stringify(cfg) + ' ' + field + ' ' + value);
+    }
+    assert.notEqual(intelligentProblem({ ...auto, heat_below: 27 }), '', 'the canonical rule still rejects an impossible interval');
+    /* 6. legacy Heat-only and Cool-only schedules keep their behaviour until the owner converts them */
+    await click('.cc-sheet [data-act="sheet:cancel"]').catch(() => {}); if (!(await page.evaluate(`(${root()}).querySelector('.cc-veil').hidden`))) await closeSheet();
+    await page.evaluate(`(() => { const p = ${center}.data.precondition; const base = p.config.schedules.find(s => s.id === 's1'); p.config.schedules = [base, { ...base, id: 'legacyheat', name: 'Old heat', intelligent: { enabled: true, strategy: 'heat', target: 22, heat_below: 18, cool_above: 26 } }, { ...base, id: 'legacycool', name: 'Old cool', intelligent: { enabled: true, strategy: 'cool', target: 22, heat_below: 18, cool_above: 26 } }]; window.ccState.precondition.schedules = structuredClone(p.config.schedules); ${center}.paint(); })()`);
+    await openSheet('open:schedules'); await click('.cc-sheet [data-act="sched-edit:legacyheat"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .ir'));
+    assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-ir-th]')].map(e => e.dataset.irTh)`), ['heat_below'], 'a Heat-only schedule shows only its own handle');
+    assert.match(await text('.ic-legacy'), /Heat only: starts only below 18\s?°C\..*Switch to automatic/, 'the compatibility note says what the schedule does');
+    await cabin(27); assert.match(await text('.ic-prev'), /No activation needed.*27\s?°C · Outside the activation range/, 'a hot cabin does not start a Heat-only schedule'); await cabin(12); assert.match(await text('.ic-prev'), /Heating needed/);
+    await page.evaluate(() => { window.calls.length = 0; }); await click('.cc-sheet [data-act="sheet:apply"]');
+    await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+    assert.deepEqual((await calls())[0].schedules.find(item => item.id === 'legacyheat').intelligent, { enabled: true, strategy: 'heat', target: 22, heat_below: 18, cool_above: 26 }, 'saving without converting keeps the Heat-only behaviour exactly');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:legacycool"]'));
+    await click('.cc-sheet [data-act="sched-edit:legacycool"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .ir'));
+    assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-ir-th]')].map(e => e.dataset.irTh)`), ['cool_above'], 'a Cool-only schedule shows only its own handle');
+    await cabin(12); assert.match(await text('.ic-prev'), /No activation needed.*Outside the activation range/, 'a cold cabin does not start a Cool-only schedule'); await cabin(31); assert.match(await text('.ic-prev'), /Cooling needed/);
+    await click('.cc-sheet .ic-legacy button');
+    assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet [data-ir-th]')].map(e => e.dataset.irTh)`), ['heat_below', 'cool_above'], 'one explicit tap converts to automatic: both handles appear');
+    assert.equal(await has('.ic-legacy'), false, 'the note is gone after the conversion'); assert.deepEqual(await draft(), { enabled: true, strategy: 'auto', target: 22, heat_below: 18, cool_above: 26 }, 'only the strategy changed');
+    await page.evaluate(() => { window.calls.length = 0; }); await click('.cc-sheet [data-act="sheet:apply"]');
+    await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+    assert.equal((await calls())[0].schedules.find(item => item.id === 'legacycool').intelligent.strategy, 'auto', 'the converted schedule is saved as automatic');
+    assert.equal((await calls())[0].schedules.find(item => item.id === 'legacyheat').intelligent.strategy, 'heat', 'the other legacy schedule is untouched');
+    await closeSheet();
+    await page.evaluate(`(() => { const p = ${center}.data.precondition; p.config.schedules = p.config.schedules.filter(s => s.id === 's1'); window.ccState.precondition.schedules = window.ccState.precondition.schedules.filter(s => s.id === 's1'); ${center}.paint(); })()`);
+    /* 7. save and reopen */
+    await openSheet('open:schedules'); await click('.cc-sheet [data-act="sched-new"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet input[data-ed="name"]'));
+    await click('.cc-sheet [data-toggle="ed-intelligent"]');
+    await page.evaluate(`window.calls.length = 0`);
+    heat = await box('[data-ir-th="heat_below"]'); await page.mouse.move(heat.x + heat.w / 2, heat.y + heat.h / 2); await page.mouse.down(); await page.mouse.move(heat.x + heat.w / 2 + 25, heat.y + 2, { steps: 4 }); await page.mouse.up();
+    await click('.cc-sheet [data-ed-step="int:target"][data-v="0.5"]');
+    await page.evaluate(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const i = root.querySelector('.cc-sheet input[data-ed="name"]'); i.value = 'Smart'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    const dragged = await draft();
+    await click('.cc-sheet [data-act="sheet:apply"]');
+    await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+    const saved = (await calls())[0].schedules.find(item => item.name === 'Smart');
+    assert.ok(dragged.heat_below > 18, 'the drag moved the heating temperature');
+    assert.deepEqual(saved.intelligent, { enabled: true, strategy: 'auto', target: 21.5, heat_below: dragged.heat_below, cool_above: 26 }, 'the saved schedule carries exactly the dragged values and the automatic strategy');
+    assert.equal((await calls())[0].schedules.find(item => item.id === 's1').intelligent, undefined, 'a standard schedule is sent without any intelligent field');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
+    const smart = await page.evaluate(`${center}.data.precondition.config.schedules.find(s => s.name === 'Smart').id`);
+    /* the Sparkles icon: green for the intelligent schedule after its name, none for the standard one */
+    const sparks = () => page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .sc')].map(card => { const m = card.querySelector('.ic-spark'); return [card.querySelector('.sc-top strong').firstChild.textContent.trim(), m ? m.dataset.on + '|' + m.getAttribute('aria-label') + '|' + m.title + '|' + (m.parentElement.tagName === 'STRONG') : 'none']; })`);
+    await page.evaluate(`(() => { ${center}.data.precondition.config.scheduling_enabled = true; ${center}.paintEditor(); })()`);
+    const marked = await sparks(); assert.deepEqual(marked.filter(item => item[1] !== 'none'), [['Smart', 'true|Intelligent Climate|Intelligent Climate|true']], 'the list marks only the intelligent schedule, inline after its name'); assert.ok(marked.length >= 2, 'the standard schedule is listed without a mark');
+    await shoot('card-list');
+    /* Save, Cancel and reopen of the enabled state */
+    const enabledOf = id => page.evaluate(`${center}.data.precondition.config.schedules.find(s => s.id === ${JSON.stringify(id)}).enabled`);
+    await click('.cc-sheet [data-act="sched-edit:s1"]'); await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .se-en'));
+    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), String(await enabledOf('s1')), 'editing keeps the saved enabled state');
+    await click('.cc-sheet [data-toggle="ed-enabled"]'); await click('.cc-sheet [data-act="sheet:cancel"]');
+    assert.equal(await enabledOf('s1'), true, 'Cancel discards the change');
+    await openSheet('open:schedules');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
+    await click('.cc-sheet [data-act="sched-edit:s1"]'); await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .se-en'));
+    await click('.cc-sheet [data-toggle="ed-enabled"]'); await page.evaluate(() => { window.calls.length = 0; }); await click('.cc-sheet [data-act="sheet:apply"]');
+    await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+    assert.equal((await calls())[0].schedules.find(item => item.id === 's1').enabled, false, 'Save schedule persists the disabled state');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
+    await click('.cc-sheet [data-act="sched-edit:s1"]'); await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .se-en'));
+    assert.equal(await page.evaluate(`${sheet('.se-en')}.dataset.on`), 'false', 'reopening shows it disabled');
+    await click('.cc-sheet [data-toggle="ed-enabled"]'); await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.calls.filter(call => call.op === 'precondition_set').length > 1);
+    assert.equal(await enabledOf('s1'), true, 'the schedule is enabled again');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
+    await click('.cc-sheet [data-act="sched-edit:' + smart + '"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-toggle="ed-intelligent"]'));
+    assert.equal(await page.evaluate(`${sheet('[data-toggle="ed-intelligent"]')}.checked`), true, 'the saved schedule reopens with Intelligent Climate on');
+    assert.deepEqual(await draft(), saved.intelligent, 'and with the saved values');
+    assert.equal(await page.evaluate(`${sheet('[data-ir-th="heat_below"]')}.getAttribute('aria-valuenow')`), String(dragged.heat_below), 'the handle sits on the saved value');
+    await page.evaluate(() => { window.calls.length = 0; });
+    await click('.cc-sheet [data-toggle="ed-intelligent"]');
+    await click('.cc-sheet [data-act="sheet:apply"]');
+    await page.waitForFunction(() => window.calls.some(call => call.op === 'precondition_set'));
+    assert.deepEqual((await calls())[0].schedules.find(item => item.id === smart).intelligent, { ...saved.intelligent, enabled: false }, 'switching it off keeps the configured values');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-act="sched-edit:s1"]'));
+    assert.deepEqual((await sparks()).filter(item => item[1] !== 'none'), [['Smart', 'false|Intelligent Climate|Intelligent Climate|true']], 'a disabled Intelligent Climate leaves a muted icon');
+    /* 8. Overview: the icon beside the schedule name and time, never a text badge; a standard schedule is unchanged */
+    await closeSheet();
+    await page.evaluate(`(() => { const c = ${center}; const p = c.data.precondition; const next = p.upcoming[0].next_start; p.config.schedules = [{ ...p.config.schedules[0], name: 'Morning', intelligent: { enabled: true, strategy: 'auto', target: 22, heat_below: 18, cool_above: 26 } }]; p.config.scheduling_enabled = true; p.upcoming = [{ id: p.config.schedules[0].id, next_start: next, next_stop: null, last: null }]; c.paint(); })()`);
+    const pre = () => page.evaluate(`(${root()}).querySelector('.w-pre .nr2')?.textContent.replace(/\\s+/g, ' ').trim() || ''`);
+    assert.match(await pre(), /Morning.*Below 18°.*Above 26°|Below 18°.*Above 26°.*Morning/, 'the Overview shows the name and both conditions');
+    assert.equal(await page.evaluate(`(${root()}).querySelector('.w-pre').textContent.includes('Intelligent')`), false, 'no Intelligent text badge');
+    assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.w-pre .ic-spark')].map(m => m.dataset.on)`), ['true', 'true'], 'the next-run line and the schedule row carry the green icon');
+    assert.equal(await page.evaluate(`(${root()}).querySelector('.w-pre').textContent.includes('Climate active')`), false, 'an intelligent schedule never implies a running climate');
+    await page.evaluate(`(() => { const c = ${center}; c.data.precondition.config.scheduling_enabled = false; c.paint(); })()`);
+    assert.equal((await page.evaluate(`[...(${root()}).querySelectorAll('.w-pre .ic-spark')].map(m => m.dataset.on)`)).includes('true'), false, 'with master scheduling off the icon is muted');
+    await page.evaluate(`(() => { const c = ${center}; c.data.precondition.config.scheduling_enabled = true; c.paint(); })()`);
+    for (const [strategy, want] of [['heat', /Below 18°/], ['cool', /Above 26°/]]) {
+      await page.evaluate(`(() => { const c = ${center}; c.data.precondition.config.schedules[0].intelligent.strategy = ${JSON.stringify(strategy)}; c.paint(); })()`);
+      const line = await pre(); assert.match(line, want, strategy + ' shows its own condition');
+      assert.equal(/Below 18°.*Above 26°|Above 26°.*Below 18°/.test(line), false, strategy + ' shows only one condition');
+    }
+    await page.evaluate(`(() => { const c = ${center}; delete c.data.precondition.config.schedules[0].intelligent; c.paint(); })()`);
+    assert.equal(await page.evaluate(`!!(${root()}).querySelector('.w-pre .nr2-cond, .w-pre .ic-spark')`), false, 'a standard schedule keeps the existing presentation');
+    /* 9. responsive: no overflow, overlap or small touch target at the phone widths, tablet and desktop */
+    await openSheet('open:schedules');
+    await click('.cc-sheet [data-act="sched-new"]');
+    await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet [data-toggle="ed-intelligent"]'));
+    await click('.cc-sheet [data-toggle="ed-intelligent"]'); await cabin(12);
+    const keep = await page.viewportSize();
+    const overlap = (a, b) => !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top || b.bottom <= a.top);
+    for (const [width, height] of [[320, 740], [390, 844], [430, 932], [768, 1024], [1280, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const [h, c, tg] of [[18, 26, 22], [21, 21.5, 21], [5, 40, 18], [20.5, 21, 21], [5, 5.5, 18]]) {
+        await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, strategy: 'auto', heat_below: ${h}, cool_above: ${c}, target: ${tg} }; ${center}.paintEditor(); })()`);
+        const geo = await page.evaluate(`(() => { const b = ${sheet('.sh-body')}, r = e => { const k = e.getBoundingClientRect(); return { left: k.left, right: k.right, top: k.top, bottom: k.bottom }; }, q = s => r(b.querySelector(s));
+          const bad = [...b.querySelectorAll('.ic *')].filter(e => e.getBoundingClientRect().width > 0 && (e.getBoundingClientRect().right > b.getBoundingClientRect().right + 1 || e.getBoundingClientRect().left < b.getBoundingClientRect().left - 1)).map(e => String(e.className.baseVal ?? e.className));
+          return { scroll: b.scrollWidth - b.clientWidth, bad, th: [q('[data-ir-th="heat_below"]'), q('[data-ir-th="cool_above"]')], v: [q('.ir-v[data-ir-v="heat_below"]'), q('.ir-v[data-ir-v="cool_above"]')], box: q('.ir-box') }; })()`);
+        const tag = ' at ' + width + ' for ' + [h, c, tg];
+        assert.deepEqual([geo.scroll <= 0, geo.bad], [true, []], 'no horizontal overflow' + tag + ': ' + JSON.stringify(geo.bad));
+        assert.equal(overlap(geo.th[0], geo.th[1]), false, 'the handles never overlap' + tag);
+        assert.equal(overlap(geo.v[0], geo.v[1]), false, 'the temperature labels never overlap' + tag);
+        for (const v of geo.v) assert.ok(v.left >= geo.box.left - 1 && v.right <= geo.box.right + 1, 'a label stays inside the range' + tag);
+        assert.ok(await page.evaluate(`(() => { const e = ${sheet('.se-en')}.getBoundingClientRect(), b = ${sheet('.sh-body')}.getBoundingClientRect(); return e.left >= b.left - 1 && e.right <= b.right + 1; })()`), 'the enabled row fits' + tag);
+        assert.ok(geo.th[0].bottom - geo.th[0].top >= 28, 'the handle is large enough to hold');
+      }
+      await page.evaluate(`(() => { const e = ${center}.editor; e.draft.intelligent = { ...e.draft.intelligent, heat_below: 18, cool_above: 26, target: 22 }; ${center}.paintEditor(); })()`);
+      const small = await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .ic button')].filter(b => b.getBoundingClientRect().width < 38 || b.getBoundingClientRect().height < 38).length`);
+      assert.equal(small, 0, 'every button is at least 38 px at ' + width);
+      if (width === 320) { await page.setViewportSize({ width, height: 1500 }); await shoot('narrow'); await page.setViewportSize({ width, height }); }
+    }
+    await page.evaluate(`(() => { ${sheet('.sh-body')}.scrollTop = 180; })()`);
+    await click('.cc-sheet [data-ed-step="int:target"][data-v="0.5"]');
+    assert.ok(await page.evaluate(`${sheet('.sh-body')}.scrollTop >= 150`), 'a step keeps the scroll position');
+    await page.setViewportSize(keep);
+    await page.evaluate(() => { window.testHass.themes = { darkMode: false }; const panel = document.querySelector('deepal-companion-panel'), hosts = [document.documentElement, panel, panel.shadowRoot.querySelector('deepal-companion-control-center')]; for (const [k, v] of Object.entries({ '--card-background-color': '#ffffff', '--primary-text-color': '#1b1b1f', '--secondary-text-color': '#5c5f66', '--rgb-primary-text-color': '27,27,31', '--divider-color': '#d9dbe0', '--primary-background-color': '#f3f4f7' })) for (const host of hosts) host.style.setProperty(k, v); const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); c.panel.hass = window.testHass; c.paint(); });
+    await shoot('light');
+    await page.evaluate(() => { for (const k of ['--card-background-color', '--primary-text-color', '--secondary-text-color', '--rgb-primary-text-color', '--divider-color', '--primary-background-color']) for (const host of [document.documentElement, document.querySelector('deepal-companion-panel'), document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center')]) host.style.removeProperty(k); });
+    await page.evaluate(() => { window.testHass.themes = { darkMode: true }; const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'); c.panel.hass = window.testHass; c.paint(); });
+    await click('.cc-sheet [data-act="sheet:cancel"]').catch(() => {});
+    if (!(await page.evaluate(`(${root()}).querySelector('.cc-veil').hidden`))) await closeSheet();
+    /* leave the shared mock as the later tests expect it: only the original schedule */
+    await page.evaluate(`(() => { window.ccState.precondition.schedules = window.ccState.precondition.schedules.filter(item => item.id === 's1'); delete window.ccState.precondition.schedules[0].intelligent; ${center}.data.precondition.config.schedules = ${center}.data.precondition.config.schedules.filter(item => item.id === 's1'); })()`);
+  };
+  /* The Overview Preconditioning widget module, as a group of its own (a failure there no longer reruns the whole Control Center flow) */
+  const preconditionGroup = () => require('./test_overview_precondition.cjs')(page);
+  if (ONLY === 'precondition') { await group('precondition', preconditionGroup); return; }
+  if (ONLY === 'intelligent') { await group('intelligent', intelligentGroup); return; }
+  if (ONLY === 'charge') { await group('charge', chargeGroup); return; }
   await openSheet('open:schedules');
   await page.waitForFunction(() => (document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || '').includes('Morning'));
   /* P5 WS06 Climate Center: the card's quick panel (manual Start/Stop through precondition_start/stop) sits above the
@@ -442,15 +775,8 @@ module.exports = async page => {
   await page.waitForFunction(() => { const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; return root.querySelector('.cc-veil').hidden || !root.querySelector('.cc-sheet input[data-ed="name"]'); });
   if (!(await page.evaluate(`(${root()}).querySelector('.cc-veil').hidden`))) await closeSheet();
 
-  /* The charge target editor: graphical, and Cancel never writes. */
-  await openSheet('open:charge');
-  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .ct-gauge'));
-  await page.evaluate(() => { window.calls.length = 0; const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot; const range = root.querySelector('.cc-sheet input[data-ed="target"]'); range.value = '80'; range.dispatchEvent(new Event('input', { bubbles: true })); range.dispatchEvent(new Event('change', { bubbles: true })); });
-  assert.match(await read('.cc-sheet .ct-gauge'), /80%/, 'the gauge follows the draft');
-  await page.screenshot({ path: shot('cc-charge-limit.png') });
-  await click('.cc-sheet [data-act="sheet:cancel"]');
-  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
-  assert.deepEqual(await writes(), [], 'Cancel writes nothing');
+  await group('intelligent', intelligentGroup);
+  await group('charge', chargeGroup);
 
   /* CC-13/14: Charger Setup segments are equal and the target has its own editor. */
   await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('charger-setup'));
@@ -564,8 +890,8 @@ module.exports = async page => {
 
   /* Settings is a categorized launcher: no field of its own, every entry opens an existing editor. */
   await click('[data-act="view:settings"]');
-  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 9);
-  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.qchip').length`), 4, 'quick access shortcuts');
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 10);
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.qchip').length`), 5, 'quick access shortcuts');
   /* CC-12: every category icon exists (the old protection icon was not in MDI). */
   assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="protection"] ha-icon').getAttribute('icon')`), 'mdi:shield-check-outline', 'the protection category uses an existing icon');
   assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.cc-body input:not([data-st-search]),.cc-body select,.cc-body textarea').length`), 0, 'Settings opens editors, it does not repeat their fields');
@@ -573,19 +899,171 @@ module.exports = async page => {
   assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="card"]').dataset.act`), 'open:card', 'Card & appearance opens the studio');
   await page.screenshot({ path: shot('cc-desktop-settings.png'), fullPage: true });
 
-  /* P4-04 Settings search: translated titles and descriptions, results open the canonical editors, one empty state. */
+  /* Global Settings search: one registry (destinations, every Card & appearance setting read from the Studio editor, nested
+     settings of the other workspaces), ranked: an exact name first, a description last. Results show the name, a short
+     description, the path and the feature icon, and open the workspace, tab and section. */
   const search = value => page.evaluate(([sel, value]) => { const input = eval(sel).querySelector('[data-st-search]'); input.focus(); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, [root(), value]);
+  const found = () => page.evaluate(`[...(${root()}).querySelectorAll('.st-found .cat')].map(node => ({ act: node.dataset.act, sr: node.dataset.sr, title: node.querySelector('b').textContent, path: node.querySelector('.cat-path')?.textContent || '', icon: node.querySelector('.cat-ico ha-icon').getAttribute('icon') }))`);
+  const acts = async () => (await found()).map(item => item.act);
   await search('quiet');
-  assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.st-found .cat')].map(node => node.dataset.act)`), ['open:alerts', 'open:quiet'], 'a search finds a destination that has no category of its own (and the Alert Center, which holds quiet hours)');
+  assert.equal((await found())[0].act, 'open:quiet', 'Quiet hours (exact name) is the first result');
+  assert.ok((await acts()).includes('open:alerts'), 'the Alert Center, which holds quiet hours, is found too');
   await search('prices');
-  assert.deepEqual(await page.evaluate(`[...(${root()}).querySelectorAll('.st-found .cat')].map(node => node.dataset.act)`), ['open:tariffs'], 'a search matches descriptions too');
+  assert.ok((await acts()).includes('open:tariffs'), 'a search matches descriptions too');
   await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').paint());
   assert.equal(await page.evaluate(`(${root()}).querySelector('[data-st-search]').value`), 'prices', 'a repaint keeps the query');
   assert.equal(await page.evaluate(`(${root()}).activeElement?.dataset?.stSearch`), '', 'and keeps the focus in the field');
+  /* the iPhone defect: Location listed only Charging profiles & tariffs (its description says "Locations") */
+  await search('Location');
+  let hits = await found();
+  assert.equal(hits[0].act, 'open:location-setup', 'Location: the Vehicle location settings come first');
+  assert.equal(hits[0].title, 'Vehicle location');
+  assert.ok(hits.findIndex(item => item.act === 'open:tariffs') > 0, 'the description match (Charging profiles & tariffs) comes after the name matches');
+  assert.ok(hits.some(item => item.path.includes('Card & appearance') && item.path.includes('Layout')), 'the Display mode of the vehicle location in Card & appearance → Layout is found too');
+  assert.match(await page.evaluate(`(${root()}).querySelector('.st-count').textContent`), /^\d+ results$/, 'a result count is shown');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-st-clear]').hidden`), false, 'the clear button is shown with a query');
+  for (const query of ['GPS', 'map']) { await search(query); assert.equal((await found())[0].act, 'open:location-setup', query + ' finds the vehicle location settings before the read-only map'); }
+  const expectations = { Battery: 3, Protection: 'open:protection', Temperature: 'open:comfort', Charging: 5, Tariff: 'open:tariffs', Notification: 5, 'Quiet hours': 'open:quiet', Colour: 3, Theme: 3, Layout: 3, Sensor: 1, Maintenance: 'open:maintenance', Preconditioning: 'open:schedules' };
+  for (const [query, expected] of Object.entries(expectations)) {
+    await search(query); hits = await found();
+    if (typeof expected === 'string') assert.ok(hits.slice(0, 12).some(item => item.act === expected), query + ' finds ' + expected + ' near the top: ' + hits.slice(0, 12).map(item => item.act));
+    else assert.ok(hits.length >= expected, query + ' finds at least ' + expected + ' results, got ' + hits.length);
+  }
+  await search('colòur'); assert.ok((await found()).length > 0, 'accents do not matter');
+  await search('LOCA'); assert.equal((await found())[0].act, 'open:location-setup', 'case and a partial word do not matter');
+  assert.ok((await found()).every(item => item.icon.startsWith('mdi:') && item.title), 'every result has its feature icon and a name');
+  await search('display mode'); hits = await found();
+  assert.ok(hits.some(item => item.sr.startsWith('card:layout:Vehicle location')) , 'a Card & appearance setting is found by its own name: ' + JSON.stringify(hits.slice(0, 4)) + ' ' + await page.evaluate(`(${root()}).host.searchError`));
+  /* a Card & appearance setting that is deep in a tab: the colour of a state in Advanced */
+  await search('accent'); assert.ok((await found()).some(item => item.act === 'open:card'), 'a Studio setting such as the accent is found');
   await search('zzqx');
   assert.equal(await page.evaluate(`!!(${root()}).querySelector('.st-found .st-empty') && !(${root()}).querySelector('.st-found .cat')`), true, 'no match shows one empty state');
+  assert.match(await page.evaluate(`(${root()}).querySelector('.st-count').textContent`), /^0 results$/);
+  /* keyboard: Arrow Down enters the results, Arrow Up returns, Enter opens the best result, Escape clears */
+  await search('quiet');
+  await page.evaluate(`(${root()}).querySelector('[data-st-search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, composed: true }))`);
+  assert.equal(await page.evaluate(`(${root()}).activeElement?.classList?.contains('cat')`), true, 'Arrow Down moves into the results');
+  await page.evaluate(`(${root()}).activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, composed: true }))`);
+  assert.equal(await page.evaluate(`(${root()}).activeElement?.dataset?.stSearch`), '', 'Arrow Up from the first result returns to the field');
+  await page.evaluate(`(${root()}).querySelector('[data-st-search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true, cancelable: true }))`);
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-st-search]').value`), '', 'Escape clears the search');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.st-found .cat').length`), 10, 'clearing the search shows every category again');
+  assert.equal(await page.evaluate(`(${root()}).activeElement?.dataset?.stSearch`), '', 'and the focus stays in the field');
+  await search('quiet'); await click('[data-st-clear]');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-st-search]').value`), '', 'the clear button empties the field');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('[data-st-clear]').hidden`), true, 'and hides itself');
   await search('');
-  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.st-found .cat').length`), 9, 'clearing the search shows every category again');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.st-found .cat').length`), 10, 'clearing the search shows every category again');
+  /* one focus indicator: the field draws one outline, the input none of its own */
+  const focusRing = await page.evaluate(`(() => { const input = (${root()}).querySelector('[data-st-search]'); input.focus(); const field = input.closest('.st-search'), f = getComputedStyle(field), i = getComputedStyle(input); return { field: f.outlineStyle + ' ' + f.outlineWidth, input: i.outlineStyle + ' ' + i.outlineWidth, shadow: i.boxShadow, font: parseFloat(i.fontSize) }; })()`);
+  assert.match(focusRing.field, /^solid 2px$/, 'the field carries the one accessible focus ring');
+  assert.match(focusRing.input, /^none /, 'the input adds no second ring');
+  assert.equal(focusRing.shadow, 'none', 'and no shadow');
+  assert.ok(focusRing.font >= 16, 'the field text is at least 16 px so iOS does not zoom in');
+  /* navigation: a result opens the workspace, the tab and the section, scrolls to the setting and marks it */
+  await search('display mode'); hits = await found();
+  const target = hits.find(item => item.sr.startsWith('card:layout:Vehicle location'));
+  await click('.st-found .cat[data-sr="' + target.sr + '"]');
+  await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
+  const revealed = await page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget, mark = w.shadowRoot.querySelector('.hl'), grp = mark.closest('.grp'); return { tab: w.tab, open: grp && !grp.classList.contains('cl'), text: mark.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), key: !!mark.querySelector('[data-sset^="location_mode|"]') }; });
+  assert.equal(revealed.tab, 'layout', 'the Layout tab opened');
+  assert.equal(revealed.open, true, 'the Vehicle location section opened');
+  /* Vehicle location is off in this profile, so its Display mode row is not drawn: the switch that turns the feature on is marked */
+  assert.ok(revealed.key || /^Enable Vehicle location/.test(revealed.text), 'the Display mode row (or, while the feature is off, its enabling switch) is the marked one: ' + revealed.text);
+  await closeSheet();
+  /* Settings Accessibility: the Vehicle location settings are one visible destination, reachable from the Settings page, the
+     search, the map window and the Overview widget; all of them open the ONE Appearance Studio at Layout, Vehicle location */
+  await search('');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.cat[data-cat="location-setup"]').dataset.act`), 'open:location-setup', 'the Settings page lists Vehicle location (feature off, no tracker)');
+  assert.equal(await page.evaluate(`(${root()}).querySelector('.qchip[data-act="open:location-setup"]') !== null`), true, 'and a quick shortcut');
+  const savedLocation = await page.evaluate(() => document.querySelector('deepal-companion-panel').config.location_on);
+  const studioAtLocation = () => page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget, mark = w?.shadowRoot?.querySelector('.hl'); return w && mark ? { tab: w.tab, open: !mark.closest('.grp')?.classList.contains('cl'), sec: mark.closest('.grp')?.dataset.sec, tgl: !!mark.querySelector('[data-tgl="location_on"]') || mark.dataset.tgl === 'location_on' } : null; });
+  await click('.cat[data-cat="location-setup"]');
+  await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
+  let at = await studioAtLocation();
+  assert.deepEqual(at, { tab: 'layout', open: true, sec: 'layout:Vehicle location', tgl: true }, 'the Settings entry opens the Studio at the Enable Vehicle location switch: ' + JSON.stringify(at));
+  assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').config.location_on), savedLocation, 'opening the settings never turns the feature on');
+  /* independent controls: showing or hiding the location section on the card never enables or disables the feature */
+  const patched = await page.evaluate(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget, seen = [], old = w.onPatch; w.onPatch = patch => seen.push(patch); w.shadowRoot.querySelector('[data-vis="sec|location"]').click(); w.onPatch = old; return seen; });
+  assert.equal(patched.length, 1, 'one change is sent');
+  assert.deepEqual(Object.keys(patched[0]), ['hidden'], 'Show location section changes only the section list, never location_on: ' + JSON.stringify(patched[0]));
+  assert.match(await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle.widget.shadowRoot.querySelector('.grp[data-sec="layout:Vehicle location"] .row.tg small').textContent), /only shows or hides its place/, 'the enable switch says that the section list is a separate control');
+  await closeSheet();
+  /* the Overview widget and the map window carry the same gear, which opens the same editor */
+  const gear = await page.evaluate(() => { const c = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), box = document.createElement('div'); box.innerHTML = c.locationGear(); const b = box.querySelector('button'); return { act: b.dataset.act, label: b.getAttribute('aria-label') }; });
+  assert.deepEqual(gear, { act: 'open:location-setup', label: 'Location settings' }, 'the gear opens the one location editor');
+  await page.evaluate(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').open('location'));
+  await wait(() => !!document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet .sh .loc-gear'));
+  await click('.cc-sheet .sh .loc-gear');
+  await page.waitForFunction(() => { const w = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').sheetHandle?.widget; return !!w?.shadowRoot?.querySelector('.hl'); }, null, { timeout: 15000 });
+  at = await studioAtLocation();
+  assert.equal(at && at.sec, 'layout:Vehicle location', 'the gear of the map window opens Layout, Vehicle location');
+  await closeSheet();
+  /* permissions: a non-administrator sees the settings read-only (the backend allows config_patch to administrators only) */
+  const ro = await page.evaluate(async () => {
+    const panel = document.querySelector('deepal-companion-panel'), c = panel.shadowRoot.querySelector('deepal-companion-control-center'), hass = panel._hass;
+    panel._hass = { ...hass, user: { ...(hass.user || {}), is_admin: false } };
+    try {
+      await c.open('card');
+      for (let i = 0; i < 60 && !c.sheetHandle?.widget?.shadowRoot?.querySelector('.grp'); i++) await new Promise(r => setTimeout(r, 100));
+      const w = c.sheetHandle.widget, sr = w.shadowRoot, seen = []; w.onPatch = patch => seen.push(patch); w._emit({ accent: 'red' });
+      const head = sr.querySelector('.grp .gh'), controls = [...sr.querySelectorAll('.gb input,.gb select,.gb textarea,.gb button')];
+      return { readOnly: w.readOnly, note: !!sr.querySelector('.ro-note'), enabled: controls.filter(el => !el.disabled).length, total: controls.length, sent: seen.length, headers: !!head && !head.disabled };
+    } finally { panel._hass = hass; }
+  });
+  assert.equal(ro.readOnly, true, 'the Studio is read-only for a non-administrator');
+  assert.equal(ro.note, true, 'and says why');
+  assert.equal(ro.enabled, 0, 'every editing control is disabled (' + ro.total + ')');
+  assert.equal(ro.sent, 0, 'no change is ever sent');
+  assert.equal(ro.headers, true, 'section headers stay usable (a personal choice)');
+  await closeSheet();
+  /* a setting nested in another workspace: the workspace opens and the label is marked */
+  await search('wait between attempts'); hits = await found();
+  const nested = hits.find(item => item.act === 'open:protection');
+  assert.ok(nested, 'Automation protection holds the retry settings: ' + JSON.stringify(hits.slice(0, 3)));
+  await click('.st-found .cat[data-sr="' + nested.sr + '"]');
+  await wait(() => !document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+  await closeSheet();
+  await search('');
+  assert.equal(await page.evaluate(`(${root()}).querySelectorAll('.st-found .cat').length`), 10, 'the normal Settings page is back after the search');
+  /* coverage: every user-facing setting of Card & appearance is in the registry (read from the editor, not copied) */
+  const coverage = await page.evaluate(() => { const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), registry = center.searchRegistry(); const keys = new Set(registry.flatMap(entry => entry.keys || [])); return { keys: [...keys], studio: registry.filter(entry => entry.id.startsWith('card:')).length, nested: registry.filter(entry => entry.id.startsWith('nested:')).length, destinations: registry.filter(entry => entry.id.startsWith('ws:')).map(entry => entry.act) }; });
+  assert.ok(coverage.studio > 90, 'the Studio contributes its sections and rows: ' + coverage.studio);
+  assert.ok(coverage.keys.length > 60, 'the registry knows the setting keys of the Studio rows: ' + coverage.keys.length);
+  const settingsDoc = require('fs').readFileSync(path.join(__dirname, '..', 'docs', 'SETTINGS.md'), 'utf8'), appendix = settingsDoc.slice(settingsDoc.indexOf('## Appendix: every stored setting key'));
+  const documented = [...appendix.matchAll(/`([a-z0-9_]+)`/g)].map(match => match[1]);
+  const exclusions = new Set(JSON.parse(require('fs').readFileSync(path.join(__dirname, 'settings_search_exclusions.json'), 'utf8')).keys);
+  const missing = [...new Set(documented)].filter(key => !coverage.keys.includes(key) && !exclusions.has(key));
+  assert.deepEqual(missing, [], 'every documented setting key is searchable, or listed with its reason in tests/settings_search_exclusions.json:\n' + missing.join(', '));
+  for (const act of ['open:card', 'open:charger-setup', 'open:tariffs', 'open:alerts', 'open:protection', 'open:comfort', 'open:maintenance', 'open:data', 'open:diagnostics', 'open:quiet', 'open:schedules', 'open:charge', 'open:plan', 'open:energy', 'open:activity', 'open:location', 'open:location-setup', 'open:sessions', 'open:battery-history']) assert.ok(coverage.destinations.includes(act), 'destination searchable: ' + act);
+
+  /* conditions: an electric car has no fuel settings, a plug-in hybrid has; Record Service is for administrators only */
+  const variants = await page.evaluate(() => {
+    const center = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center'), page = center.page, saved = page.config, hass = center.hass;
+    const fuelRows = () => center.searchRegistry().filter(entry => entry.id.startsWith('card:') && /refuel|fuel tank|fuel level|fuel volume/i.test(entry.title)).length;
+    const out = {};
+    try {
+      page.config = { ...saved, powertrain: 'phev' }; out.phevFuel = fuelRows();
+      page.config = { ...saved, powertrain: 'ev' }; out.evFuel = fuelRows();
+    } finally { page.config = saved; }
+    const record = () => center.searchRegistry().some(entry => entry.id === 'nested:maintenance-record');
+    out.adminRecord = record();
+    try { page._hass = { ...hass, user: { ...(hass.user || {}), is_admin: false } }; out.userRecord = record(); } finally { page._hass = hass; }
+    return out;
+  });
+  assert.ok(variants.phevFuel > 0 && variants.evFuel === 0, 'a plug-in hybrid has fuel settings in the search, an electric car does not: ' + JSON.stringify(variants));
+  assert.equal(variants.adminRecord, true, 'an administrator finds Record Service');
+  assert.equal(variants.userRecord, false, 'a non-administrator does not');
+  /* phone geometry: the field, the clear button and the results fit the screen at 320 and 375 px */
+  for (const [width, height] of [[320, 700], [375, 812]]) {
+    await page.setViewportSize({ width, height });
+    await search('location');
+    const fit = await page.evaluate(`(() => { const r = ${root()}, box = r.querySelector('.st-found'), field = r.querySelector('.st-search').getBoundingClientRect(), clear = r.querySelector('[data-st-clear]').getBoundingClientRect(); const over = [...box.querySelectorAll('.cat')].filter(c => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth + 1).length; return { over, field: Math.round(field.right) <= innerWidth, clear: clear.width >= 28 && clear.right <= field.right + 1, scroll: document.documentElement.scrollWidth <= innerWidth + 1 }; })()`);
+    assert.deepEqual(fit, { over: 0, field: true, clear: true, scroll: true }, 'the search fits at ' + width + ' px: ' + JSON.stringify(fit));
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await search('');
 
   /* P4-04 Charging profiles & tariffs: the Classic Chargers page's own editor, mounted through the same panel method. */
   await page.evaluate(() => { window.calls.length = 0; const panel = document.querySelector('deepal-companion-panel'); const orig = panel.mountChargingProfiles; window.__profileMounts = 0; panel.mountChargingProfiles = function (...args) { window.__profileMounts++; return orig.apply(this, args); }; });
@@ -711,21 +1189,25 @@ module.exports = async page => {
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
   assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '07:00', end_time: '07:20', enabled: false }]], 'disabling a short stored plan sends the stored end and enabled false');
   await click('.cc-sheet [data-act="sheet:cancel"]').catch(() => {}); await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
-  /* Until full: the schedule, then the to-full switch */
+  /* Until full: one request; the backend owns the commands */
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await click('.cc-sheet [data-ed-set="pl-full"][data-v="1"]');
-  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 1);
-  assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '00:00', end_time: '07:00', enabled: true }], ['switch', 'turn_on', { entity_id: 'switch.s05_charge_schedule_to_full' }]], 'Until full sends the schedule and then the to-full switch');
+  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
+  assert.deepEqual(await services(), [['plan_set', 'until_full', { start_time: '00:00', end_time: '', enabled: true, until_full: true }]], 'Until full sends one request with no end time');
+  /* the car already has Until full on (plan off, no end): the switch does not change, Save must still work */
+  await planState('off', '00:00:00', 'unknown', 'on'); await openPlan(); await click('.cc-sheet [data-toggle="pl-on"]'); await planInput('pl-start', '14:00');
+  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
+  assert.deepEqual(await services(), [['plan_set', 'until_full', { start_time: '14:00', end_time: '', enabled: true, until_full: true }]], 'an unchanged Until full is still sent');
   /* disabled */
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await click('.cc-sheet [data-toggle="pl-on"]');
   await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
   assert.deepEqual(await services(), [['deepal', 'set_charge_schedule', { start_time: '00:00', end_time: '07:00', enabled: false }]], 'switching the plan off is the same command with enabled false');
   /* a failed command keeps the editor and the draft, with the error */
   await planState('on', '00:00:00', '07:00:00', 'off'); await openPlan(); await planInput('pl-start', '02:00');
-  await page.evaluate(() => { window.__svc = window.testHass.callService; window.testHass.callService = async () => { throw new Error('The car did not answer'); }; });
+  await page.evaluate(() => { window.__planSet = window.pageMocks.plan_set; window.pageMocks.plan_set = () => { throw new Error('The car did not answer'); }; });
   await click('.cc-sheet [data-act="sheet:apply"]');
   await wait(() => /did not answer/.test(document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-sheet')?.textContent || ''));
   assert.equal(await page.evaluate(`(${root()}).querySelector('.cc-sheet input[data-ed="pl-start"]').value`), '02:00', 'the draft survives a failed command');
-  await page.evaluate(() => { window.testHass.callService = window.__svc; });
+  await page.evaluate(() => { window.pageMocks.plan_set = window.__planSet; });
   await click('.cc-sheet [data-act="sheet:cancel"]'); await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
   /* P4-05: a contextual "View diagnostics" opens Health on that area's checks and Back returns to the plan. */
   await page.evaluate(() => { window.__healthMock = window.pageMocks.health_get; window.pageMocks.health_get = () => { const out = window.__healthMock(); out.checks[0] = { id: 'plan', status: 'ok', title: 'Charge plan', detail: 'Matches' }; return out; }; });
@@ -746,6 +1228,10 @@ module.exports = async page => {
   await planState('on', '00:00:00', '07:00:00', 'off'); await page.evaluate(() => { delete window.testHass.states['switch.s05_charge_schedule_to_full']; });
   await openPlan(); let ui = await planUi();
   assert.deepEqual([ui.fullBtn, ui.endInput], [true, true], 'a car without an Until full switch still offers the Until full button and shows the End time while one is set');
+  /* S05 EV in the Control Center: Until full saves with only a start time, through the backend */
+  await click('.cc-sheet [data-ed-set="pl-full"][data-v="1"]'); await planInput('pl-start', '14:00');
+  await click('.cc-sheet [data-act="sheet:apply"]'); await page.waitForFunction(() => window.serviceCalls.length > 0);
+  assert.deepEqual(await services(), [['plan_set', 'no_end', { start_time: '14:00' }]], 'Until full without the switch asks the backend for a plan without an end');
   await closeSheet();
   await planState('on', '00:00:00', '07:00:00', 'off'); await page.evaluate(() => { window.testHass.states['switch.s05_charge_schedule'].attributes = { controllable: false }; });
   await openPlan(); ui = await planUi();
@@ -891,7 +1377,7 @@ module.exports = async page => {
   await page.evaluate(async () => { document.querySelector('deepal-companion-panel').scrollTop = 1e6; await new Promise(r => setTimeout(r, 100)); });
   const overviewPos = await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop);
   await click('[data-act="view:settings"]');
-  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 9);
+  await wait(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelectorAll('.cat').length === 10);
   assert.equal(await page.evaluate(() => document.querySelector('deepal-companion-panel').scrollTop), 0, 'Settings opens at the top');
   await page.screenshot({ path: shot('cc-mobile-settings.png'), fullPage: true });
   await click('[data-act="view:overview"]');
@@ -1086,6 +1572,29 @@ module.exports = async page => {
     assert.match(await page.evaluate(`${S('[data-en-day]')}.textContent`), /kWh/, 'the selected day shows its energy');
     assert.equal(await page.evaluate(`[...(${root()}).querySelectorAll('.cc-sheet .en-row')].every(n => +n.dataset.day === ${C}.energy.day)`), true, 'only that day is listed');
     await go('[data-eact="day-clear"]'); assert.equal(await page.evaluate(`${C}.energy.day`), null);
+    /* Round 4 F2: selecting a day on a phone keeps the chart and its tooltip visible; no automatic scroll-away. */
+    const keepVp10 = page.viewportSize();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 }); await page.waitForTimeout(160);
+      /* The user is looking at the chart: bring it fully into the sheet viewport, then select a day. */
+      await page.evaluate(`(() => { const sh = ${S('.sh-body')}, ch = ${S('.en-chart')}, sr = sh.getBoundingClientRect(), cr = ch.getBoundingClientRect(); sh.scrollTop = Math.max(0, sh.scrollTop + cr.top - sr.top - 12); })()`);
+      await page.waitForTimeout(60);
+      await page.evaluate(`${S('.en-chart .c-bar')}.focus()`);
+      await page.waitForTimeout(60);
+      const before = await page.evaluate(`(() => { const sh = ${S('.sh-body')}, ch = ${S('.en-chart')}, sr = sh.getBoundingClientRect(), cr = ch.getBoundingClientRect(); return { scroll: sh.scrollTop, top: cr.top - sr.top, visible: cr.bottom > sr.top && cr.top < sr.bottom }; })()`);
+      await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.waitForTimeout(160);
+      const after = await page.evaluate(`(() => { const sh = ${S('.sh-body')}, ch = ${S('.en-chart')}, tip = ${S('.en-chart .c-tip')}, sr = sh.getBoundingClientRect(), cr = ch.getBoundingClientRect(), tr = tip?.getBoundingClientRect(); return { scroll: sh.scrollTop, top: cr.top - sr.top, chartVisible: cr.bottom > sr.top && cr.top < sr.bottom, day: ${C}.energy.day, rows: [...(${root()}).querySelectorAll('.cc-sheet .en-row')].map(n => +n.dataset.day), tipText: tip?.textContent?.trim() || '', tipVisible: !!tip && !tip.hidden && !!tr && tr.width > 0 && tr.height > 0 && tr.left >= -1 && tr.right <= innerWidth + 1 && tr.top >= sr.top - 1 && tr.bottom <= sr.bottom + 1 }; })()`);
+      assert.ok(before.visible && before.scroll >= 0, 'F2 chart starts visible at ' + width + 'px: ' + JSON.stringify(before));
+      assert.ok(after.day > 0, 'F2 a day is selected at ' + width + 'px');
+      assert.ok(after.chartVisible && Math.abs(after.scroll - before.scroll) <= 1 && Math.abs(after.top - before.top) <= 1.5, 'F2 selecting a day does not scroll the chart away at ' + width + 'px: ' + JSON.stringify({ before, after }));
+      assert.ok(after.tipVisible && after.tipText.length > 0, 'F2 the tooltip stays readable and in view at ' + width + 'px: ' + JSON.stringify(after));
+      assert.ok(after.rows.length > 0 && after.rows.every(day => day === after.day), 'F2 the selected day still filters the list at ' + width + 'px: ' + JSON.stringify(after.rows));
+      await page.evaluate(`${S('.sh-body')}.scrollTop = 80`);
+      assert.ok(await page.evaluate(`${S('.sh-body')}.scrollTop`) >= 70, 'F2 normal popup scrolling still works at ' + width + 'px');
+      await page.evaluate(`(${S('.sh-body')}).scrollTop = ${Number(before.scroll)}`);
+      await go('[data-eact="day-clear"]'); assert.equal(await page.evaluate(`${C}.energy.day`), null, 'F2 day-clear still clears the selection at ' + width + 'px');
+    }
+    await page.setViewportSize(keepVp10 || { width: 1440, height: 1050 }); await page.waitForTimeout(100);
     assert.ok(await page.evaluate(() => window.calls.filter(call => call.op === 'charging_dashboard').length) >= 2, '11. the previous period is read for the comparison');
     await dismiss();
 
@@ -1116,6 +1625,13 @@ module.exports = async page => {
     await page.evaluate(`${S('.sh-body')}.scrollTop = 120`); const scroll0 = await page.evaluate(`${S('.sh-body')}.scrollTop`);
     /* cancel: closing the editor sends nothing */
     await page.evaluate(`${F('[data-fh-edit="r1"]')}.click()`);
+    /* the line icons of the Fuel history are strokes in the text colour: they were a black fill where the shared svg.i rule was missing */
+    for (const sel of ['.fh-ic', '[data-fh-edit]', '[data-fp=save]']) {
+      const paint = await page.evaluate(`(() => { const n = ${F(sel)}, v = n && n.querySelector('svg'); if (!v) return null; const c = getComputedStyle(v); return { fill: c.fill, stroke: c.stroke, color: getComputedStyle(n).color }; })()`);
+      assert.ok(paint, 'the Fuel history icon ' + sel + ' is drawn');
+      assert.equal(paint.fill, 'none', 'the icon ' + sel + ' has no fill');
+      assert.equal(paint.stroke, paint.color, 'the icon ' + sel + ' is stroked in its own text colour, not black');
+    }
     await page.evaluate(`(() => { const i = ${F('.fh-edit [data-fp=total]')}; i.value = '45'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.evaluate(`${C}.load({ silent: true })`); await page.waitForTimeout(150);
     assert.equal(await page.evaluate(`${F('.fh-edit [data-fp=total]')}?.value`), '45', 'a refresh never replaces an open refuelling editor');
@@ -1391,12 +1907,51 @@ module.exports = async page => {
   /* The Charging Sessions popup itself: the period navigation at 320, 375, 390, 430 and 1280 px */
   await require('./test_sessions_period_nav.cjs')(page);
   /* The Overview Preconditioning widget: its switches never move the page, and every state keeps its design */
-  await require('./test_overview_precondition.cjs')(page);
+  await group('precondition', preconditionGroup);
   /* Every Overview switch (Preconditioning and Quick alerts): one in-place update, no page movement */
   await require('./test_switch_stability.cjs')(page);
   await require('./test_classic_routes.cjs')(page);
   await require('./test_energy_width.cjs')(page);
   await require('./test_energy_reconcile.cjs')(page);
+
+  /* Round 3: every Control Center window follows the selected profile's Popup margins on a phone (None 6, Half 9, Normal 18 px). */
+  {
+    const keep = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const windowMargins = () => page.evaluate(() => {
+      const root = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot;
+      const sheet = root.querySelector('.cc-veil:not([hidden]) .cc-sheet'); if (!sheet) return null;
+      const sr = sheet.getBoundingClientRect(), body = sheet.querySelector('.sh-body'), br = body.getBoundingClientRect(), bc = getComputedStyle(body);
+      const foot = sheet.querySelector('.sh-foot'), fc = foot ? getComputedStyle(foot) : null;
+      const head = sheet.querySelector('.sh'), hc = head ? getComputedStyle(head) : null;
+      return { ppad: sheet.dataset.ppad, bodyInset: Math.round(br.left + parseFloat(bc.paddingLeft) - sr.left), footerPad: fc ? fc.paddingLeft : null, headerPad: hc ? hc.paddingLeft : null };
+    });
+    const openDirect = async kind => {
+      await page.evaluate(async kind => { await document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').openSheet(kind); }, kind);
+      await page.waitForFunction(() => { const veil = document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil'); return !veil.hidden && !veil.hasAttribute('data-moving'); }, null, { timeout: 10000 });
+      await page.waitForTimeout(120);
+    };
+    const closeDirect = async () => {
+      await page.evaluate(() => { document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').closeSheet(true); });
+      await page.waitForFunction(() => document.querySelector('deepal-companion-panel').shadowRoot.querySelector('deepal-companion-control-center').shadowRoot.querySelector('.cc-veil').hidden);
+    };
+    for (const [value, inset] of [['none', 6], ['half', 9], ['normal', 18]]) {
+      await page.evaluate(async value => { await document.querySelector('deepal-companion-panel').patch({ popup_padding: value }); }, value);
+      await page.waitForFunction(v => window.views.mobile.popup_padding === v && !document.querySelector('deepal-companion-panel').pending, value);
+      for (const kind of ['quiet', 'charge']) {
+        await openDirect(kind);
+        const m = await windowMargins();
+        assert.equal(m.ppad, value, kind + ' follows Popup margins ' + value);
+        assert.equal(m.bodyInset, inset, kind + ' content inset at ' + value);
+        assert.equal(m.headerPad, '10px', kind + ' header padding stays fixed');
+        if (m.footerPad !== null) assert.equal(parseFloat(m.footerPad) + 1, inset, kind + ' footer aligns with the content at ' + value);
+        await closeDirect();
+      }
+    }
+    await page.evaluate(async () => { await document.querySelector('deepal-companion-panel').patch({ popup_padding: 'none' }); });
+    await page.waitForFunction(() => window.views.mobile.popup_padding === 'none' && !document.querySelector('deepal-companion-panel').pending);
+    await page.setViewportSize(keep || { width: 1280, height: 900 });
+  }
 
   /* Real-device round (BF-01..BF-21): interaction and geometry checks */
   await require('./test_real_device_round.cjs')(page);

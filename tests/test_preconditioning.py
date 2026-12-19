@@ -24,12 +24,20 @@ phone_text = importlib.import_module("dcpkg.phone_text")
 T0 = datetime(2026, 11, 16, 7, 0, tzinfo=timezone.utc).timestamp()
 
 
-def st(value, attrs=None):
-    return SimpleNamespace(state=value, attributes=attrs or {}, last_reported=None, last_updated=None)
+def st(value, attrs=None, changed=None):
+    """A Home Assistant state; `changed` (seconds) is its last_changed, as Home Assistant always provides one."""
+    stamp = None if changed is None else datetime.fromtimestamp(changed, timezone.utc)
+    return SimpleNamespace(state=value, attributes=attrs or {}, last_reported=None, last_updated=None, last_changed=stamp)
 
 
 class FakeCar:
     """Simulated vehicle: commands change the reported state after `delay` seconds with a fresh report time."""
+
+    def __setattr__(self, name, value):
+        # Home Assistant moves last_changed only when the state text changes; the SOC keeps the time it last changed
+        if name == "soc" and getattr(self, "soc", object()) != value:
+            object.__setattr__(self, "soc_changed", self.t.now)
+        object.__setattr__(self, name, value)
 
     def __init__(self, test):
         self.t, self.on, self.report, self.soc, self.charging = test, False, T0 - 60, 60.0, False
@@ -71,7 +79,7 @@ class States:
             "binary_sensor.s05_climate_on": st("on" if c.on else "off"),
             "climate.s05_cabin_climate": st("heat_cool" if c.on else "off", {"temperature": 22}),
             "sensor.s05_last_updated": st(datetime.fromtimestamp(c.report, timezone.utc).isoformat()),
-            "sensor.s05_battery_level": st("unavailable" if c.soc is None else str(c.soc)),
+            "sensor.s05_battery_level": st("unavailable" if c.soc is None else str(c.soc), changed=c.soc_changed),
             "binary_sensor.s05_charging": st("on" if c.charging else "off"),
             "button.s05_refresh_vehicle_data": st("unknown"),
         }.get(entity)
@@ -473,9 +481,16 @@ class BatteryTests(Base):
 
     async def test_stale_reading_is_refreshed_before_deciding(self):
         self.car.report = self.now - 4000  # car asleep for an hour
+        original = self.car.call
+        async def refresh(domain, service, data, context=None):
+            result = await original(domain, service, data, context)
+            if domain == "button":
+                self.car.soc = 59.0  # the refresh brings a newly measured SOC (F-02: an unchanged value is not evidence)
+            return result
+        self.ctl.call = refresh
         self.assertTrue((await self.ctl.request_start(22, 15))["accepted"])  # not blocked yet
         await self.settle()
-        self.assertEqual(self.ctl.state["status"], "ACTIVE")  # the refresh brought a fresh 60 % reading
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")  # the refresh brought a fresh reading
 
     async def test_still_stale_after_refresh_blocks(self):
         self.car.report = self.now - 4000
@@ -1449,3 +1464,704 @@ class EntityPermissionTests(ComfortBase):
         with self.assertRaises(PermissionError):
             await self.ctl.refresh_now(user=user)
         self.assertEqual(getattr(self.car, "refreshes", 0), 0)
+
+
+class IntelligentTests(Base):
+    """Intelligent Climate: one canonical decision, validation, freshness and the scheduler. Everything is mocked."""
+
+    CASES = None
+
+    @property
+    def tz(self):
+        return ZoneInfo("Europe/Athens")
+
+    def sched(self, **kw):
+        base = {"repeat": "daily", "time": "09:05", "duration": 10, "temperature": 21, "created": 1, "updated": 1}
+        return pc.validate_schedule({**base, **kw})
+
+    def intel(self, **kw):
+        return {"enabled": True, "strategy": "auto", "target": 22.0, "heat_below": 18.0, "cool_above": 26.0, **kw}
+
+    def cabin(self, value, unit="°C", report=None, changed=None):
+        """Teach the fake car a cabin sensor whose value changed now (or at `changed`), as Home Assistant records it."""
+        original = self.hass.states.get
+        changed = self.now if changed is None else changed
+        reading = st(str(value), {"unit_of_measurement": unit}, changed) if value is not None else st("unavailable")
+        self.hass.states.get = lambda entity: reading if entity == "sensor.s05_inside_temperature" else original(entity)
+
+    async def due_run(self, intel, cabin=None, **kw):
+        s = self.sched(intelligent=intel, **kw)
+        self.ctl.config["schedules"] = [s]
+        due = pc.occurrences(s, self.tz, T0, T0 + 86400)[0][0]
+        self.now = due - 15
+        self.car.report = self.now - 30
+        if cabin is not None:
+            self.cabin(cabin)
+        await self.run_to(due + 120)
+        return s
+
+    # -- the canonical decision, with the cases the card's preview is checked against too
+    def test_shared_decision_cases(self):
+        import json
+        cases = json.loads((Path(__file__).parent / "intelligent_cases.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(cases), 30)
+        for case in cases:
+            cfg = {k: case[k] for k in ("strategy", "heat_below", "cool_above", "target")}
+            got = pc.decide_intelligent(cfg, case["cabin"], case["status"])
+            self.assertEqual({k: got[k] for k in ("activate", "mode", "reason")}, case["expect"], case)
+
+    def test_validation(self):
+        v = pc.validate_intelligent
+        self.assertEqual(v({}), pc.INTEL_DEFAULT)
+        self.assertFalse(v({})["enabled"])
+        for bad in ({"enabled": 1}, {"strategy": "warm"}, {"target": 17.5}, {"target": 32.5}, {"target": 22.25}, {"target": True},
+                    {"target": float("nan")}, {"heat_below": 4.5}, {"cool_above": 40.5}, {"unknown": 1}, {"enabled": True, "heat_below": 26, "cool_above": 26},
+                    {"enabled": True, "heat_below": 23}, {"enabled": True, "cool_above": 21},
+                    {"enabled": True, "strategy": "heat", "heat_below": 23}, {"enabled": True, "strategy": "cool", "cool_above": 21}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                v(bad)
+        self.assertEqual(v({"enabled": True, "strategy": "heat", "heat_below": 20, "target": 20})["target"], 20.0)
+        # a disabled setting keeps its values and is only range-checked, so switching off never loses them
+        kept = v({"enabled": False, "heat_below": 23, "cool_above": 21})
+        self.assertEqual((kept["heat_below"], kept["cool_above"]), (23.0, 21.0))
+        with self.assertRaises(ValueError):
+            v("auto")
+
+    def test_existing_schedules_stay_exactly_as_before(self):
+        plain = self.sched()
+        self.assertNotIn("intelligent", plain)
+        self.assertEqual(self.sched(intelligent={"enabled": False})["intelligent"], pc.INTEL_DEFAULT)
+
+    async def test_save_keeps_intelligent_when_a_page_without_it_saves(self):
+        s = self.sched(intelligent=self.intel(strategy="heat"))
+        await self.ctl.save({"schedules": [s]})
+        page = {k: v for k, v in self.ctl.config["schedules"][0].items() if k != "intelligent"}
+        saved = await self.ctl.save({"schedules": [{**page, "name": "x"}]})
+        self.assertEqual(saved["config"]["schedules"][0]["intelligent"]["strategy"], "heat")
+
+    def test_celsius_conversion(self):
+        self.assertEqual(pc.to_celsius("21.5", "°C"), 21.5)
+        self.assertAlmostEqual(pc.to_celsius("68", "°F"), 20.0)
+        self.assertAlmostEqual(pc.to_celsius("293.15", "K"), 20.0)
+        for bad in ("unknown", "nan", "inf", None, "x"):
+            self.assertIsNone(pc.to_celsius(bad, "°C"))
+        self.assertIsNone(pc.to_celsius("20", "bar"))
+
+    # -- freshness
+    async def test_a_recent_car_report_alone_does_not_make_an_old_cabin_value_current(self):
+        """F-02 (2026-12-17 07:22): Deepal Alternative keeps a field's previous value in a report that does not carry it,
+        so the car's report time moving says nothing about the cabin. The value itself must have been measured recently.
+        (Replaces the earlier expectation that an unchanged value stays current while the car keeps reporting.)"""
+        self.car.report = self.now - 60  # the car reported a minute ago
+        self.cabin(12.0, changed=self.now - 5000)  # but the cabin value is from long before
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+        self.cabin(12.5, changed=self.now - 120)  # a cabin value that changed two minutes ago was measured then
+        self.assertEqual((self.ctl.cabin()["status"], round(self.ctl.cabin()["age"])), ("ok", 120))
+
+    async def test_old_report_is_stale_and_invalid_values_are_unavailable(self):
+        self.cabin(12.0)
+        self.car.report = self.now - pc.CABIN_MAX_AGE - 5
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+        for raw in ("unknown", "unavailable", "", "nan", "500"):
+            self.car.report = self.now
+            self.cabin(raw)
+            self.assertEqual(self.ctl.cabin()["status"], "unavailable", raw)
+        self.hass.states.get = lambda e: None
+        self.assertEqual(self.ctl.cabin()["status"], "unavailable")
+
+    async def test_fahrenheit_reading_is_converted(self):
+        self.car.report = self.now
+        self.cabin(50, "°F")
+        self.assertEqual(self.ctl.cabin()["temperature"], 10.0)
+
+    # -- the scheduler
+    async def test_cold_cabin_activates_towards_the_cabin_target(self):
+        await self.due_run(self.intel(target=23.0), 12.0)
+        starts = [c for c in self.car.calls if c[0] == "set_temperature"]
+        self.assertEqual([c[1]["temperature"] for c in starts], [23.0])
+        entry = next(h for h in self.ctl.history if h["kind"] == "intelligent_activated")
+        self.assertEqual((entry["mode"], entry["cabin"], entry["target"], entry["reason"]), ("heat", 12.0, 23.0, "heating_needed"))
+
+    async def test_hot_cabin_activates_and_comfortable_cabin_skips_without_failure(self):
+        await self.due_run(self.intel(), 31.0)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_temperature"), 1)
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_activated")["mode"], "cool")
+
+    async def test_comfortable_cabin_skips_and_the_schedule_stays_on(self):
+        s = await self.due_run(self.intel(), 22.0)
+        self.assertEqual(self.car.calls, [])
+        skipped = next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")
+        self.assertEqual(skipped["reason"], "within_comfort_interval")
+        self.assertNotIn("start_failed", self.kinds())
+        self.assertNotIn("start_requested", self.kinds())
+        self.assertTrue(self.ctl.config["schedules"][0]["enabled"])
+        self.assertEqual(self.ctl.state["status"], "IDLE")
+        self.assertEqual([m for m in self.sent if "missed" not in m["title"]], [])  # an expected skip sends no phone message
+        self.assertIsNotNone(pc.next_run(s, self.tz, self.now))
+
+    async def test_a_skipped_run_is_never_retried_or_started_later(self):
+        await self.due_run(self.intel(), 22.0)
+        self.cabin(5.0)  # the cabin gets cold afterwards
+        await self.run_to(self.now + 600)
+        self.assertEqual(self.car.calls, [])
+        self.assertEqual(self.kinds().count("intelligent_skipped"), 1)
+
+    async def test_heat_and_cool_strategies(self):
+        await self.due_run(self.intel(strategy="heat"), 27.0)
+        self.assertEqual(self.car.calls, [])
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], "heating_not_needed")
+
+    async def test_cool_strategy_skips_a_cold_cabin(self):
+        await self.due_run(self.intel(strategy="cool"), 5.0)
+        self.assertEqual(self.car.calls, [])
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], "cooling_not_needed")
+
+    async def test_boundary_values_skip(self):
+        for value in (18.0, 26.0):
+            self.ctl.history.clear()
+            self.ctl.state["fired"] = {}
+            await self.due_run(self.intel(), value)
+            self.assertEqual(self.car.calls, [], value)
+
+    async def test_missing_temperature_skips_after_one_bounded_refresh(self):
+        await self.due_run(self.intel(), None)
+        self.assertEqual(self.car.calls, [])
+        entry = next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")
+        self.assertEqual((entry["reason"], entry["cabin"]), ("temperature_unavailable", None))
+        self.assertEqual(self.car.refreshes, 1)
+
+    async def test_stale_temperature_is_refreshed_once_and_then_used_when_fresh(self):
+        s = self.sched(intelligent=self.intel())
+        self.ctl.config["schedules"] = [s]
+        due = pc.occurrences(s, self.tz, T0, T0 + 86400)[0][0]
+        self.now = due - 15
+        self.car.report = self.now - 5000  # the car's last report is old: the reading is stale
+        self.cabin(12.0, changed=self.now - 5000)
+        original = self.ctl.call
+        async def refresh(domain, service, data, context=None):
+            result = await original(domain, service, data, context)
+            if domain == "button" and not self.kinds().count("intelligent_activated"):
+                self.cabin(11.0, changed=self.now + 3)  # the car's answer carries the cabin temperature
+            return result
+        self.ctl.call = refresh
+        await self.run_to(due + 120)
+        self.assertEqual(self.car.refreshes >= 1, True)
+        self.assertEqual(self.kinds().count("intelligent_activated"), 1)
+
+    async def test_a_reading_that_stays_stale_skips_with_a_reason(self):
+        s = self.sched(intelligent=self.intel())
+        self.ctl.config["schedules"] = [s]
+        due = pc.occurrences(s, self.tz, T0, T0 + 86400)[0][0]
+        self.now = due - 15
+        self.car.report = self.now - 5000
+        self.cabin(12.0)
+        original = self.car.call
+
+        async def silent(domain, service, data, context=None):
+            if domain == "button":
+                return  # the car never answers the refresh
+            return await original(domain, service, data, context)
+        self.ctl.call = silent
+        await self.run_to(due + 200)
+        self.assertEqual(self.car.calls, [])
+        self.assertEqual(next(h for h in self.ctl.history if h["kind"] == "intelligent_skipped")["reason"], "temperature_stale")
+
+    async def test_standard_schedule_and_disabled_intelligent_run_as_before(self):
+        await self.due_run(self.intel(enabled=False, target=30.0), 22.0)
+        starts = [c for c in self.car.calls if c[0] == "set_temperature"]
+        self.assertEqual([c[1]["temperature"] for c in starts], [21.0])  # the schedule's own temperature, no decision
+        self.assertNotIn("intelligent_skipped", self.kinds())
+        self.assertNotIn("intelligent_activated", self.kinds())
+
+    async def test_battery_protection_still_blocks_an_intelligent_activation(self):
+        self.ctl.config["battery"].update(enabled=True, min_soc=30)
+        self.car.soc = 25.0
+        await self.due_run(self.intel(), 5.0)
+        self.assertEqual(self.car.calls, [])
+        self.assertNotIn("intelligent_activated", self.kinds())  # the protection answered first
+        self.assertIn("schedule_skipped", self.kinds())
+
+    async def test_one_time_ready_by_and_overlap(self):
+        s = self.sched(intelligent=self.intel(), repeat="once", date="2026-11-16", mode="ready_by")
+        other = self.sched(time="09:07", intelligent=self.intel())
+        self.ctl.config["schedules"] = [s, other]
+        due = pc.occurrences(s, self.tz, T0 - 3600, T0 + 86400)[0][0]
+        self.now = due - 15
+        self.car.report = self.now - 30
+        self.cabin(10.0)
+        await self.run_to(due + 200)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_temperature"), 1)  # overlap protection unchanged
+        self.assertFalse(self.ctl.config["schedules"][0]["enabled"])  # a one-time run is consumed
+
+    async def test_restart_does_not_evaluate_twice(self):
+        s = await self.due_run(self.intel(), 22.0)
+        fired = dict(self.ctl.state["fired"])
+        self.ctl.state = {**self.ctl.blank_state(), "fired": fired}
+        self.cabin(5.0)
+        await self.ctl.tick()
+        await self.settle()
+        self.assertEqual(self.car.calls, [])
+        self.assertEqual(self.kinds().count("intelligent_skipped"), 1)
+        self.assertIsNotNone(s)
+
+    async def test_manual_start_ignores_intelligent_conditions(self):
+        self.ctl.config["schedules"] = [self.sched(intelligent=self.intel())]
+        self.cabin(22.0)
+        result = await self.ctl.request_start(24.0, 5)
+        await self.settle()
+        self.assertTrue(result["accepted"])
+        self.assertNotIn("intelligent_skipped", self.kinds())
+
+    def test_system_temperature_conversion(self):
+        self.assertEqual(pc.system_temperature(22.0, "°C"), 22.0)
+        self.assertEqual(pc.system_temperature(22.0, "°F"), 71.6)
+        self.assertEqual(pc.system_temperature(18.0, "°F"), 64.4)
+        self.assertEqual(pc.system_temperature(32.0, "°F"), 89.6)
+        self.assertEqual(pc.system_temperature(21.5, None), 21.5)
+
+    async def test_fahrenheit_installation_sends_the_same_physical_target(self):
+        """HA converts the service value from its system unit, so a Fahrenheit system must receive 71.6 for 22 degrees C
+        (manual and intelligent starts share this one path)."""
+        self.hass.config.units = SimpleNamespace(temperature_unit="°F")
+        await self.ctl.request_start(22.0, 5)
+        await self.settle()
+        self.assertEqual([c[1]["temperature"] for c in self.car.calls if c[0] == "set_temperature"], [71.6])
+        self.assertEqual(self.ctl.state["temperature"], 22.0)  # the stored and shown target stays degrees C
+
+    async def test_celsius_installation_sends_the_target_unchanged(self):
+        self.hass.config.units = SimpleNamespace(temperature_unit="°C")
+        await self.ctl.request_start(22.5, 5)
+        await self.settle()
+        self.assertEqual([c[1]["temperature"] for c in self.car.calls if c[0] == "set_temperature"], [22.5])
+
+    async def test_snapshot_reports_the_cabin_reading_and_limits(self):
+        self.car.report = self.now
+        self.cabin(19.5)
+        snap = self.ctl.snapshot()
+        self.assertEqual((snap["cabin"]["temperature"], snap["cabin"]["status"]), (19.5, "ok"))
+        self.assertEqual(snap["intelligent_limits"]["target"], [18.0, 32.0])
+
+
+class MeasurementFreshness(Base):
+    """F-02: the decision uses a value the car measured recently, not one carried forward into a newer report."""
+
+    tz = IntelligentTests.tz
+    sched, intel, cabin = IntelligentTests.sched, IntelligentTests.intel, IntelligentTests.cabin
+
+    def staged_cabin(self, old, new, delay, old_changed):
+        """The cabin sensor reads `old` until `delay` seconds after the refresh press, then `new` (None: never changes)."""
+        press = {}
+        original_call, original_get = self.ctl.call, self.hass.states.get
+        async def call(domain, service, data, context=None):
+            if domain == "button":
+                press.setdefault("at", self.now)
+            return await original_call(domain, service, data, context)
+        def get(entity):
+            if entity != "sensor.s05_inside_temperature":
+                return original_get(entity)
+            at = press.get("at")
+            if new is not None and at is not None and self.now >= at + delay:
+                return st(str(new), {"unit_of_measurement": "°C"}, at + delay)
+            return st(str(old), {"unit_of_measurement": "°C"}, old_changed)
+        self.ctl.call, self.hass.states.get = call, get
+        return press
+
+    async def due(self, intel):
+        s = self.sched(intelligent=intel)
+        self.ctl.config["schedules"] = [s]
+        due = pc.occurrences(s, self.tz, T0, T0 + 86400)[0][0]
+        self.now = due - 15
+        return due
+
+    def presses_before(self, kind):
+        """Refresh presses made before the first log entry of `kind` (START's own refresh and the one after an action are
+        existing behaviour and come later)."""
+        seen, original = {}, self.ctl.log
+        def log(entry_kind, **details):
+            if entry_kind == kind:
+                seen.setdefault("presses", getattr(self.car, "refreshes", 0))
+            return original(entry_kind, **details)
+        self.ctl.log = log
+        return seen
+
+    def entry(self):
+        return next(h for h in self.ctl.history if h["kind"] in ("intelligent_activated", "intelligent_skipped"))
+
+    async def test_replay_17_december_report_before_the_cabin_value(self):
+        """07:22:11 the car's report time moved (a report without the cabin); 12.5 °C was from the night; the measured
+        8.0 °C arrived 5 s later. With a 10 °C heating threshold the night value would skip, the measured one heats."""
+        due = await self.due(self.intel(heat_below=10.0))
+        self.car.report = self.now - 9 * 3600  # 2026-12-16 22:09Z: the car's last report before the run
+        self.staged_cabin(12.5, 8.0, 5, old_changed=self.now - 9 * 3600)
+        seen = self.presses_before("intelligent_activated")
+        await self.run_to(due + 120)
+        entry = self.entry()
+        self.assertEqual((entry["kind"], entry["cabin"], entry["cabin_status"], entry["refreshed"]), ("intelligent_activated", 8.0, "ok", True))
+        self.assertLessEqual(entry["cabin_age"], 5)
+        self.assertEqual(seen["presses"], 1, "one refresh before the decision, no extra polling")
+
+    async def test_a_first_report_without_the_cabin_temperature_does_not_decide(self):
+        """The car answers the refresh with a report that omits vehicleTemperature (its report time advances and Deepal
+        Alternative writes the cached 12.0 again, so last_reported moves); the report carrying the cabin follows 8 s later
+        with 20.0. The decision waits for it: the old value (heating below 18) is never used, the new one is in comfort.
+        (Owner decision 2026-12-18 replaces the earlier expectation that an unchanged value after a refresh skips.)"""
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.staged_cabin(12.0, 20.0, 8, old_changed=self.now - 5000)
+        seen = self.presses_before("intelligent_skipped")
+        await self.run_to(due + 120)
+        entry = self.entry()
+        self.assertEqual((entry["kind"], entry["reason"], entry["cabin"], entry["cabin_status"], entry["refreshed"]),
+                         ("intelligent_skipped", "within_comfort_interval", 20.0, "ok", True))
+        self.assertEqual(seen["presses"], 1, "one refresh before the decision")
+        self.assertEqual(self.car.calls, [], "the omitted-field value never started heating")
+
+    async def test_a_reload_then_a_refresh_does_not_make_the_restored_value_new(self):
+        """A reload restores the cached cabin value (new last_changed, same value); a refresh then advances the car's report
+        time without carrying the cabin. The restored value must stay stale."""
+        self.car.report = self.now - 5000
+        self.cabin(12.0, changed=self.now - 5000)
+        self.assertEqual(self.ctl.cabin()["status"], "stale")  # observed before the reload
+        self.cabin(12.0, changed=self.now)                      # the reload writes it again
+        self.car.report = self.now                               # a later report without the cabin
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+        self.cabin(11.5, changed=self.now + 5)                   # a real new measurement
+        self.now += 6
+        self.assertEqual(self.ctl.cabin()["status"], "ok")
+
+    async def test_the_wait_never_exceeds_the_existing_bound(self):
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.staged_cabin(12.0, None, 0, old_changed=self.now - 5000)
+        start = {}
+        original = self.ctl._refresh
+        async def timed(gen, wait_for=()):
+            start["t"] = self.now
+            result = await original(gen, wait_for)
+            start.setdefault("waited", self.now - start["t"])
+            return result
+        self.ctl._refresh = timed
+        await self.run_to(due + 120)
+        self.assertLessEqual(start["waited"], pc.REFRESH_WAIT + pc.POLL)
+
+    async def test_a_value_restored_by_a_reload_is_not_a_new_measurement(self):
+        """A reload writes the cached value again: last_changed is new, the car's report time is the old one."""
+        self.car.report = self.now - 5000
+        self.cabin(12.0, changed=self.now)
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+
+    async def test_no_answer_to_the_refresh_skips_and_never_runs_later(self):
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.cabin(12.0, changed=self.now - 5000)
+        original = self.ctl.call
+        async def silent(domain, service, data, context=None):
+            if domain == "button":
+                return  # the car never answers
+            return await original(domain, service, data, context)
+        self.ctl.call = silent
+        await self.run_to(due + 900)
+        self.assertEqual((self.entry()["kind"], self.entry()["reason"]), ("intelligent_skipped", "temperature_stale"))
+        self.assertEqual(self.car.calls, [])
+
+    async def test_cabin_unavailable_after_the_refresh_skips(self):
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.cabin(None)
+        await self.run_to(due + 120)
+        self.assertEqual(self.entry()["reason"], "temperature_unavailable")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_exact_thresholds_with_a_fresh_value(self):
+        for value, kind in ((18.0, "intelligent_skipped"), (17.9, "intelligent_activated"), (26.0, "intelligent_skipped"), (26.1, "intelligent_activated")):
+            self.ctl.history.clear()
+            self.ctl.state["fired"] = {}
+            self.car.calls.clear()
+            due = await self.due(self.intel())
+            self.car.report = self.now - 30
+            self.cabin(value, changed=self.now - 60)
+            await self.run_to(due + 120)
+            self.assertEqual(self.entry()["kind"], kind, value)
+            await self.ctl.request_stop() if self.ctl.state.get("status") in ("ACTIVE", "STARTING") else None
+            await self.settle()
+            self.ctl.state.update(status="IDLE", owner=None, session_start=None)
+
+    async def test_fahrenheit_value_measured_recently(self):
+        self.car.report = self.now - 30
+        self.cabin(50, "°F", changed=self.now - 60)
+        self.assertEqual((self.ctl.cabin()["temperature"], self.ctl.cabin()["status"]), (10.0, "ok"))
+
+    # -- battery protection (START gate)
+    async def battery_gate(self, soc, soc_changed):
+        self.ctl.config["battery"].update(enabled=True, min_soc=20)
+        self.car.report = self.now - 60
+        self.car.soc = soc
+        self.car.soc_changed = soc_changed
+
+    async def test_a_soc_unchanged_after_a_complete_refresh_is_accepted(self):
+        """Owner decision 2026-12-18: 85 % before and 85 % after a complete refresh (newer car report + settling time) is a
+        valid measurement, so START proceeds. Before the refresh the old unchanged SOC is not verified; the automatic
+        stop keeps the report time, so its protection is not weakened."""
+        await self.battery_gate(85.0, self.now - 4 * 3600)
+        self.assertFalse(self.ctl.battery()["measured_fresh"])
+        self.assertTrue(self.ctl.battery()["fresh"], "the report time alone still counts for the automatic stop")
+        press = {}
+        original = self.ctl.call
+        async def timed(domain, service, data, context=None):
+            if domain == "button":
+                press.setdefault("at", self.now)
+            return await original(domain, service, data, context)
+        self.ctl.call = timed
+        self.assertTrue((await self.ctl.request_start(22, 15))["accepted"])
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertNotIn("start_blocked", self.kinds())
+        self.assertEqual(self.kinds().count("refreshed"), 1, "the one existing START refresh, no extra polling")
+        self.assertGreaterEqual(self.car.calls and self.ctl.state["last_command"] - press["at"], pc.REFRESH_SETTLE,
+                                "the unchanged SOC was accepted only after the settling time")
+
+    async def test_after_a_home_assistant_restart_restored_values_are_not_measurements(self):
+        """A restart writes every entity again (new last_changed) with the restored car report time; nothing was measured."""
+        fresh = pc.Preconditioning(self.ctl.runtime, clock=lambda: self.now, sleep=self.ctl.sleep, call=self.car.call, notifier=self.ctl.notifier)
+        fresh.config = self.ctl.config
+        self.car.report = self.now - 5000                       # restored report time
+        self.cabin(12.0, changed=self.now)                       # restored cabin, new last_changed
+        self.car.soc, self.car.soc_changed = 60.0, self.now      # restored SOC, new last_changed
+        fresh.config["battery"].update(enabled=True, min_soc=20)
+        self.assertEqual(fresh.cabin()["status"], "stale")
+        self.assertFalse(fresh.battery()["measured_fresh"])
+
+    async def test_a_stable_soc_below_the_threshold_after_a_complete_refresh_blocks_as_low(self):
+        await self.battery_gate(15.0, self.now - 4 * 3600)
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["battery_block"]["reason"], "battery_low", "verified by the refresh, and below the threshold")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_the_automatic_stop_still_acts_on_a_flat_low_soc(self):
+        """Pre-start eligibility and the automatic stop are separate: during a session the stop keeps the report time, so
+        a low SOC the car keeps reporting without change still stops the climate."""
+        await self.battery_gate(60.0, self.now - 60)
+        self.assertTrue((await self.ctl.request_start(22, 15))["accepted"])
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.car.soc = 19.0
+        self.car.soc_changed = self.now - 4 * 3600  # reads as unchanged for hours, while the car keeps reporting
+        self.car.report = self.now
+        await self.run_to(self.now + 30)
+        self.assertIn("battery_stop", self.kinds())
+
+    async def test_a_soc_that_changes_after_the_refresh_starts(self):
+        await self.battery_gate(60.0, self.now - 4 * 3600)
+        original = self.car.call
+        async def refresh_then_new(domain, service, data, context=None):
+            result = await original(domain, service, data, context)
+            if domain == "button":
+                self.car.soc = 59.0  # the car's answer carries the SOC
+            return result
+        self.ctl.call = refresh_then_new
+        self.assertTrue((await self.ctl.request_start(22, 15))["accepted"])
+        await self.settle()
+        self.assertEqual(self.ctl.state["status"], "ACTIVE")
+        self.assertEqual(self.kinds().count("refreshed"), 1, "the one existing START refresh, no extra polling")
+
+    async def test_a_stale_soc_the_car_does_not_confirm_blocks(self):
+        await self.battery_gate(60.0, self.now - 4 * 3600)
+        original = self.car.call
+        async def no_refresh(domain, service, data, context=None):
+            if domain == "button":
+                return
+            return await original(domain, service, data, context)
+        self.ctl.call = no_refresh
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["battery_block"]["reason"], "battery_stale")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_a_soc_measured_after_the_refresh_is_the_one_that_decides(self):
+        await self.battery_gate(60.0, self.now - 4 * 3600)
+        original = self.car.call
+        async def refresh_then_low(domain, service, data, context=None):
+            result = await original(domain, service, data, context)
+            if domain == "button":
+                self.car.soc = 15.0  # the measured SOC is lower than the old one: written right after the report
+            return result
+        self.ctl.call = refresh_then_low
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["battery_block"]["reason"], "battery_low")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_cabin_and_soc_are_both_checked_within_the_deadline(self):
+        self.ctl.config["battery"].update(enabled=True, min_soc=20)
+        self.car.soc, self.car.soc_changed = 60.0, self.now - 4 * 3600
+        due = await self.due(self.intel(heat_below=10.0))
+        self.car.report = self.now - 9 * 3600
+        self.staged_cabin(12.5, 8.0, 5, old_changed=self.now - 9 * 3600)
+        original = self.ctl.call
+        async def soc_with_start_refresh(domain, service, data, context=None):
+            result = await original(domain, service, data, context)
+            if domain == "button" and self.ctl.state.get("status") == "STARTING":
+                self.car.soc = 58.0  # the START refresh carries a new SOC
+            return result
+        self.ctl.call = soc_with_start_refresh
+        await self.run_to(due + 180)
+        self.assertEqual(self.entry()["cabin"], 8.0)
+        self.assertEqual([c[0] for c in self.car.calls].count("set_temperature"), 1, "cabin and SOC each measured after their refresh: starts")
+
+    async def test_cabin_measured_and_an_unchanged_soc_verified_by_the_start_refresh(self):
+        """Each needed value is checked on its own: the cabin by the Intelligent refresh (8.0 arrives 5 s late), the
+        unchanged SOC by START's existing refresh and its settling time."""
+        self.ctl.config["battery"].update(enabled=True, min_soc=20)
+        self.car.soc, self.car.soc_changed = 60.0, self.now - 4 * 3600
+        due = await self.due(self.intel(heat_below=10.0))
+        self.car.report = self.now - 9 * 3600
+        self.staged_cabin(12.5, 8.0, 5, old_changed=self.now - 9 * 3600)
+        await self.run_to(due + 180)
+        self.assertEqual(self.entry()["cabin"], 8.0)
+        self.assertNotIn("start_blocked", self.kinds())
+        self.assertEqual([c[0] for c in self.car.calls].count("set_temperature"), 1)
+
+    async def test_a_soc_that_never_becomes_available_still_blocks(self):
+        await self.battery_gate(None, None)
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["battery_block"]["reason"], "battery_unavailable")
+        self.assertEqual(self.car.calls, [])
+
+    # -- owner decision 2026-12-18: a complete refresh verifies an unchanged value
+    def decision_time(self):
+        seen, original = {}, self.ctl.log
+        def log(kind, **details):
+            if kind in ("intelligent_activated", "intelligent_skipped"):
+                seen.setdefault("at", self.now)
+            return original(kind, **details)
+        self.ctl.log = log
+        return seen
+
+    async def test_complete_refresh_with_an_unchanged_cabin_is_accepted(self):
+        """12 °C before and 12 °C after: the newer car report plus the settling time make it a measurement; heating runs."""
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        press = self.staged_cabin(12.0, None, 0, old_changed=self.now - 5000)
+        seen, when = self.presses_before("intelligent_activated"), self.decision_time()
+        await self.run_to(due + 120)
+        entry = self.entry()
+        self.assertEqual((entry["kind"], entry["cabin"], entry["cabin_status"], entry["mode"], entry["refreshed"]),
+                         ("intelligent_activated", 12.0, "ok", "heat", True))
+        self.assertEqual(seen["presses"], 1)
+        self.assertGreaterEqual(when["at"] - press["at"], pc.REFRESH_SETTLE, "not decided on the first newer report")
+        self.assertLessEqual(when["at"] - press["at"], pc.REFRESH_WAIT)
+
+    async def test_complete_refresh_with_a_changed_cabin_decides_at_once(self):
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        press = self.staged_cabin(12.0, 8.0, 0, old_changed=self.now - 5000)
+        when = self.decision_time()
+        await self.run_to(due + 120)
+        self.assertEqual((self.entry()["kind"], self.entry()["cabin"]), ("intelligent_activated", 8.0))
+        self.assertLess(when["at"] - press["at"], pc.REFRESH_SETTLE, "a change is its own proof: no settling wait")
+
+    async def test_an_unrelated_partial_report_before_the_refresh_confirms_nothing(self):
+        """A live report a minute ago (without the cabin) made the car's report time recent; the cabin value is from hours
+        ago. That report confirms nothing: Companion refreshes once, and with no newer report the run skips."""
+        due = await self.due(self.intel())
+        self.car.report = self.now - 60
+        self.cabin(12.0, changed=self.now - 5000)
+        original = self.ctl.call
+        async def silent(domain, service, data, context=None):
+            if domain == "button":
+                self.car.refreshes = getattr(self.car, "refreshes", 0) + 1
+                return  # pressed, but no newer report arrives
+            return await original(domain, service, data, context)
+        self.ctl.call = silent
+        await self.run_to(due + 900)
+        self.assertEqual((self.entry()["kind"], self.entry()["reason"]), ("intelligent_skipped", "temperature_stale"))
+        self.assertEqual(self.car.refreshes, 1)
+        self.assertEqual(self.car.calls, [], "no execution after the skip, not even later")
+
+    async def test_a_newer_report_too_late_to_settle_skips(self):
+        """The car's newer report arrives 40 s after the press: the settling time cannot end inside the 45 s bound, so an
+        unchanged cabin stays unverified and the run skips (and never runs later)."""
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.cabin(12.0, changed=self.now - 5000)
+        press, original = {}, self.ctl.call
+        async def late(domain, service, data, context=None):
+            if domain == "button":
+                press.setdefault("at", self.now)
+                return
+            return await original(domain, service, data, context)
+        self.ctl.call = late
+        real_get = self.hass.states.get
+        def get(entity):
+            if entity == "sensor.s05_last_updated" and press and self.now >= press["at"] + 40:
+                return st(datetime.fromtimestamp(press["at"] + 40, timezone.utc).isoformat())
+            return real_get(entity)
+        self.hass.states.get = get
+        await self.run_to(due + 900)
+        self.assertEqual((self.entry()["kind"], self.entry()["reason"]), ("intelligent_skipped", "temperature_stale"))
+        self.assertEqual(self.car.calls, [])
+
+    async def test_a_soc_written_after_a_report_without_it_decides(self):
+        """START's refresh: the first newer report omits the SOC (the old 60 % is carried forward), the report with 15 %
+        follows 8 s later. The gate uses 15 %, never the carried 60 %."""
+        await self.battery_gate(60.0, self.now - 4 * 3600)
+        press, real_get = {}, self.hass.states.get
+        original = self.ctl.call
+        async def timed(domain, service, data, context=None):
+            if domain == "button":
+                press.setdefault("at", self.now)
+            return await original(domain, service, data, context)
+        self.ctl.call = timed
+        def get(entity):
+            if entity == "sensor.s05_battery_level" and press and self.now >= press["at"] + 8:
+                return st("15.0", changed=press["at"] + 8)
+            return real_get(entity)
+        self.hass.states.get = get
+        await self.ctl.request_start(22, 15)
+        await self.settle()
+        self.assertEqual(self.ctl.state["battery_block"]["reason"], "battery_low")
+        self.assertEqual(self.car.calls, [])
+
+    async def test_a_verified_value_needs_no_second_refresh_within_30_minutes(self):
+        self.car.report = self.now - 5000
+        self.staged_cabin(12.0, None, 0, old_changed=self.now - 5000)
+        await self.ctl._refresh(self.ctl.gen, wait_for=("sensor.inside_temperature",))
+        self.assertEqual(self.car.refreshes, 1)
+        self.assertEqual(self.ctl.cabin()["status"], "ok")
+        self.now += 20 * 60
+        self.assertEqual(self.ctl.cabin()["status"], "ok", "still within 30 minutes: no refresh is needed")
+        self.now += 11 * 60
+        self.assertEqual(self.ctl.cabin()["status"], "stale", "older than 30 minutes")
+
+    async def test_a_restored_value_stays_unverified_until_a_complete_refresh(self):
+        """After a reload restores 12.0 (new last_changed, old report), neither the restore nor a later report makes it
+        new; only Companion's own complete refresh does."""
+        self.car.report = self.now - 5000
+        self.cabin(12.0, changed=self.now - 5000)
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+        self.cabin(12.0, changed=self.now)  # reload restore
+        self.car.report = self.now
+        self.assertEqual(self.ctl.cabin()["status"], "stale")
+        self.now += 60  # a minute later Companion refreshes: the answer is a newer report than the one after the reload
+        await self.ctl._refresh(self.ctl.gen, wait_for=("sensor.inside_temperature",))
+        self.assertEqual(self.ctl.cabin()["status"], "ok")
+
+    async def test_verification_stays_with_its_own_vehicle(self):
+        """Each vehicle has its own controller: a refresh verified on one never makes another vehicle's value current."""
+        other = pc.Preconditioning(self.ctl.runtime, clock=lambda: self.now, sleep=self.ctl.sleep, call=self.car.call, notifier=self.ctl.notifier)
+        other.config = self.ctl.config
+        self.car.report = self.now - 5000
+        self.staged_cabin(12.0, None, 0, old_changed=self.now - 5000)
+        await self.ctl._refresh(self.ctl.gen, wait_for=("sensor.inside_temperature",))
+        self.assertEqual(self.ctl.cabin()["status"], "ok")
+        self.assertEqual(other.cabin()["status"], "stale")
+
+    async def test_an_unavailable_cabin_after_a_complete_refresh_is_not_verified(self):
+        due = await self.due(self.intel())
+        self.car.report = self.now - 5000
+        self.cabin("unknown")
+        await self.run_to(due + 120)
+        self.assertEqual((self.entry()["kind"], self.entry()["reason"]), ("intelligent_skipped", "temperature_unavailable"))
+        self.assertEqual(self.car.calls, [])

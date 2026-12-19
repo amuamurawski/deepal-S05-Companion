@@ -3,6 +3,9 @@
    scripts/build-tokens.cjs copies this file into every style root (card, card settings, panel, notifications page).
    Edit only here, then run npm run build. Sizes and colours come from the --cp-* tokens. */
 
+/* The line icon (svg.i, ui/icons.js): no fill, a currentColor stroke. Every style root needs it: an icon drawn where this rule was missing (the Fuel history inside the Control Center) was a black fill on a dark surface. Zero specificity, so every size and colour rule of a page still wins. */
+:where(svg.i){width:var(--is,20px);height:var(--is,20px);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
 /* Press: everything pressable (buttons, rows, tiles, and the card's tappable values and hotspots) shrinks the moment it is pressed and springs back on release.
    It uses the scale property, so an element's own transform (centring, rotation) is kept. */
 :where(button,[role=button],summary,label.ptile,.cp-press,[data-ent],.t2[data-open],.spot){-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:scale .32s var(--cp-spring),background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,opacity .18s ease,transform .2s ease,filter .18s ease}
@@ -72,3 +75,5 @@ input.sw:focus-visible{outline:2px solid var(--cp-accent)!important;outline-offs
 .ph-sub{margin:2px 0 0;font-size:11px;line-height:1.4;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));overflow-wrap:anywhere}
 /* One empty state for every page: a dashed box with a short centred message */
 .cp-empty{box-sizing:border-box;grid-column:1/-1;margin:0;padding:24px 16px;border:1px dashed var(--cp-off-line);border-radius:var(--cp-item-r);text-align:center;color:var(--ds-fg2,var(--cp-muted-text,var(--secondary-text-color,inherit)));font-size:13px;line-height:1.6}
+/* Round 4B chart contract: one compact scale for every chart surface. Colours come from the series and theme tokens. */
+:host{--chart-line-w:2.5px;--chart-grid-dash:3 4;--chart-grid-opacity:.55;--chart-axis-size:10px;--chart-axis-curve:11px;--chart-area:.10;--chart-tip-r:10px;--chart-tip-pad:5px 10px;--chart-tip-size:11.5px;--chart-accent:light-dark(color-mix(in srgb,rgb(var(--ds-ac,var(--ds-ok,52,211,153))) 55%,var(--primary-text-color,currentColor)),rgb(var(--ds-ac,var(--ds-ok,52,211,153))))}

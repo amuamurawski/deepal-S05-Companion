@@ -85,8 +85,8 @@ const server=http.createServer((req,res)=>{
      el.average_paid_price=el.paid_sessions&&el.paid_energy>0?el.cost/el.paid_energy:null;
      const kept=hasFuel?(fuel.rows||[]).filter(r=>!r.deleted&&r.status!=="dismissed"):[],priced=kept.filter(r=>fin(r.total)&&r.litres),sm=fuel?.summary;
      const fuelCurrencies=new Set(priced.map(r=>r.currency||cur)),fuelMixed=fuelCurrencies.size>1;
-     const fz=!hasFuel?null:sm?{count:sm.count||0,litres:sm.litres||0,cost:sm.count&&!fuelMixed?(sm.cost??null):null,unpriced:sm.unpriced_count||0,average_price:fuelMixed?null:(sm.average_price??null),currency:fuelMixed?null:(fuel.currency||cur)}
-       :{count:kept.length,litres:kept.reduce((a,r)=>a+(r.litres||0),0),cost:priced.length&&!fuelMixed?priced.reduce((a,r)=>a+r.total,0):null,unpriced:kept.filter(r=>!fin(r.total)).length,average_price:null,currency:fuelMixed?null:(fuel.currency||cur)};
+     const fz=!hasFuel?null:sm?{count:sm.count||0,litres:sm.litres||0,cost:sm.count&&!fuelMixed?(sm.cost??null):null,unpriced:sm.unpriced_count||0,average_price:fuelMixed?null:(sm.average_price??null),currency:fuelMixed?null:([...fuelCurrencies][0]||cur)}
+       :{count:kept.length,litres:kept.reduce((a,r)=>a+(r.litres||0),0),cost:priced.length&&!fuelMixed?priced.reduce((a,r)=>a+r.total,0):null,unpriced:kept.filter(r=>!fin(r.total)).length,average_price:null,currency:fuelMixed?null:([...fuelCurrencies][0]||cur)};
      const fc=fz&&fin(fz.cost)?fz.cost:0,mixed=!!(fz&&(fuelMixed||(fc&&fz.currency!==cur))),unknown=el.unpriced+(fz?fz.unpriced:0),amount=mixed?null:Math.round((el.cost+fc)*1e4)/1e4;
      const state=mixed?"mixed":unknown?(amount?"partial":"unknown"):amount?"priced":el.sessions?"free":"none";
      const key=t=>center?center.dayKey(t):Math.floor(t/864e5)*864e5,range={start:Date.parse(d.start_time),end:Date.parse(d.end_time)},days=new Map();

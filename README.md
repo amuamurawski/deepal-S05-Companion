@@ -1,10 +1,14 @@
-<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.2: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
+<p align="center"><img src="docs/images/header.webp" alt="Deepal Companion 2.1.3: unified vehicle control for Deepal S05, a Home Assistant integration" width="100%"></p>
 
 
 
 # Deepal Companion
 
-Your Deepal S05 in Home Assistant: vehicle controls, a customisable dashboard, charging sessions, energy history, costs and phone alerts.
+Your Deepal S05 in Home Assistant: vehicle controls, a customisable dashboard, charging sessions, energy history, costs, maintenance and phone alerts.
+
+**Vehicles:** the Deepal S05, both the electric (EV) and the plug-in hybrid (PHEV). Fuel features appear only on a plug-in hybrid.
+
+**How it fits together:** [**Deepal Alternative**](https://github.com/Sunek0/ha-deepal-alternative) connects Home Assistant to the car's cloud and provides its sensors and controls. Deepal Companion does not connect to the car itself: it adds the vehicle card, the Control Center, charging and cost history, preconditioning schedules, maintenance and notifications on top of those entities.
 
 Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/ha-deepal-alternative) (`deepal`) for electric and plug-in hybrid vehicles. Install it as an **integration through Home Assistant Marketplace** (HACS on earlier Home Assistant versions). The Companion dashboard and Lovelace card are included in the same package.
 
@@ -13,23 +17,21 @@ Deepal Companion works with [**Deepal Alternative**](https://github.com/Sunek0/h
 
 [Installation](docs/INSTALLATION.md) · [User guide](docs/USAGE.md) · [All settings](docs/SETTINGS.md) · [Preconditioning](docs/PRECONDITIONING.md) · [Notifications and Live notifications](docs/NOTIFICATIONS.md) · [Changelog](CHANGELOG.md)
 
-## What’s new in 2.1.2
+## What’s new in 2.1.3
 
 > [!IMPORTANT]
-> **Before you update:** make a backup. This version moves your saved data to a new database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer.
+> **Coming from 2.0.0 or a 2.0.1 beta?** Make a backup first. Since 2.1.0 your saved data uses a database format that 2.0.0 cannot open, so going back needs a backup made before the update. Use [Deepal Alternative v1.9.0](https://github.com/Sunek0/ha-deepal-alternative/releases/tag/v1.9.0) or newer. Updating from 2.1.x needs no special steps.
 
-- **One Energy and Costs window:** the battery tile's popup is now one workspace with an **Energy** tab and a **Costs** tab, in the same style as the Control Center. Energy shows the car status, the history, Battery & petrol history, daily activity and charging sessions; Costs keeps the month total, the electricity and fuel split, the chart and the transactions.
-- **Your own dates:** **Custom** opens one calendar in five places (Energy Insights, the Energy history, the Energy tab, the Costs tab and the All sessions statistics). The compact editor keeps From, To, Apply and Cancel in one row on a phone. The range is remembered per person and per car, and a 366-day range is served correctly across a clock change.
-- **Arrange your Overview:** drag a widget by its corner handle. Save, Cancel and Reset are there, and the phone order is kept apart from the wide-screen order.
-- **Vehicle location:** the car's position on the Home Assistant map, as an embedded map, a strip, a popup or inside the vehicle image. Zones come from Home Assistant; no address lookup and no outside service.
-- **Map reliability:** the car map retries when Home Assistant loads its map module late, and no late answer is thrown away.
-- **Charge plan:** the S05 EV can save a plan with only a start time, the window is 5 to 1435 minutes, and Until full needs no end time. A plan saved in the app can always be switched off.
-- **Charger limit:** stops your own charger at the target you set (Off, or 50–100 % in steps of 5). **100 %** means full and never stops early. A stored 45, 77 or 97 % from an earlier version keeps working until you choose a new value. Start with **Dry run**.
-- **Money stays honest:** two currencies are never added into one total, and a period that is free is shown as a short summary instead of an empty chart.
-- **Faster and steadier:** the charging summary is calculated in the archive (about 1.8 s and 88 MB became about 92 ms and 5 KB at 100,000 sessions), the browser keeps the interface files for 31 days, and every address carries the version so an update still arrives at once.
-- **One design source:** every colour comes from one token file, and the shared switch is readable in light and dark themes with all nine accents.
+- **Intelligent Climate for schedules:** warm or cool the car only when it is needed, based on the cabin temperature you choose and an activation range.
+- **Maintenance timeline:** the next service, its status and what is left, with services that fall due together grouped.
+- **A charging scene in Car View** and four new ways to show charging on the card (Above, Beside, Split, Icons).
+- **Settings search finds every setting** and opens it for you.
+- **Your Home Assistant formats everywhere:** dates, times and numbers follow your date, time and number-format preferences, independent of the language.
+- **Consistent popups and charts,** with Card margins and Popup margins starting at None for new profiles (saved choices are kept).
+- **Clearer charging:** Charge target, Charger limit and Charge plan are named and explained the same way everywhere, and a charge that happened while the car was silent is now recorded.
+- **Fixes:** no repeated “Charging complete” after a reload, Energy charts count each reading once, Car Log counts match the tiles, and the tablet card no longer overlaps at medium widths.
 
-After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). See the [changelog](CHANGELOG.md).
+After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). Your settings and history are kept. See the [changelog](CHANGELOG.md) for every change and [Installation and updates](docs/INSTALLATION.md).
 
 ## Gallery
 
@@ -83,8 +85,6 @@ After updating, restart Home Assistant and refresh the dashboard (Ctrl+F5). See 
 <p align="center"><img src="docs/images/feature-alert-center.webp" alt="Alert Center" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-quiet-hours.webp" alt="Quiet hours" width="100%"></p>
-
-<p align="center"><img src="docs/images/feature-maintenance.webp" alt="Maintenance schedule" width="100%"></p>
 
 <p align="center"><img src="docs/images/feature-vehicle-activity.webp" alt="Vehicle activity timeline" width="100%"></p>
 
@@ -172,7 +172,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - Daily distance, charged energy, estimated battery use and petrol use in litres from recorded fuel-volume decreases. Before the fuel volume sensor had readings, litres are worked out from the fuel level (%) times the tank size (the Fuel tank capacity setting, 51 L when not set).
 - Smooth charging-current curves with changed-reading dots, touch/keyboard inspection, Low/High current and battery percentages when recorded.
 - Optional on-card charging curve while charging.
-- Charging details, cable flow, charge-port pulse and light-sweep effects.
+- Charging scene in Car View: the car plugged into a wall charger, with a glowing cable and travelling light, a pulsing charger light and a light sweep, all in the theme colour. Charging details sit at the charger.
 - Charging locations with individual tariffs, free charging and optional charger entities.
 - Searchable charging-network name suggestions, custom names and profile deletion that preserves saved charges.
 - Drag charging profiles by their grip to reorder them, or focus the grip and press Up/Down. The order saves automatically and is used in session profile dropdowns.
@@ -194,6 +194,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 
 - Start and stop the cabin climate from the card (a **Preconditioning** button with a quick panel, or the slim line in the climate pop-up). **Preconditioning** in the Control Center shows the status, schedules and diagnostics. The last choices are remembered.
 - Schedules: once, daily, Mon–Fri or custom days, either **Start at** a time or **Ready by** a time. Scheduling is off by default.
+- **Intelligent Climate** (optional, per schedule): the schedule runs only when the cabin is colder than your **Heat below** temperature or warmer than your **Cool above** temperature, and skips in between. It uses the cabin temperature, never the outside temperature, and a skipped schedule is not run later. [Details](docs/PRECONDITIONING.md#schedules)
 - Every start and stop refreshes the car’s data first, asks the car for a fresh report right after the command and again while waiting, and refreshes once more afterwards. A command counts only when the car’s fresh report confirms it, with limited retries that are skipped when the car already reached the wanted state.
 - Plain-language explanations when something fails, for example when the car is switched on or being driven, in which case the climate is handed over to the driver.
 - Battery protection with your own minimum level (10–50 %): block a start, stop a running session, and choose whether it applies while charging.
@@ -262,6 +263,14 @@ On Home Assistant versions before 2026.11, use **HACS → ⋮ → Custom reposit
 
 [Detailed installation, manual setup and updates](docs/INSTALLATION.md).
 
+## Update from an earlier version
+
+1. Update **Deepal Companion** in Marketplace or HACS.
+2. **Restart Home Assistant.** Preconditioning runs in the backend.
+3. Reload your dashboard page (Ctrl+F5, or in the Home Assistant app **Settings → Companion app → Debugging → Reset frontend cache**).
+
+Your card profiles, settings, charging sessions and history are kept. Make a Home Assistant backup first, as with any update. There is no need to remove the integration or clear all browser data.
+
 ## Find your settings
 
 The Control Center has **Overview**, **Settings** and **Health**. Everything below is under **Settings**.
@@ -294,14 +303,24 @@ Older sensor readings are compressed automatically without discarding their valu
 
 Use **Settings → Data management** to import available Recorder charges, export JSON or write a database backup. Battery-based energy and fuel consumption figures are estimates. Charging curves depend on recorded current readings.
 
+## Known limitations
+
+- Fuel, refuelling and petrol history exist only on a plug-in hybrid.
+- Controls and readings depend on the entities that Deepal Alternative provides, and on how recent the car's data is. The car often sleeps, so a reading can be 30 to 60 minutes old; Companion asks for fresh data before a command.
+- The browser's own date and time pickers may follow the browser's or the operating system's format instead of Home Assistant's. The value you choose is saved correctly.
+- Notification texts that Companion builds on the server use plain numbers, because Home Assistant has no number-format preference for each recipient there.
+- Notifications depend on the car's data and on your phone; delivery cannot be guaranteed.
+
 ## Help
 
 - [Installation and updates](docs/INSTALLATION.md)
 - [Step-by-step user guide](docs/USAGE.md)
 - [Complete settings reference](docs/SETTINGS.md)
 - [Preconditioning](docs/PRECONDITIONING.md)
+- [Vehicle location](docs/VEHICLE_LOCATION.md)
 - [Phone alerts and Live notifications](docs/NOTIFICATIONS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Backend manual: integration and vehicle settings](docs/BACKEND_MANUAL.md)
 - [Development changelog](DEVELOPMENT_CHANGELOG.md) (technical history for maintainers)
 - [Report an issue](https://github.com/rmxs/deepal-S05-Companion/issues)
 

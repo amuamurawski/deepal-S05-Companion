@@ -6,7 +6,7 @@
    shared notification settings, so this workspace only links to them. */
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const STATUS_TONE={ok:'ok',due_soon:'warn',due:'warn',overdue:'bad',setup_required:'off',unavailable:'off',disabled:'off'};
-const STATUS_NAME={ok:'OK',due_soon:'Due soon',due:'Due',overdue:'Overdue',setup_required:'Setup required',unavailable:'Unavailable',disabled:'Disabled'};
+const STATUS_NAME={ok:'On track',due_soon:'Due soon',due:'Due',overdue:'Overdue',setup_required:'Setup required',unavailable:'Unavailable',disabled:'Disabled'};
 const ACTION_NAME={inspected:'Inspected',adjusted:'Adjusted',replaced:'Replaced',cleaned:'Cleaned',serviced:'Serviced'};
 const KIND_NAME={inspection:'Inspection',adjustment:'Adjustment',replacement:'Replacement',recommended_replacement:'Recommended replacement',cleaning:'Cleaning',service:'Service'};
 const KIND_ACTION={inspection:'inspected',adjustment:'adjusted',replacement:'replaced',recommended_replacement:'replaced',cleaning:'cleaned',service:'serviced'};
@@ -19,7 +19,7 @@ const ITEM_ICON={general_service:'mdi:car-wrench',engine_oil:'mdi:oil',engine_oi
 
 const styles=`
 .mt{--mt-ac:var(--cp-accent);--mt-ac-ink:var(--cp-ink);--mt-line:var(--cp-off-line,var(--divider-color));--mt-card:color-mix(in srgb,var(--primary-text-color,#eee) 3.5%,transparent);--mt-soft:color-mix(in srgb,var(--primary-text-color,#eee) 5%,transparent);--mt-r:16px;
- --mt-tone:rgb(var(--pc-service));--mt-blue:rgb(var(--pc-climate));--mt-ok:var(--ds-ok,52,211,153);--mt-warn:var(--ds-warn,250,204,21);--mt-bad:var(--ds-bad,248,113,113);
+ --mt-tone:rgb(var(--pc-service));--mt-ok:var(--ds-ok,52,211,153);--mt-warn:var(--ds-warn,250,204,21);--mt-bad:var(--ds-bad,248,113,113);
  container:mt/inline-size;display:block;width:100%;max-width:1180px;margin:0 auto;color:var(--primary-text-color);font-size:14px;line-height:1.4}
 .mt *{box-sizing:border-box}
 .mt label{margin:0}  /* the panel stylesheet gives every label a 14px margin */
@@ -31,29 +31,15 @@ const styles=`
 .mt .note{font-size:12.5px;line-height:1.5;color:var(--cp-muted-text,var(--secondary-text-color))}
 .mt .err{margin:0 0 12px;padding:10px 12px;border-radius:12px;font-size:13px;color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-bad),.1)}
 .mt .ok-note{margin:0 0 12px;padding:10px 12px;border-radius:12px;font-size:13px;color:color-mix(in srgb,rgb(var(--mt-ok)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-ok),.1)}
-.mt .chip{display:inline-flex;align-items:center;flex:none;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:650;white-space:nowrap;border:1px solid var(--mt-line);color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .chip.ok{color:color-mix(in srgb,rgb(var(--mt-ok)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--mt-ok),.35);background:rgba(var(--mt-ok),.1)}
-.mt .chip.warn{color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--mt-warn),.4);background:rgba(var(--mt-warn),.1)}
-.mt .chip.bad{color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));border-color:rgba(var(--mt-bad),.4);background:rgba(var(--mt-bad),.1)}
-.mt .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--secondary-text-color)}
-.mt .dot.ok{background:rgb(var(--mt-ok))}.mt .dot.warn{background:rgb(var(--mt-warn))}.mt .dot.bad{background:rgb(var(--mt-bad))}
 .mt .ico{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--mt-soft);border:1px solid var(--mt-line);color:var(--cp-muted-text,var(--secondary-text-color))}
 .mt .ico ha-icon{--mdc-icon-size:20px}
 .mt .ico.tone{color:color-mix(in srgb,rgb(var(--mt-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));background:rgba(var(--mt-tone),.13);border-color:rgba(var(--mt-tone),.22)}
 /* destinations */
 .mt .mt-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
-.mt .tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;padding:4px;border-radius:14px;border:1px solid var(--mt-line);background:var(--mt-soft);min-width:0;flex:1 1 100%}
-.mt .tabs button{min-height:36px;padding:0 10px;border:1px solid transparent;border-radius:10px;background:transparent;font-size:13px;font-weight:600;color:var(--cp-muted-text,var(--secondary-text-color));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s,color .15s,border-color .15s}
-.mt .tabs button:hover{color:var(--primary-text-color)}
-.mt .tabs button[aria-selected=true]{background:var(--mt-ac);color:var(--mt-ac-ink)}
-.mt .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:12px;border:1px solid var(--mt-line);background:var(--mt-soft);font-weight:650;font-size:13.5px;white-space:nowrap;transition:background .15s,border-color .15s,filter .15s}
-.mt .btn:hover:not(:disabled){border-color:color-mix(in srgb,var(--mt-ac) 50%,var(--mt-line))}
-.mt .btn.primary{background:var(--mt-ac);border-color:transparent;color:var(--mt-ac-ink)}
-.mt .btn.primary:hover:not(:disabled){filter:brightness(1.06)}
+.mt .tabs{min-width:0;flex:1 1 100%}
+.mt .btn{white-space:nowrap}
 .mt .btn.quiet{border-color:transparent;background:transparent;color:var(--cp-accent-text,var(--mt-ac));padding:0 8px;min-height:36px}
-.mt .btn.danger{color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .btn ha-icon{--mdc-icon-size:18px}
-.mt .row-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mt .row-actions{display:flex;gap:8px;flex-wrap:wrap}.mt .sec-h .row-actions{flex:none;gap:0}.mt .sec-h .lbl:has(+.row-actions){flex-direction:column;gap:0}
 .mt .actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:10px}
 .mt .actions.one{grid-template-columns:minmax(0,1fr)}
 /* surfaces */
@@ -62,38 +48,6 @@ const styles=`
 .mt .card>h3,.mt .sec-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;font-size:14px;font-weight:700}
 .mt .sec-h small{font-weight:500;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color))}
 .mt .sec-h .lbl{display:flex;align-items:baseline;gap:6px;min-width:0}
-/* next service: ring gauge and fact tiles */
-.mt .svc{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:16px;background:radial-gradient(120% 90% at 0% 0%,rgba(var(--mt-tone),.10),transparent 60%),var(--mt-card)}
-.mt .ring{position:relative;width:min(188px,100%);aspect-ratio:1;margin:0 auto}
-.mt .ring svg{display:block;width:100%;height:100%;overflow:visible}
-.mt .ring .trk{fill:none;stroke:color-mix(in srgb,var(--primary-text-color,#eee) 11%,transparent);stroke-width:10;stroke-linecap:round}
-.mt .ring .val{fill:none;stroke-width:10;stroke-linecap:round;transition:stroke-dashoffset .5s ease}
-.mt .ring .mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:1px;padding:18px}
-.mt .ring .mid ha-icon{--mdc-icon-size:26px;color:color-mix(in srgb,rgb(var(--mt-tone)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));margin-bottom:4px}
-.mt .ring .mid span{font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .ring .mid b{font-size:30px;line-height:1.05;font-weight:760;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
-.mt .ring .mid b small{font-size:17px;font-weight:650;letter-spacing:0;margin-left:3px}
-.mt .ring .mid b.bad{color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.mt .ring .mid b.warn{color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .ring .mid em{font-style:normal;font-size:13px;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .ring .mid em strong{color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor));font-weight:700}
-.mt .ring .mid em strong.ok{color:var(--primary-text-color)}
-.mt .tiles{display:grid;gap:8px;align-content:center;min-width:0}
-.mt .tile{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--mt-line);background:var(--mt-soft)}
-.mt .tile .ico{width:38px;height:38px;border-radius:11px;background:transparent}
-.mt .tile div{min-width:0;flex:1}
-.mt .tile strong{display:block;font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
-.mt .tile small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
-.mt .svc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;grid-column:1/-1}
-.mt .svc-top .eyebrow{font-size:12px;font-weight:600;color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .attn{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12.5px;color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .attn ha-icon{--mdc-icon-size:18px}
-/* upcoming work chips */
-.mt .wchips{display:flex;flex-wrap:wrap;gap:8px}
-.mt .wchip{display:inline-flex;align-items:center;gap:7px;min-height:38px;max-width:100%;padding:0 12px 0 9px;border-radius:12px;border:1px solid var(--mt-line);background:var(--mt-soft);font-size:12.5px;font-weight:600;text-align:left;transition:border-color .15s,background .15s}
-.mt .wchip:hover{border-color:color-mix(in srgb,var(--mt-ac) 50%,var(--mt-line))}
-.mt .wchip ha-icon{--mdc-icon-size:18px;color:color-mix(in srgb,rgb(var(--mt-ok)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
-.mt .wchip.warn ha-icon{color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.mt .wchip.bad ha-icon{color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.mt .wchip.off ha-icon{color:var(--cp-muted-text,var(--secondary-text-color))}
-.mt .wchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mt .last{display:flex;align-items:center;gap:12px;min-width:0}
 .mt .last div{flex:1;min-width:0}
 .mt .last strong{display:block;font-size:13.5px}
@@ -109,15 +63,9 @@ const styles=`
 .mt .task .ico{width:36px;height:36px;border-radius:11px;background:transparent}
 .mt .task strong{display:block;font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
 .mt .task small{display:block;font-size:12px;color:var(--cp-muted-text,var(--secondary-text-color));overflow-wrap:anywhere}
-.mt .task .bar{margin-top:6px;max-width:260px}
-.mt .task .left{font-size:12.5px;color:var(--cp-muted-text,var(--secondary-text-color));text-align:right;white-space:nowrap}
-.mt .task .left.bad{color:color-mix(in srgb,rgb(var(--mt-bad)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}.mt .task .left.warn{color:color-mix(in srgb,rgb(var(--mt-warn)) var(--cp-ink-keep,100%),var(--primary-text-color,currentColor))}
 .mt .task .go{--mdc-icon-size:18px;color:var(--cp-muted-text,var(--secondary-text-color))}
 .mt .task.off{background:transparent}
 .mt .task.off strong{color:var(--cp-muted-text,var(--secondary-text-color));font-weight:550}
-.mt .bar{position:relative;height:5px;border-radius:999px;background:color-mix(in srgb,var(--primary-text-color,#eee) 10%,transparent);overflow:hidden}
-.mt .bar i{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:rgb(var(--mt-ok))}
-.mt .bar.warn i{background:rgb(var(--mt-warn))}.mt .bar.bad i{background:rgb(var(--mt-bad))}
 /* history */
 .mt .rec{border:1px solid var(--mt-line);border-radius:14px;background:var(--mt-card)}
 .mt .rec+.rec{margin-top:8px}
@@ -195,21 +143,16 @@ const styles=`
 .mt .fact span{display:block;font-size:11.5px;color:var(--cp-muted-text,var(--secondary-text-color))}.mt .fact b{display:block;margin-top:1px;font-size:14.5px;overflow-wrap:anywhere}
 .mt .row-x{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
 @container mt (min-width:560px){
- .mt .svc{grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:20px}
- .mt .ring{width:188px}
  .mt .ilist{max-height:360px}
 }
 @container mt (min-width:900px){
  .mt .grid.setup{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 }
 @container mt (max-width:460px){
- .mt .card,.mt .svc{padding:12px}
+ .mt .card{padding:12px}
  .mt .fields,.mt .facts{grid-template-columns:minmax(0,1fr)}
  .mt .in2{grid-template-columns:minmax(0,1fr)}
- .mt .task{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}
- .mt .task .left{grid-column:2;grid-row:2;text-align:left;white-space:normal;margin-top:-4px}
- .mt .task .go{grid-row:1/span 2;grid-column:3}
- .mt .task .ico{grid-row:1/span 2}
+ .mt .task{gap:10px}
  .mt .actions{grid-template-columns:minmax(0,1fr)}
  .mt .actions .btn.primary{order:-1}
  .mt .pick{gap:8px}
@@ -225,41 +168,33 @@ const styles=`
 
 export async function mountMaintenance(panel,stage,options={}){
   const t=(...args)=>panel.t(...args);
-  const host=document.createElement('div');host.className='mt';host.innerHTML='<style>'+styles+'</style><div class="mt-root"></div>';stage.append(host);
+  const host=document.createElement('div');host.className='mt';host.innerHTML='<style>'+window.__DEEPAL_COMPANION_UI.controlsCss+styles+window.__DEEPAL_COMPANION_UI.maintenance.css()+'</style><div class="mt-root"></div>';stage.append(host);
   const root=host.querySelector('.mt-root'),owner={...panel.selected},admin=!!panel._hass?.user?.is_admin,embedded=!!options.embedded;
   let dead=false,data=null,busy=false,again=false,unsub=null,timer=null,note='',flash='',historyExtra=[],generation=0,lastSig=null,coalesce=null;
   let view=['overview','schedule','history','setup'].includes(options.view)?options.view:'overview',editor=null,back='overview';
   /* Regional presentation comes from the effective Home Assistant settings (date format, number format, currency). */
-  const ui=window.__DEEPAL_COMPANION_UI,localeOf=()=>ui?.numberLocale?ui.numberLocale(panel._hass):panel._hass?.locale?.language||undefined;
+  const ui=window.__DEEPAL_COMPANION_UI,line=ui.maintenance,localeOf=()=>ui?.numberLocale?ui.numberLocale(panel._hass):panel._hass?.locale?.language||undefined;
   let nf=null,nfKey=null;
   const nfNow=()=>{const key=String(localeOf()??'');if(key!==nfKey){nfKey=key;nf=new Intl.NumberFormat(key||undefined,{maximumFractionDigits:1});}return nf;};
   const num=n=>has(n)?nfNow().format(n):'–',km=n=>has(n)?t('{0} km',nfNow().format(n)):'–';
   const days=n=>!has(n)?'–':t(Math.abs(n)===1?'{0} day':'{0} days',nfNow().format(n));
   const count=n=>t(n===1?'{0} item':'{0} items',nfNow().format(n));
   /* A service date is a calendar day: it never shifts through a time zone, and follows the Home Assistant date format. */
-  const date=iso=>{if(!iso)return '–';const shown=ui?.dateOnly?ui.dateOnly(iso,panel._hass):'';if(shown)return shown;const d=new Date(iso+'T00:00:00');return Number.isNaN(d.getTime())?iso:d.toLocaleDateString(localeOf()||undefined,{day:'numeric',month:'short',year:'numeric'});};
+  const date=iso=>{if(!iso)return '–';const shown=ui?.dateOnly?ui.dateOnly(iso,panel._hass):'';return shown||'–';};
   const money=(value,currency)=>has(value)?(ui?.money?ui.money(panel._hass,value,currency,2):'')||(nfNow().format(value)+' '+(currency||'')):'';
   const icon=name=>'<ha-icon icon="'+escape(name)+'" aria-hidden="true"></ha-icon>';
-  const chip=status=>'<span class="chip '+(STATUS_TONE[status]||'off')+'">'+escape(t(STATUS_NAME[status]||status))+'</span>';
+  const chip=status=>'<span class="mv-chip" data-tone="'+(STATUS_TONE[status]||'off')+'">'+escape(t(STATUS_NAME[status]||status))+'</span>';
   const opt=(value,label,sel)=>'<option value="'+escape(value)+'"'+(sel?' selected':'')+'>'+escape(label)+'</option>';
   const dis=admin?'':' disabled';
   const numOrNull=v=>v===''||v==null?null:Number(v);
   const itemOf=id=>(data.items||[]).find(i=>i.id===id);
   const names=()=>({...(data.item_names||{}),...Object.fromEntries((data.items||[]).map(i=>[i.id,i.name]))});
-  /* What is left for one item, in the units it actually has: a time-only item never gets a mileage. */
-  const left=row=>{
-    if(row.status==='overdue')return has(row.remaining_km)&&row.remaining_km<0?t('{0} km overdue',nfNow().format(-row.remaining_km)):has(row.remaining_days)?t(Math.abs(row.remaining_days)===1?'{0} day overdue':'{0} days overdue',nfNow().format(-row.remaining_days)):t('Overdue');
-    if(row.status==='due')return t('Service due');
-    if(row.status==='setup_required')return t('Setup required');
-    if(row.status==='disabled')return t('Disabled');
-    return [has(row.remaining_days)?days(row.remaining_days):'',!row.time_only&&has(row.remaining_km)?km(row.remaining_km):''].filter(Boolean).join(' · ');
-  };
   const intervalText=item=>[has(item.interval_months)?t('{0} months',item.interval_months):'',!item.time_only&&has(item.interval_km)?km(item.interval_km):''].filter(Boolean).join(' · ')||'–';
   const kinds=x=>(x.kinds||[]).map(k=>t(KIND_NAME[k]||k)).join(' · ');
-  /* Elapsed share of the interval, only where both ends are real: the baseline and the due date or due mileage. */
-  const timeShare=item=>{if(!item?.base?.date||!item.due_date)return null;const a=Date.parse(item.base.date),b=Date.parse(item.due_date),now=Date.parse(data.today);if(!(b>a)||Number.isNaN(now))return null;return Math.min(1,Math.max(0,(now-a)/(b-a)));};
-  const kmShare=item=>{if(item?.time_only||!has(item?.interval_km)||!has(item?.remaining_km)||!item.interval_km)return null;return Math.min(1,Math.max(0,1-item.remaining_km/item.interval_km));};
-  const bar=(share,status)=>share===null?'':'<div class="bar '+(STATUS_TONE[status]==='bad'?'bad':STATUS_TONE[status]==='warn'?'warn':'')+'" role="presentation"><i style="width:'+(share*100).toFixed(1)+'%"></i></div>';
+  /* the shared Service Timeline (source/companion-info-tiles.js): the same markup as the vehicle card's Maintenance sheet */
+  const GLYPH={calendar:'mdi:calendar-month-outline',road:'mdi:road-variant',alert:'mdi:alert-circle-outline',chevron:'mdi:chevron-right'};
+  const look={t,num,date:iso=>ui.dateOnly(iso,panel._hass,true)||date(iso),pick:true,icon:(name,cls)=>icon(GLYPH[name]).replace('<ha-icon','<ha-icon class="'+(cls||'')+'"'),itemIcon:id=>icon(itemIcon(id))};
+  const opened=new Map(); /* what the reader opened or closed in the timeline, kept while this workspace is open */
 
   async function call(op,payload){
     busy=true;note='';const mine=++generation;
@@ -277,55 +212,27 @@ export async function mountMaintenance(panel,stage,options={}){
   }
 
   /* ----- destinations ----- */
-  const tile=(ic,title,sub,attr='')=>`<div class="tile"${attr}><span class="ico">${icon(ic)}</span><div><strong>${escape(title)}</strong><small>${escape(sub)}</small></div></div>`;
-  /* The ring shows what is left of the interval that runs out first, only from real baselines; without one it stays empty. */
-  function ring(s,lead){
-    const shares=[timeShare(lead),kmShare(lead)].filter(x=>x!==null),used=shares.length?Math.max(...shares):null;
-    const tone=STATUS_TONE[s.status],left=used===null?0:tone==='bad'?1:1-used;
-    const R=78,C=2*Math.PI*R,arc=C*.75,shown=arc*Math.max(0,Math.min(1,left));
-    const stroke=tone==='bad'?'rgb(var(--mt-bad))':tone==='warn'?'rgb(var(--mt-warn))':'url(#mtg)';
-    let big,unit='';
-    if(has(s.remaining_days)){const d=s.remaining_days;big=nfNow().format(Math.abs(d));unit=t(Math.abs(d)===1?'day':'days');}else big='–';
-    const over=has(s.remaining_days)&&s.remaining_days<0;
-    const kmLine=s.time_only?t('Time-based only'):s.mileage_unavailable&&!has(s.remaining_km)?t('Mileage unavailable'):has(s.remaining_km)?(s.remaining_km<0?t('{0} km overdue',nfNow().format(-s.remaining_km)):''):'';
-    return `<div class="ring" data-meter="time" role="img" aria-label="${escape(t('Next service')+': '+(over?t(Math.abs(s.remaining_days)===1?'{0} day overdue':'{0} days overdue',big):days(s.remaining_days)))}">
-      <svg viewBox="0 0 188 188" aria-hidden="true"><defs><linearGradient id="mtg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="rgb(var(--mt-blue))"/><stop offset="1" stop-color="rgb(var(--mt-ok))"/></linearGradient></defs>
-      <circle class="trk" cx="94" cy="94" r="${R}" stroke-dasharray="${arc.toFixed(1)} ${C.toFixed(1)}" transform="rotate(135 94 94)"/>
-      ${shown>0?`<circle class="val" cx="94" cy="94" r="${R}" stroke="${stroke}" stroke-dasharray="${shown.toFixed(1)} ${C.toFixed(1)}" transform="rotate(135 94 94)"/>`:''}</svg>
-      <div class="mid">${icon('mdi:wrench-outline')}<span>${escape(over?t('Overdue by'):t('Next service'))}</span><b class="${over?'bad':tone==='warn'?'warn':''}">${escape(big)}<small>${escape(unit)}</small></b>
-      ${!s.time_only&&has(s.remaining_km)&&s.remaining_km>=0?`<em data-meter="distance">${escape(t('or'))} <strong class="ok">${escape(km(s.remaining_km))}</strong></em>`:kmLine?`<em data-meter="distance">${escape(kmLine)}</em>`:''}</div></div>`;
-  }
   function overview(){
     if(!data.enabled)return `<div class="card"><div class="sw-row"><span><span class="ico tone">${icon('mdi:wrench-outline')}</span><span><strong>${escape(t('Maintenance is disabled'))}</strong><small>${escape(t('Turn maintenance on in Setup to follow service deadlines.'))}</small></span></span><button type="button" class="btn" data-tab="setup">${escape(t('Open setup'))}</button></div></div>`;
-    const s=data.summary||{},lead=itemOf(s.item)||null;
+    const s=data.summary||{};
     let hero;
     if(!s.item||s.status==='setup_required'){
-      hero=`<div class="card svc" data-hero><div class="svc-top"><span class="eyebrow">${escape(t('Next scheduled service'))}</span>${chip('setup_required')}</div><div class="sw-row" style="grid-column:1/-1"><span><span class="ico tone">${icon('mdi:clipboard-text-clock-outline')}</span><span><strong>${escape(t('Setup required'))}</strong><small>${escape(t('Enter the vehicle history in Setup so the deadlines can be calculated.'))}</small></span></span><button type="button" class="btn" data-tab="setup">${escape(t('Open setup'))}</button></div></div>`;
-    }else{
-      hero=`<div class="card svc" data-hero>${ring(s,lead)}<div class="tiles">
-        <div class="svc-top"><span class="eyebrow">${escape(t('Next scheduled service'))}</span>${chip(s.status)}</div>
-        ${tile('mdi:calendar-month-outline',t(s.name),t('Due')+': '+date(s.due_date))}
-        ${s.time_only?'':tile('mdi:road-variant',t('Due mileage'),km(s.due_km))}
-        ${tile('mdi:speedometer',t('Current mileage'),km(data.mileage))}</div>
-        ${s.attention?`<p class="attn">${icon('mdi:alert-circle-outline')}<span>${escape(t(s.attention===1?'{0} other item needs earlier attention: {1}':'{0} other items need earlier attention: {1}',s.attention,t(s.attention_item||'')))}</span></p>`:''}</div>`;
-    }
+      hero=`<div class="card" data-hero><div class="sw-row"><span><span class="ico tone">${icon('mdi:clipboard-text-clock-outline')}</span><span><strong>${escape(t('Setup required'))}</strong><small>${escape(t('Enter the vehicle history in Setup so the deadlines can be calculated.'))}</small></span></span><button type="button" class="btn" data-tab="setup">${escape(t('Open setup'))}</button></div></div>`;
+    }else hero=line.summary(s,look);
     const last=(data.history||[])[0];
     const recent=`<div class="card" data-recent><div class="last"><span class="ico tone">${icon('mdi:history')}</span><div>${last?`<strong>${escape(t('Last service')+': '+date(last.date))}</strong><small>${escape([has(last.km)?km(last.km):'',count((last.items||[]).length),has(last.cost)?money(last.cost,last.currency||data.currency):''].filter(Boolean).join(' · '))}</small>`:`<strong>${escape(t('Last service'))}</strong><small>${escape(t('No service recorded yet.'))}</small>`}</div>${last?`<button type="button" class="btn quiet" data-tab="history">${escape(t('All history'))}${icon('mdi:chevron-right')}</button>`:''}</div></div>`;
     const actions=`<div class="actions${admin?'':' one'}"><button type="button" class="btn" data-tab="schedule">${icon('mdi:format-list-checks')}${escape(t('Service details'))}</button>${admin?`<button type="button" class="btn primary" data-act="record">${icon('mdi:plus')}${escape(t('Record Service'))}</button>`:''}</div>`;
-    return `<div class="grid ov">${hero}${upcoming()}${recent}${actions}</div>`;
+    return `<div class="grid ov">${hero}${timeline()}${recent}${actions}</div>`;
   }
   const itemIcon=id=>ITEM_ICON[id]||CAT_ICON[itemOf(id)?.category]||'mdi:wrench-outline';
-  function upcoming(){
-    const items=data.next_items,c=data.counts||{};
-    let inner;
-    if(items===undefined)inner=`<p class="note">${escape(t('Restart Home Assistant to load the updated Companion backend.'))}</p>`;
-    else if(!items.length)inner=`<p class="note">${escape(t('Nothing is scheduled yet.'))}</p>`;
-    else inner=`<div class="wchips">${items.map(x=>{const item=itemOf(x.id)||x,tone=STATUS_TONE[x.status]||'off';return `<button type="button" class="wchip ${tone}" data-item="${escape(x.id)}" title="${escape(left({...item,...x}))}">${icon(tone==='bad'?'mdi:alert-circle-outline':tone==='warn'?'mdi:clock-alert-outline':'mdi:check-circle-outline')}<span>${escape(t(x.name))}</span></button>`;}).join('')}</div>`;
-    const flags=[c.overdue?t(c.overdue===1?'{0} overdue':'{0} overdue',c.overdue):'',(c.due_soon||0)+(c.due||0)?t('{0} due soon',(c.due_soon||0)+(c.due||0)):''].filter(Boolean).join(' · ');
-    return `<div class="card" data-upcoming data-status><div class="sec-h"><span class="lbl">${escape(t('Upcoming work'))}<small>${items?.length?'('+escape(count(items.length))+')':''}</small></span><small>${escape(flags)}</small></div>${inner}</div>`;
+  /* the service groups as the backend made them; the current mileage is said once, beside the title */
+  function timeline(){
+    const groups=data.groups;
+    const inner=groups===undefined?`<p class="note">${escape(t('Restart Home Assistant to load the updated Companion backend.'))}</p>`:!groups.length?`<p class="note">${escape(t('Nothing is scheduled yet.'))}</p>`:line.groups(groups,data.items,look,opened);
+    return `<section data-timeline><div class="sec-h"><span class="lbl">${escape(t('Service timeline'))}</span><small data-mileage>${has(data.mileage)?escape(t('Current mileage')+': '+km(data.mileage)):escape(t('Mileage unavailable'))}</small></div>${inner}</section>`;
   }
-  const taskRow=item=>{const tone=item.enabled?(STATUS_TONE[item.status]||'off'):'off',share=item.enabled?Math.max(timeShare(item)??-1,kmShare(item)??-1):-1;
-    return `<button type="button" class="task${item.enabled?'':' off'}" data-item="${escape(item.id)}"><span class="ico">${icon(itemIcon(item.id))}</span><span><strong>${escape(t(item.name))}</strong><small>${escape(kinds(item)+' · '+intervalText(item))}</small>${share>=0?bar(share,item.status):''}</span><span class="left ${tone==='bad'||tone==='warn'?tone:''}">${escape(item.enabled?left(item):t('Disabled'))}</span>${icon('mdi:chevron-right').replace('<ha-icon','<ha-icon class="go"')}</button>`;};
+  /* Schedule: which items are followed and how often. Deadlines live in the timeline, so a row only shows a status that needs attention. */
+  const taskRow=item=>`<button type="button" class="task${item.enabled?'':' off'}" data-item="${escape(item.id)}"><span class="ico">${icon(itemIcon(item.id))}</span><span><strong>${escape(t(item.name))}</strong><small>${escape(kinds(item)+' · '+intervalText(item))}</small></span>${item.enabled&&item.status==='ok'?'<span></span>':chip(item.enabled?item.status:'disabled')}${icon('mdi:chevron-right').replace('<ha-icon','<ha-icon class="go"')}</button>`;
   const byCategory=list=>{const order=(data.categories||[]).map(c=>c.id);const groups=new Map();for(const x of list){const cat=itemOf(x.id)?.category||'general';if(!groups.has(cat))groups.set(cat,[]);groups.get(cat).push(x);}return [...groups.entries()].sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));};
   const catName=id=>t((data.categories||[]).find(c=>c.id===id)?.name||id);
   function scheduleView(){
@@ -441,7 +348,7 @@ export async function mountMaintenance(panel,stage,options={}){
   function draw(force){
     if(editor&&!force)return;  // a refresh never replaces a draft
     if(!data){lastSig=null;root.innerHTML=note?`<p class="err">${escape(note)}</p>`:'<p class="note">'+escape(t('Loading…'))+'</p>';return;}
-    if(editor){root.innerHTML=editor.kind==='record'?recordEditor(editor):itemEditor(editor);lastSig=null;return;}
+    if(editor){line.open(root,opened);root.innerHTML=editor.kind==='record'?recordEditor(editor):itemEditor(editor);lastSig=null;return;}
     const top=`<div class="mt-top"><div class="tabs" role="tablist" aria-label="${escape(t('Maintenance'))}">${TABS.map(([k,l])=>`<button type="button" role="tab" data-tab="${k}" aria-selected="${String(view===k)}">${escape(t(l))}</button>`).join('')}</div></div>`;
     const html=(note?`<p class="err" role="alert">${escape(t(note))}</p>`:'')+(flash?`<p class="ok-note" role="status">${escape(flash)}</p>`:'')+(!admin?`<p class="note" style="margin:0 0 12px">${escape(t('Only an administrator can change maintenance.'))}</p>`:'')
       +top+`<section data-view="${view}">${view==='history'?historyView():view==='setup'?setupView():view==='schedule'?scheduleView():overview()}</section>`;
@@ -449,7 +356,7 @@ export async function mountMaintenance(panel,stage,options={}){
     if(!force&&next===lastSig&&root.querySelector('.mt-top'))return;  // the user-visible payload did not change
     lastSig=next;
     const open=[...root.querySelectorAll('details[open]')].map(d=>d.dataset.cat||d.dataset.rec).filter(Boolean);
-    const box=scroller(),y=box?box.scrollTop:0,active=focusKey(activeIn());
+    const box=scroller(),y=box?box.scrollTop:0,active=focusKey(activeIn());line.open(root,opened);
     root.innerHTML=html;
     for(const id of open)root.querySelector('details[data-cat="'+id+'"],details[data-rec="'+id+'"]')?.setAttribute('open','');
     if(box)box.scrollTop=y;

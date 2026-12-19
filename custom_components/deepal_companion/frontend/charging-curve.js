@@ -19,7 +19,8 @@ export function smoothPath(points){
 }
 // Step line for change-only readings: each value holds until the next reported change, then steps. Nothing is interpolated between readings.
 // Display only: a change smaller than minStep amps (0.2 A) is not drawn. Zero readings, the first and last readings always stay.
-export function displayFlags(points,minStep=0.2){
+const MIN_DOT_STEP=0.2;
+export function displayFlags(points,minStep=MIN_DOT_STEP){
   let kept=null;
   return points.map((p,i)=>{
     const keep=i===0||i===points.length-1||p.a<=.5||kept===null||kept.a<=.5||Math.abs(p.a-kept.a)>=minStep;
@@ -82,24 +83,23 @@ export function filterTransientZeros(readings){
 }
 export function curveRange(points){const active=points.filter(point=>point.a>.5);return active.length?{low:Math.min(...active.map(point=>point.a)),high:Math.max(...active.map(point=>point.a))}:null;}
 // Missing data: a silent interval longer than the Settings time (or a segment change) with no battery increase inside it.
-// The car reports current only when it changes, so an interval where the battery still rises is not missing. Returns the real readings at its ends.
+// The car reports current only when it changes, so an interval where the battery still rises is not missing. Only a reading inside the interval counts: the reading that ends it is the car coming back, not proof it was heard from. Returns the real readings at its ends.
 export function missingIntervals(points,thresholdMs,batteryReadings=[]){
   const gaps=[];
   for(let i=0;i<points.length-1;i++){
     const from=points[i],to=points[i+1],duration=to.t-from.t;
     if(duration<=thresholdMs&&from.segment===to.segment)continue;
-    const inside=batteryReadings.filter(r=>r.t>from.t&&r.t<=to.t&&r.battery!=null).map(r=>r.battery);
-    if(to.battery!=null)inside.push(to.battery);
+    const inside=batteryReadings.filter(r=>r.t>from.t&&r.t<to.t&&r.battery!=null).map(r=>r.battery);
     const base=from.battery??inside[0]??null;
     if(base!==null&&inside.some(v=>v>base))continue;
     gaps.push({index:i,from,to,start:from.t,end:to.t,duration});
   }
   return gaps;
 }
-const css=`.charging-curve-block{box-sizing:border-box;min-width:0;padding:14px;border:1px solid var(--ds-line);border-radius:18px;background:var(--ds-soft);color:var(--ds-fg);grid-column:1/-1;overflow-anchor:none}/* the chart redraws while a charge runs: never let the browser re-anchor the page on it */.charging-curve-block[hidden]{display:none!important}.curve-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.curve-heading h3{font-family:inherit;font-size:14px;font-weight:600;margin:0}.curve-heading strong{color:rgb(var(--ds-ac,52,211,153));font-size:16px;font-variant-numeric:tabular-nums}.curve-note{font-size:11px;color:var(--ds-fg2);line-height:1.5;margin:6px 0 0}.curve-chart{width:100%;display:block;overflow:visible;margin-top:12px}.curve-chart text{fill:var(--ds-fg2);font-family:inherit;font-size:12px}.curve-chart .curve-line{fill:none;stroke:var(--series-free);stroke-width:3.25;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.curve-dot{fill:var(--series-free);stroke:var(--ds-card);stroke-width:1.5;outline:none}.curve-dot:focus{stroke:var(--ds-fg);stroke-width:3}.curve-message{font-size:12px;color:var(--ds-fg2);padding:18px 0}.curve-retry{font:inherit;font-size:12px;color:rgb(var(--ds-ac,52,211,153));border:1px solid var(--ds-line);border-radius:9px;padding:8px;background:transparent}.curve-chart .curve-grid{stroke:var(--ds-line);stroke-dasharray:3 5;stroke-width:1}.curve-chart .curve-area{fill:rgba(var(--ds-ac,52,211,153),.07)}
+const css=`.charging-curve-block{box-sizing:border-box;min-width:0;padding:14px;border:1px solid var(--ds-line);border-radius:18px;background:var(--ds-soft);color:var(--ds-fg);grid-column:1/-1;overflow-anchor:none}/* the chart redraws while a charge runs: never let the browser re-anchor the page on it */.charging-curve-block[hidden]{display:none!important}.curve-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.curve-heading h3{font-family:inherit;font-size:14px;font-weight:600;margin:0}.curve-heading strong{color:var(--chart-accent,rgb(var(--ds-ac,52,211,153)));font-size:16px;font-variant-numeric:tabular-nums}.curve-note{font-size:11px;color:var(--ds-fg2);line-height:1.5;margin:6px 0 0}.curve-chart{width:100%;display:block;overflow:visible;margin-top:12px}.curve-chart text{fill:var(--ds-fg2);font-family:inherit;font-size:var(--chart-axis-curve,11px);font-variant-numeric:tabular-nums}.curve-chart .curve-line{fill:none;stroke:var(--series-free);stroke-width:var(--chart-line-w,2.5px);stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.curve-dot{fill:var(--series-free);stroke:var(--ds-card);stroke-width:1.5;outline:none}.curve-dot:focus{stroke:var(--ds-fg);stroke-width:3}.curve-message{display:grid;place-items:center;gap:8px;min-height:120px;margin:0;padding:26px 14px;border:1px dashed var(--curve-border,var(--ds-line));border-radius:14px;background:color-mix(in srgb,var(--curve-card,var(--ds-card)) 55%,transparent);font-size:12.5px;line-height:1.45;color:var(--curve-muted,var(--ds-fg2));text-align:center;box-sizing:border-box;font-variant-numeric:tabular-nums}.curve-retry{font:inherit;font-size:12px;color:var(--chart-accent,var(--ds-fg));border:1px solid var(--ds-line);border-radius:9px;padding:8px;background:transparent}.curve-chart .curve-grid{stroke:var(--ds-line);stroke-dasharray:var(--chart-grid-dash,3 4);opacity:var(--chart-grid-opacity,.55);stroke-width:1}.curve-chart .curve-area{fill:rgb(var(--ds-ac,52,211,153));fill-opacity:var(--chart-area,.10)}
 ha-card[data-companion-design=energy]>.charging-curve-block{order:6!important}`;
 
-const detailCss=`.curve-missing{fill:none;stroke:var(--series-missing);stroke-width:3.25;stroke-linecap:round;opacity:.5;vector-effect:non-scaling-stroke}.curve-missing-area{fill:color-mix(in srgb,var(--series-missing) 7%,transparent)}.curve-missing-hit{fill:transparent;pointer-events:all;cursor:help}.charging-curve-block,.charging-curve-block *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-plot{position:relative}/* The reading is a small popup laid over the chart, never a line under it: a line of its own made the card grow every time the graph was touched, so the page jumped. */.curve-reading{position:absolute;z-index:4;top:4px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:2px;box-sizing:border-box;max-width:calc(100% - 12px);padding:6px 10px;margin:0;border:1px solid var(--curve-border);border-radius:10px;background:color-mix(in srgb,var(--curve-card) 88%,transparent);box-shadow:0 4px 14px #0002;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:11px;line-height:1.35;color:var(--curve-muted);pointer-events:none}.curve-reading[hidden]{display:none}.curve-reading[data-gap]{align-items:flex-start;max-height:calc(100% - 8px);overflow:hidden}.charging-curve-block{--curve-fg:var(--ds-fg,var(--primary-text-color));--curve-muted:var(--ds-fg2,var(--secondary-text-color));--curve-card:var(--ds-card,var(--card-background-color));--curve-border:var(--ds-line,var(--divider-color));color:var(--curve-fg);border-color:var(--curve-border);background:var(--ds-soft,var(--card-background-color))}.curve-heading{flex-wrap:wrap}.curve-range{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--curve-muted)}.curve-range>span{border-radius:8px;padding:5px 8px;background:rgba(var(--ds-ac,52,211,153),.07);border:1px solid rgba(var(--ds-ac,52,211,153),.16)}.curve-range b{font-weight:600;font-size:13px;color:rgb(var(--ds-ac,52,211,153));font-variant-numeric:tabular-nums}.curve-chart{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-chart text{fill:var(--curve-muted)}.curve-chart .curve-grid{stroke:var(--curve-border)}.curve-note,.curve-message{color:var(--curve-muted)}.curve-dot{stroke:var(--curve-card)}.curve-dot.is-selected{stroke:var(--curve-fg);stroke-width:2}.curve-cursor{stroke:rgb(var(--ds-ac,52,211,153));stroke-width:1;stroke-dasharray:3 4;pointer-events:none}.curve-reading b{color:var(--curve-fg);font-weight:600;font-size:13px}.curve-reading small{font-size:11px;line-height:1.5;white-space:normal;font-variant-numeric:tabular-nums}.curve-chart:focus-visible{outline:2px solid rgb(var(--ds-ac,52,211,153));outline-offset:3px;border-radius:8px}@media(max-width:420px){.charging-curve-block{padding:12px}.curve-range{gap:6px}}`;
+const detailCss=`.curve-missing{fill:none;stroke:var(--series-missing);stroke-width:var(--chart-line-w,2.5px);stroke-linecap:round;stroke-linejoin:round;opacity:1;vector-effect:non-scaling-stroke}.curve-missing-area{fill:color-mix(in srgb,var(--series-missing) 7%,transparent)}.curve-missing-hit{fill:transparent;pointer-events:all;cursor:help}.charging-curve-block,.charging-curve-block *{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-plot{position:relative}/* The reading is a small popup laid over the chart, never a line under it: a line of its own made the card grow every time the graph was touched, so the page jumped. */.curve-reading{position:absolute;z-index:4;top:4px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:2px;box-sizing:border-box;max-width:calc(100% - 16px);padding:var(--chart-tip-pad,5px 10px);margin:0;border:1px solid var(--curve-border);border-radius:var(--chart-tip-r,10px);background:color-mix(in srgb,var(--curve-card) 88%,transparent);box-shadow:0 6px 18px rgba(0,0,0,.28);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:var(--chart-tip-size,11.5px);line-height:1.4;color:var(--curve-muted);pointer-events:none;font-variant-numeric:tabular-nums}.curve-reading[hidden]{display:none}.curve-reading[data-gap]{align-items:flex-start;max-height:calc(100% - 8px);overflow:hidden}.charging-curve-block{--curve-fg:var(--ds-fg,var(--primary-text-color));--curve-muted:var(--ds-fg2,var(--secondary-text-color));--curve-card:var(--ds-card,var(--card-background-color));--curve-border:var(--ds-line,var(--divider-color));color:var(--curve-fg);border-color:var(--curve-border);background:var(--ds-soft,var(--card-background-color))}.curve-heading{flex-wrap:wrap}.curve-range{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--curve-muted)}.curve-range>span{border-radius:8px;padding:5px 8px;background:rgba(var(--ds-ac,52,211,153),.07);border:1px solid rgba(var(--ds-ac,52,211,153),.16)}.curve-range b{font-weight:600;font-size:13px;color:var(--chart-accent,rgb(var(--ds-ac,52,211,153)));font-variant-numeric:tabular-nums}.curve-chart{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.curve-chart text{fill:var(--curve-muted)}.curve-chart .curve-grid{stroke:var(--curve-border)}.curve-note,.curve-message{color:var(--curve-muted)}.curve-dot{stroke:var(--curve-card)}.curve-dot.is-selected{stroke:var(--curve-fg);stroke-width:2}.curve-cursor{stroke:var(--chart-accent,rgb(var(--ds-ac,52,211,153)));stroke-width:1;stroke-dasharray:3 4;pointer-events:none}.curve-reading b{color:var(--curve-fg);font-weight:600;font-size:12px}.curve-reading small{font-size:11px;line-height:1.4;white-space:normal;font-variant-numeric:tabular-nums}.curve-chart:focus-visible{outline:2px solid var(--ds-fg,var(--primary-text-color));outline-offset:3px;border-radius:8px}@media(max-width:420px){.charging-curve-block{padding:12px}.curve-range{gap:6px}}`;
 export function mountCurve(card,history=null,container=null){
   let dead=false,busy=false,again=false,signature='',points=[],owner='',car='',selectedTime=null,batteryReadings=[],tail=null,liveKey='',fullDomain=null,zoomRange=null,zoomControls=null;const clipId='dc-curve-'+(++curveSequence);
   // While charging, the line runs on from the last current change to now and the current battery level. Dots stay at current changes only.
@@ -196,7 +196,7 @@ export function mountCurve(card,history=null,container=null){
   };
   function draw(){
     if(dead)return;attach();
-    const lang=card._hass.locale?.language||'en',number=new Intl.NumberFormat(lang,{maximumFractionDigits:2}),range=curveRange(points);
+    const lang=window.__DEEPAL_COMPANION_UI.numberLocale?.(card._hass)||card._hass.locale?.language||'en',number=new Intl.NumberFormat(lang,{maximumFractionDigits:2}),range=curveRange(points);
     host.querySelector('[data-curve-low]').textContent=range?number.format(range.low):'—';host.querySelector('[data-curve-high]').textContent=range?number.format(range.high):'—';
     if(!points.length){message(history?'No archived charging readings are available for this charge.':'Waiting for a charging reading…');readout.hidden=true;return;}
     readout.hidden=selectedTime===null;
@@ -228,11 +228,12 @@ export function mountCurve(card,history=null,container=null){
       const x1=x(gap.from.t),y1=y(gap.from.a),x2=x(gap.to.t),y2=y(gap.to.a),base=H-B,area=`M${x1},${y1}L${x2},${y2}L${x2},${base}L${x1},${base}Z`;
       shape(missing,'path',{d:area,class:'curve-missing-area'});
       shape(missing,'line',{x1,y1,x2,y2,class:'curve-missing'});
+      if(x2-x1>150)shape(missing,'text',{x:(x1+x2)/2,y:(y1+base)/2-6,'text-anchor':'middle',class:'curve-missing-label'},{text:tt('Missing car data')});
       shape(missing,'path',{d:area,class:'curve-missing-hit','data-gap':String(gap.index)});
     });
     if(live&&group.length)group.push({t:live.t,a:group.at(-1).a});paint();
     const dotSlots=[];
-    points.forEach((p,i)=>{if(!shownFlag[i]){dotSlots.push(null);return;}const label=`${format.date(p.t)} ${format.hm(p.t,true)} · ${p.mode} ${number.format(p.a)} A${p.battery!==null?' · Battery '+number.format(p.battery)+'%':''}`;dotSlots.push(dotSpec.length);shape(dotSpec,'circle',{cx:x(p.t),cy:y(p.a),r:3,class:'curve-dot','aria-label':label},{title:label});});
+    let dotted=null;points.forEach((p,i)=>{if(!shownFlag[i]||(i===points.length-1&&dotted&&p.a>.5&&dotted.a>.5&&Math.abs(p.a-dotted.a)<MIN_DOT_STEP)){dotSlots.push(null);return;}dotted=p;const label=`${format.date(p.t)} ${format.hm(p.t,true)} · ${p.mode} ${number.format(p.a)} A${p.battery!==null?' · Battery '+number.format(p.battery)+'%':''}`;dotSlots.push(dotSpec.length);shape(dotSpec,'circle',{cx:x(p.t),cy:y(p.a),r:3,class:'curve-dot','aria-label':label},{title:label});});
     shape(cursorSpec,'line',{x1:L,x2:L,y1:T,y2:H-B,class:'curve-cursor',visibility:'hidden'});
     reconcile('grid',grid);reconcile('axis',axis);reconcile('data',data);reconcile('missing',missing);
     const dotNodes=reconcile('dots',dotSpec),cursorNodes=reconcile('cursor',cursorSpec);
@@ -241,14 +242,17 @@ export function mountCurve(card,history=null,container=null){
   }
   async function update(){
     if(dead)return;attach();
-    if(history){batteryReadings=batteries(history.series,'battery');points=chargingWindow(filterTransientZeros(changedPoints(history.series,'ac','dc','battery',history.start-86400000,history.mode)),history.start,history.end);draw();return;}
+    if(history){batteryReadings=batteries(history.series,'battery');points=chargingWindow(filterTransientZeros(changedPoints(history.series,'ac','dc','battery',history.start-86400000,history.mode)),history.start,history.end);
+      // A charge the backend marked as having a data gap ends at the first reading after the silence: close the line there so the silent interval is drawn.
+      const closing=batteryReadings.at(-1);if(history.gap&&points.length&&closing&&closing.t-points.at(-1).t>gapMinutes()*60000)points.push({t:closing.t,a:0,battery:closing.battery,segment:points.at(-1).segment+1,mode:points.at(-1).mode});
+      draw();return;}
     const ac=card._id(card._n('sensor.ac_charge_current')!==null?'sensor.ac_charge_current':'sensor.charge_current'),dc=card._id('sensor.dc_charge_current'),battery=card._id('sensor.battery_level');
     const reportedMode=String(card._s?.('sensor.charging_type')||'').toUpperCase().match(/\b(AC|DC)\b/)?.[1]||null;
     const key=JSON.stringify([card._companion,ac,dc,reportedMode]),states=card._hass.states,change=JSON.stringify([key,states[ac]?.state,states[dc]?.state,card._previewMode]);
     /* Only another car empties the chart. A charge type or current sensor that drops out for a moment reloads behind the drawn curve. */
     const vehicle=JSON.stringify(card._companion);if(car!==vehicle){car=vehicle;points=[];batteryReadings=[];}
     if(owner!==key){owner=key;signature='';}
-    const liveNow=JSON.stringify([states[battery]?.state,states[card._id('sensor.last_updated')]?.state]);
+    const liveNow=JSON.stringify([states[battery]?.state]); /* not the car's last-updated stamp: it ticks every few seconds with nothing new to draw */
     if(signature===change){if(liveNow!==liveKey&&!busy&&points.length&&tail){liveKey=liveNow;setTail();draw();}return;}
     if(busy){again=true;return;}signature=change;busy=true;
     try{
@@ -283,14 +287,12 @@ export function mountArchivedCurve(container,hass,data,config){const chart=mount
 // releases its chart, including when its owning page or card is disconnected.
 // tools (optional, administrators): {sessionId, mode:'AC'|'DC'|null, request(op,data), onChanged(kind)} adds
 // the charge type switch, reading removal by dragging on the chart, and deleting the charge.
-function outsideClose(d,f){let down=false;const out=e=>{if(e.target!==d)return false;const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};d.addEventListener('pointerdown',e=>{down=out(e);});d.addEventListener('click',e=>{if(down&&out(e))f();down=false;});}
 export function openCurveDialog(root,hass,load,config={},tools=null){
   const dialog=document.createElement('dialog');let chart,dead=false,selecting=false,range=null;
   window.__DEEPAL_COMPANION_UI.applyPalette(dialog,config);
   dialog.style.colorScheme=hass?.themes?.darkMode===false?'light':'dark';dialog.className='session-price-dialog archived-curve-dialog';dialog.setAttribute('aria-label','Archived charging curve');
   dialog.innerHTML=`<style>
     .archived-curve-dialog{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:85dvh;margin:auto;padding:16px;border:1px solid var(--ds-line,var(--divider-color));border-radius:20px;color:var(--ds-fg,var(--primary-text-color));background:var(--ds-card,var(--card-background-color,#222));overflow:auto;font-family:inherit}
-    .archived-curve-dialog::backdrop{background:rgba(0,0,0,.55)}
     .archived-curve-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0;margin:0 0 12px;position:static;min-height:44px}
     .archived-curve-dialog>header h2{margin:0;font-family:inherit;font-size:16px;font-weight:600;line-height:1.4}
     .archived-curve-dialog>header button{display:grid;place-items:center;flex:none;width:44px;height:44px;min-height:44px;padding:0;border:1px solid var(--ds-line,var(--divider-color));border-radius:12px;background:transparent;color:inherit;cursor:pointer}
@@ -340,12 +342,12 @@ export function openCurveDialog(root,hass,load,config={},tools=null){
     content.addEventListener('pointerup',finish,true);content.addEventListener('pointercancel',finish,true);
   }
   const remove=dialog.remove.bind(dialog);dialog.remove=()=>{if(dead)return;dead=true;chart?.destroy();remove();};
-  dialog.querySelector('button').onclick=event=>{event.stopPropagation();dialog.remove();};
-  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.remove();});dialog.addEventListener('close',()=>dialog.remove());outsideClose(dialog,()=>dialog.remove());
+  let leave=null;const close=()=>leave(()=>dialog.remove());dialog.querySelector('button').onclick=event=>{event.stopPropagation();close();};
+  dialog.addEventListener('close',()=>dialog.remove());
   /* The card declares its tokens on ha-card, so the dialog goes inside it and keeps the series colours, the theme and the
      card's text colours. Where the root has no ha-card (the panel's own document), the root itself is used. A top-layer
      dialog is not clipped or moved by its parent. */
-  (root.nodeType===9?root.body:(root.querySelector?.('ha-card')||root)).append(dialog);dialog.showModal();
+  (root.nodeType===9?root.body:(root.querySelector?.('ha-card')||root)).append(dialog);leave=window.__DEEPAL_COMPANION_UI.modal(dialog,close);
   Promise.resolve().then(load).then(data=>{if(dead)return;content.replaceChildren();chart=mountArchivedCurve(content,hass,data,config);}).catch(error=>{if(!dead)content.textContent=/Unknown.*operation/i.test(error.message||'')?'Restart Home Assistant to load archived charging curves, then refresh.':error.message||'Charging curve could not be loaded.';});
   return dialog;
 }

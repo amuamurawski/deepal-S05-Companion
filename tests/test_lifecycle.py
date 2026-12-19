@@ -758,6 +758,38 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Store.saved["deepal_companion.settings"]["vehicle_id"], "v1")  # a save never drops the other settings
         self.assertEqual(Store.saved["deepal_companion.update_rate"], {"seconds": 300})  # the old store is left untouched
 
+    async def test_lovelace_resources_follow_the_revision(self):
+        """An older URL of Companion's own loader or card is brought to the current query (2.1.1, the published 2.1.2 with its
+        doubled revision, a direct card entry); nothing is removed and no other resource is touched; a second run writes nothing."""
+        const = importlib.import_module("companion_lifecycle.const")
+        query, base = const.FRONTEND_QUERY, "/deepal_companion/frontend/"
+        self.assertEqual(query, "?v=%s&rev=%s" % (const.VERSION, const.FRONTEND_REVISION))
+        resources = self.hass.data["lovelace"].resources
+        resources.items = [
+            {"id": "a", "res_type": "module", "url": base + "loader.js?v=2.1.1"},
+            {"id": "b", "res_type": "module", "url": base + "loader.js?v=2.1.2&rev=20261213-02&rev=20261213-02"},
+            {"id": "c", "res_type": "module", "url": base + "companion-card.js?v=2.1.1"},
+            {"id": "d", "res_type": "module", "url": "/local/other-card.js?v=1"},
+            {"id": "e", "res_type": "module", "url": "/hacsfiles/deepal-s05-card/deepal-s05-card.js"},
+        ]
+        await integration._update_lovelace_resources(self.hass)
+        urls = {item["id"]: item["url"] for item in resources.items}
+        for ident, name in (("a", "loader.js"), ("b", "loader.js"), ("c", "companion-card.js")):
+            self.assertEqual(urls[ident], base + name + query)
+        self.assertEqual(urls["d"], "/local/other-card.js?v=1")
+        self.assertEqual(urls["e"], "/hacsfiles/deepal-s05-card/deepal-s05-card.js")
+        self.assertEqual(len(resources.items), 5, "nothing is added when a loader exists and nothing is removed")
+        before = [dict(item) for item in resources.items]
+        await integration._update_lovelace_resources(self.hass)
+        self.assertEqual(resources.items, before, "a second run is a no-op")
+        resources.items = [{"id": "x", "res_type": "module", "url": "/local/other-card.js"}]
+        await integration._update_lovelace_resources(self.hass)
+        self.assertEqual([item["url"] for item in resources.items], ["/local/other-card.js", base + "loader.js" + query],
+                         "a missing loader is added after the owner's own entries")
+        yaml = types.SimpleNamespace(async_get_info=resources.async_get_info, async_items=lambda: [{"id": "y", "url": base + "loader.js?v=2.1.1"}])
+        self.hass.data["lovelace"].resources = yaml
+        await integration._update_lovelace_resources(self.hass)  # YAML resources are read-only: no error, no write
+
     async def test_setup_resources_and_backend_start_stop(self):
         self.assertTrue(await integration.async_setup(self.hass, {}))
         self.assertEqual(len(self.hass.commands), 5)  # request, card panel, live updates, charge plan, car log

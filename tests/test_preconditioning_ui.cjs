@@ -8,7 +8,7 @@ const ROOT=path.resolve(__dirname,'..');
 /* the shared interface tokens and rules that the panel and the card always provide */
 const SHARED=(()=>{const css=fs.readFileSync(path.join(__dirname,'../custom_components/deepal_companion/frontend/companion-panel.css'),'utf8');const cp=(css.match(/\/\*cp:begin\*\/([\s\S]*?)\/\*cp:end\*\//)||[])[1]||'';const ui=(css.match(/\/\*ui:begin\*\/([\s\S]*?)\/\*ui:end\*\//)||[])[1]||'';return ':root{'+cp+'}'+ui;})();
 const PAGE=`<!doctype html><meta charset=utf-8><style>${SHARED}</style><body style="background:#121316;color:#eee;font-family:sans-serif;margin:0">
-<div id=card></div><div id=settings></div><div id=notifications></div><div id=quick style="width:440px"></div><div id=f24></div><div id=f12></div><div id=fde></div><div id=fen></div>
+<div id=card></div><div id=settings></div><div id=notifications></div><div id=quick style="width:440px"></div><div id=f24></div><div id=f12></div><div id=fde></div><div id=fen></div><div id=haCompliance style="display:none"></div>
 <script src="/custom_components/deepal_companion/frontend/companion-card.js"></script>
 <script type=module>
 import {mountPrecondition} from '/custom_components/deepal_companion/frontend/companion-precondition.js';
@@ -62,6 +62,16 @@ window.toasts=[];
 window.views={};
 window.moreClicks=0;window.moreArgs=[];
 for(const mode of ['card','settings','notifications','quick'])window.views[mode]=mountPrecondition(document.getElementById(mode),{request,mode,onMore:mode==='quick'?section=>{window.moreClicks++;window.moreArgs.push(section||null);}:null,notify:(m,e)=>toasts.push([m,!!e]),getHass:()=>window.fakeHass});
+/* Home Assistant Date and Time Compliance: one once-only schedule and its next run, on the same surface. */
+const HA_AT=Date.UTC(2026,11,17,5,25)/1000;
+const haConfig={scheduling_enabled:true,default_temperature:22,default_duration:15,max_attempts:3,retry_delay:30,verify_timeout:90,
+  battery:{enabled:false,min_soc:20,block_start:true,auto_stop:true,while_charging:true,max_age:1800},
+  notify:{enabled:false,devices:[],live:false,events:{}},
+  schedules:[{id:'s1',name:'Morning',enabled:true,repeat:'once',date:'2026-12-17',time:'07:25',mode:'start',days:[],duration:10,temperature:22,comfort:{}}]};
+window.haState={locale:{language:'en-US',date_format:'MDY',time_format:'12',time_zone:'server'},config:{time_zone:'Europe/Athens'},calls:[]};
+window.haBackend={before:JSON.stringify(haConfig.schedules),config:haConfig};
+const haSnap=()=>({global_notifications:true,config:structuredClone(haConfig),state:{status:'IDLE',owner:null},climate:{on:false,report:HA_AT,current:12.5,target:22,available:true},battery:{soc:52,report:HA_AT,fresh:true,charging:false,threshold:20,blocked:null},upcoming:[{id:'s1',next_start:HA_AT,next_stop:HA_AT+600,last:null,comfort:null}],history:[],estimated_remaining:null,max_minutes:15,now:HA_AT,recipients:[],comfort_options:{steering_wheel:true,driver_seat:{heat:3,vent:3},passenger_seat:{heat:3,vent:0}}});
+window.haView=mountPrecondition(document.getElementById('haCompliance'),{mode:'card',request:async(op,data)=>{window.haState.calls.push(op);if(op==='precondition_get')return structuredClone(haSnap());throw Error('unexpected operation '+op);},getHass:()=>window.haState,notify:()=>{}});
 window.ready=true;
 </script>`;
 
@@ -79,10 +89,31 @@ window.ready=true;
     const card=page.locator('#card'),settings=page.locator('#settings'),notes=page.locator('#notifications');
     // times follow the Home Assistant 12/24 h setting and time zone, not the browser language
     const flat=t=>t.replace(/[\s\u202f\u00a0]+/g,' ');
-    for(const [id,re] of [['f24',/Report: 17:05(?!\s?[AP]M)/],['f12',/Report: 5:05 PM/],['fde',/Report: 17:05(?!\s?[AP]M)/],['fen',/Report: 05:05 PM/]]){
+    for(const [id,re] of [['f24',/Report: 17:05(?!\s?[AP]M)/],['f12',/Report: 5:05 PM/],['fde',/Report: 17:05(?!\s?[AP]M)/],['fen',/Report: 5:05 PM/]]){
       await page.waitForFunction(i=>/Report: /.test(document.getElementById(i).textContent),id);
       assert.match(flat(await page.locator('#'+id+' .q-rep').textContent()),re,'time format in '+id);
     }
+    /* Home Assistant Date and Time Compliance on the Preconditioning popup: Next start and Schedule details agree in
+       every profile, changing preferences changes only the display, and stored schedule values stay unchanged. */
+    await page.waitForFunction(()=>/Next start/.test(document.getElementById('haCompliance').textContent)&&/Start/.test(document.getElementById('haCompliance').textContent));
+    const haProfiles=[
+      {name:'US English, MDY, 12-hour',locale:{language:'en-US',date_format:'MDY',time_format:'12',time_zone:'server'},date:'Dec 17',time:'7:25 AM',forbid:['2026-12-17','07:25']},
+      {name:'UK English, DMY, 24-hour',locale:{language:'en-GB',date_format:'DMY',time_format:'24',time_zone:'server'},date:'17 Dec',time:'07:25',forbid:['Dec 17','2026-12-17']},
+      {name:'Greek, DMY, 24-hour',locale:{language:'el',date_format:'DMY',time_format:'24',time_zone:'server'},date:'17 Δεκ',time:'07:25',forbid:['Dec 17','2026-12-17']},
+      {name:'German, YMD, 24-hour',locale:{language:'de',date_format:'YMD',time_format:'24',time_zone:'server'},date:'2026 Dez 17',time:'07:25',forbid:['2026-12-17','Dec 17']},
+    ];
+    for(const p of haProfiles){
+      const text=flat(await page.evaluate(async locale=>{Object.assign(window.haState.locale,locale);await window.haView.refresh();return document.getElementById('haCompliance').textContent;},p.locale));
+      assert(text.split(p.date).length-1>=2,p.name+': Next start and Schedule details both show '+p.date+' in '+text);
+      assert(text.includes(p.time),p.name+': time format in '+text);
+      for(const bad of p.forbid)assert(!text.includes(bad),p.name+': no hardcoded or raw format '+bad+' in '+text);
+    }
+    const haCheck=await page.evaluate(()=>({before:window.haBackend.before,after:JSON.stringify(window.haBackend.config.schedules),calls:window.haState.calls.slice()}));
+    assert.equal(haCheck.after,haCheck.before,'changing HA display preferences never changes the stored schedule');
+    assert(haCheck.calls.every(c=>c==='precondition_get'),'only reads, never a schedule save or command: '+JSON.stringify(haCheck.calls));
+    const badText=flat(await page.evaluate(async()=>{window.haBackend.config.schedules[0].date='not-a-date';await window.haView.refresh();return document.getElementById('haCompliance').textContent;}));
+    assert(!/Invalid Date|NaN|not-a-date/.test(badText),'an invalid schedule date is safe: '+badText);
+    await page.evaluate(async()=>{window.haBackend.config.schedules[0].date='2026-12-17';await window.haView.refresh();});
     // the 15-minute vehicle limit is visible and runtime is labelled as estimated
     assert.match(await card.textContent(),/within 15 minutes/);
     assert.deepEqual(await card.locator('input[type=range][data-ui=duration]').evaluate(r=>[r.min,r.max]),['1','15'],'durations 1–15 only');
@@ -228,6 +259,19 @@ window.ready=true;
         await page.waitForFunction(()=>backend.config.scheduling_enabled===true);
         await page.waitForFunction(()=>!document.querySelector('#quick .paused')&&!document.querySelector('#quick .q-pnote')&&document.querySelector('#quick .q-badge2.on'));
         await page.evaluate(()=>{backend.config.schedules=[];backend.config.scheduling_enabled=true;return views.quick.refresh();});}
+      // Intelligent Climate mark: the Sparkles icon right after the schedule name; green only while its own switch and the main switch are on, muted otherwise, none for a standard schedule
+      {await page.evaluate(()=>{const base={enabled:true,repeat:'weekdays',days:[],time:'07:25',duration:10,temperature:24,mode:'start'},i=on=>({enabled:on,strategy:'auto',target:24,heat_below:20,cool_above:26});backend.config.scheduling_enabled=true;backend.config.schedules=[{...base,id:'k1',name:'Work'},{...base,id:'k2',name:'Smart',intelligent:i(true)},{...base,id:'k3',name:'Idle',intelligent:i(false)}];return views.quick.refresh();});
+        if(!(await quick.locator('.q-drawer').count()))await quick.locator('[data-act=sched-toggle]').click();
+        await page.waitForFunction(()=>document.querySelectorAll('#quick .q-drawer .row').length===3);
+        const marks=()=>page.evaluate(()=>[...document.querySelectorAll('#quick .q-drawer .row')].map(r=>{const b=r.querySelector('b'),m=b.querySelector('.ic-spark');return [b.firstChild.textContent.trim(),m?[m.dataset.on,m.getAttribute('aria-label'),m.title,m.getAttribute('role')].join('|'):'none'];}));
+        assert.deepEqual(await marks(),[['Work','none'],['Smart','true|Intelligent Climate|Intelligent Climate|img'],['Idle','false|Intelligent Climate|Intelligent Climate|img']],'the card marks only Intelligent schedules, green when enabled, muted when its own switch is off');
+        assert.equal(await page.evaluate(()=>/Intelligent/.test([...document.querySelectorAll('#quick .q-drawer .row')].map(r=>r.textContent).join(' '))),false,'no Intelligent text badge: the icon is the only mark');
+        assert.equal(await page.evaluate(()=>document.querySelectorAll('#quick .q-drawer .row').length),3,'no extra row or card');
+        if(process.env.PC_MARKS_SHOT){/* screenshot only: this harness has no Home Assistant icon set, so the Sparkles glyph is drawn by a stand-in element */await page.evaluate(()=>{if(customElements.get('ha-icon'))return;customElements.define('ha-icon',class extends HTMLElement{connectedCallback(){if(this.getAttribute('icon')==='mdi:creation-outline')this.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19,1L17.74,3.75L15,5L17.74,6.26L19,9L20.25,6.26L23,5L20.25,3.75M9,4L6.5,9.5L1,12L6.5,14.5L9,20L11.5,14.5L17,12L11.5,9.5M19,15L17.74,17.74L15,19L17.74,20.25L19,23L20.25,20.25L23,19L20.25,17.74"/></svg>';}});});const vs=page.viewportSize();await page.setViewportSize({width:390,height:900});await page.waitForTimeout(300);await quick.locator('.q-drawer').screenshot({path:process.env.PC_MARKS_SHOT});await page.setViewportSize(vs);}
+        await page.evaluate(()=>{backend.config.scheduling_enabled=false;return views.quick.refresh();});
+        await page.waitForFunction(()=>document.querySelector('#quick .q-drawer .row.paused'));
+        assert.deepEqual((await marks()).map(m=>m[1].split('|')[0]),['none','false','false'],'with the main switch off every icon is muted');
+        await page.evaluate(()=>{backend.config.schedules=[];backend.config.scheduling_enabled=true;return views.quick.refresh();});}
       await page.evaluate(()=>{backend.config.default_temperature=22;backend.config.default_duration=15;});
       await page.evaluate(()=>Promise.all(Object.values(window.views).map(v=>v.refresh())));
     }
@@ -289,8 +333,8 @@ window.ready=true;
     await page.waitForFunction(()=>backend.config.schedules[0].enabled===false);
     await settings.locator('[data-edit]').click();await settings.locator('[data-act=del]').click();
     assert.equal(await page.evaluate(()=>backend.config.schedules.length),1,'delete asks first');
-    await page.waitForSelector('#settings dialog.pc-confirm [data-yes]');
-    await page.evaluate(()=>document.querySelector('#settings dialog.pc-confirm [data-yes]').click());
+    await page.waitForSelector('#settings dialog.companion-confirm [data-yes]');
+    await page.evaluate(()=>document.querySelector('#settings dialog.companion-confirm [data-yes]').click());
     await page.waitForFunction(()=>backend.config.schedules.length===0);
     // seats and steering wheel of a plan: always shown in the form (no box, no toggle), only for entities the car has, empty = no change
     {await settings.locator('[data-act=new]').click();
@@ -384,13 +428,13 @@ window.ready=true;
       {const w=await page.evaluate(()=>{const t=document.querySelector('#settings .pc .grid .kv.wide');if(!t)return null;const g=t.parentElement;return {label:t.querySelector('small')?.textContent,span:t.getBoundingClientRect().width/g.getBoundingClientRect().width,wb:getComputedStyle(t.querySelector('b')).wordBreak};});
         assert(w&&w.label==='Last failure','Last failure is a tile inside the diagnostics grid');assert(w.span>0.98,'Last failure spans the full grid width');assert.equal(w.wb,'normal','Last failure text does not break mid-word');}
       await page.evaluate(()=>document.querySelector('#settings [data-act=clear-hist]').click());
-      await page.waitForSelector('#settings dialog.pc-confirm [data-yes]');
-      await page.evaluate(()=>document.querySelector('#settings dialog.pc-confirm [data-no]').click());
+      await page.waitForSelector('#settings dialog.companion-confirm [data-yes]');
+      await page.evaluate(()=>document.querySelector('#settings dialog.companion-confirm [data-no]').click());
       assert.equal(await page.evaluate(()=>document.querySelectorAll('#settings .pc .hist>div').length),40,'cancel keeps the history');
-      assert.equal(await page.evaluate(()=>!!document.querySelector('#settings dialog.pc-confirm')),false,'popup closes');
+      await page.waitForFunction(()=>!document.querySelector('#settings dialog.companion-confirm'),null,{timeout:2000}); /* it leaves with the shared exit, then it is gone */
       await page.evaluate(()=>document.querySelector('#settings [data-act=clear-hist]').click());
-      await page.waitForSelector('#settings dialog.pc-confirm [data-yes]');
-      await page.evaluate(()=>document.querySelector('#settings dialog.pc-confirm [data-yes]').click());
+      await page.waitForSelector('#settings dialog.companion-confirm [data-yes]');
+      await page.evaluate(()=>document.querySelector('#settings dialog.companion-confirm [data-yes]').click());
       await page.waitForFunction(()=>!document.querySelector('#settings .pc .hist>div'));
       assert(await page.evaluate(()=>!document.querySelector('#settings [data-act=clear-hist]')),'no button when empty');}
     await page.evaluate(()=>{backend.globalOff=true;return views.notifications.refresh();});

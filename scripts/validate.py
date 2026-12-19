@@ -3,7 +3,7 @@
 
 The test list lives in scripts/test-registry.json. Dependencies are read from the source on every run (Python imports,
 the browser harness routes in tests/test_browser.cjs, and which test files name which frontend files). Each run executes
-its tests again; only a retry (--failed) is narrowed: it reruns just the failed checks, a failed browser group narrows to
+its tests again unless an earlier pass is still valid (result reuse, see below); only a retry (--failed) is narrowed: it reruns just the failed checks, a failed browser group narrows to
 the test modules that actually failed, and a build whose inputs and outputs are still the ones a successful build left is
 reused instead of run again. Tests run one after another. Reports and task snapshots are written outside the repository
 (see --output-dir). Python 3.12, standard library only.
@@ -15,6 +15,8 @@ Examples
   python scripts/validate.py --affected --since-snapshot TASK      validate what changed since that snapshot
   python scripts/validate.py --affected --base REF                 validate everything changed since REF
   python scripts/validate.py --full | --release                    whole local suite (release adds CI-only checks as PENDING_CI)
+  python scripts/validate.py --fast|--focused|--integration --files PATH [PATH ...]   validation levels 1-3 (--release is level 4)
+  python scripts/validate.py --status                              the latest report in a few lines (newly run, reused, failed)
   python scripts/validate.py --failed                              rerun only what failed in the latest report (smallest entries)
   python scripts/validate.py --tests ID [ID ...]                   run named registry ids
 
@@ -764,6 +766,10 @@ class Plan:
         self.mode, self.ids, self.reasons, self.risk = mode, set(), {}, "low"
         self.changes, self.areas, self.fallback, self.notes, self.build_required = [], [], None, [], False
         self.components = []
+        self.level = None          # "focused" selects the smallest sufficient checks; None keeps the --affected rules
+        self.escalations = []      # why a focused selection grew into a broad one (each needs an explicit --escalate reason)
+        self.escalated_by = None   # the owner's reason, when one was given
+        self.registry_changed = False
 
     def add(self, tid: str, reason: str):
         self.ids.add(tid)
@@ -846,6 +852,8 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
     texts = test_file_texts(repo, skip)
     fe_importers = frontend_importers(repo)
     groups = registry.get("groups", {})
+    focus = registry.get("focus_groups", {})              # file -> the checks that cover it when the run is focused
+    harness = set(registry.get("shared_harness", []))     # test helpers every browser mode loads: only a direct name counts
     high_backend = registry.get("high_risk_backend", [])
     # The whole-suite escalation of --affected: py_backend leaves out the local tooling tests (python_tooling_tests), which
     # their own files select. --full, --release, --backend, "full" areas and fallbacks keep py_unittest.
@@ -878,16 +886,28 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         affected = {module} | importers.get(module, set())
         direct = sorted(m for m, deps in graph.items() if module in deps)
         shared = len(direct) >= registry.get("shared_backend_threshold", 3)
+        # Focused: the tests that load the changed module itself; the tests of the modules that merely import it (the runtime,
+        # the integration set-up) belong to the integration level. A module no test loads directly falls back to its importers.
+        direct_chosen = [n for n, mods in loads.items() if module in mods] or [n for n, mods in loads.items() if mods & affected]
+        if plan.level == "focused" and (module in high_backend or shared) and not unreadable and direct_chosen:
+            # Focused is targeted: the Python tests that load this module (directly or through the modules that import it).
+            # The whole suite is the integration level; the safety of a high-risk module is kept by naming its own tests.
+            record["targeted"] = sorted(direct_chosen)
+            for n in direct_chosen:
+                plan.add("py:" + n, f"{rel}: focused, the Python test that loads {sorted(loads[n] & ({module} if module in loads[n] else affected))} (high-risk or shared module {module}, imported directly by {len(direct)}; the whole suite is --integration)")
+            return "high"
         if module in high_backend or shared or unreadable:
             why = (f"high-risk or shared backend module {module} (imported directly by {len(direct)})" if module in high_backend or shared
                    else "backend files that could not be parsed: " + ", ".join(sorted(unreadable)))
             record["escalated"] = why
+            plan.escalations.append(f"{rel}: {why}")
             plan.add(suite, f"{rel}: {why}")
             return "high"
         chosen = [n for n, mods in loads.items() if mods & affected]
         unknown = [n for n, mods in loads.items() if not mods and not any(f in texts.get("tests/" + n + ".py", "") for f in (".js", ".json"))]
         if not chosen:
             record["escalated"] = f"no Python test loads {module}"
+            plan.escalations.append(f"no Python test loads {module}")
             plan.add(suite, f"no Python test loads {module}; running all Python tests")
             return "high"
         for n in chosen:
@@ -909,6 +929,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         record["read_by"] = sorted(set(record.get("read_by", [])) | set(readers))
         if not readers:
             record["escalated"] = "no backend module names this file"
+            plan.escalations.append(f"{why}: no backend module names it")
             plan.add(suite, f"{why}: no backend module names it; running all Python tests")
             return "high"
         risk = "medium"
@@ -922,6 +943,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
         area = next((a for rx, a in areas if rx.search(rel)), None)
         if area is None:
             plan.fallback = (plan.fallback or "") + f"unmapped path {rel}; "
+            plan.escalations.append(f"{rel} is not mapped to any test area")
             plan.raise_risk("high")
             plan.areas.append({"path": rel, "area": "unknown", "risk": "high"})
             for tid in full_ids(registry):
@@ -929,8 +951,17 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             continue
         risk = area["risk"]
         record = {"path": rel, "area": area["area"], "risk": risk}
+        if plan.level == "focused" and rel == REGISTRY_REL:
+            # A registry edit selects its own consistency check; every check whose own entry changed is rerun through its
+            # definition hash (main()), not the validation tooling tests. Tooling files themselves still select those.
+            plan.add("registry_check", "the registry changed: its own consistency check; checks whose entry changed run by definition")
+            plan.registry_changed = True
+            plan.areas.append({"path": rel, "area": "registry_entries", "risk": "medium"})
+            plan.raise_risk("medium")
+            continue
         if rel in registry.get("shared_frontend", []):
             risk = "high"
+            plan.escalations.append(f"{rel} is shared frontend infrastructure")
             record["escalated"] = "shared frontend file"
             for tid in groups.get("frontend_all", []):
                 plan.add(tid, f"{rel} is shared frontend infrastructure")
@@ -953,6 +984,7 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
             record["classification"] = "FULL_AFFECTED"
         for directive in directives:
             if directive == "full":
+                plan.escalations.append(f"{rel} ({area['area']}) affects every check")
                 for tid in full_ids(registry):
                     plan.add(tid, f"{rel} ({area['area']}) affects every check")
             elif directive == "ci_only":
@@ -962,6 +994,9 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                 for tid in groups.get(directive[6:], []):
                     plan.add(tid, f"{rel} ({area['area']}) -> group {directive[6:]}")
             elif directive in tests:
+                if plan.level == "focused" and rel in focus and tests[directive]["kind"] == "browser_harness":
+                    plan.notes.append(f"{rel}: focused, {directive} not run; its declared checks are {', '.join(focus[rel])}")
+                    continue
                 plan.add(directive, f"{rel} ({area['area']}) loads in this suite")
             elif directive == "backend_module":
                 if backend(pathlib.Path(rel).stem, rel, record) == "high":
@@ -1018,13 +1053,22 @@ def select(repo: pathlib.Path, registry: dict, changes: list[dict], plan: Plan) 
                         names.add(importer.split("/")[-1])
                 record["names"] = sorted(names)
                 patterns = {n: name_pattern(n) for n in names}
+                own = {n: name_pattern(n) for n in {rel.split("/")[-1].removesuffix(".gz")}}
+                parents = ({tests[g].get("covered_by") for g in focus.get(rel, []) if g in tests} | {"browser_default"}) if plan.level == "focused" and rel in focus else set()
                 for test_rel, text in texts.items():
-                    hits = sorted(n for n, rx in patterns.items() if rx.search(text))
+                    # a helper every browser mode loads (the harness) counts only when it names the changed file itself
+                    hits = sorted(n for n, rx in (own if plan.level == "focused" and test_rel in harness else patterns).items() if rx.search(text))
                     if hits:
                         for tid in resolve_test_file(test_rel, registry, routes):
+                            if tid in parents:
+                                continue  # covered by this file's declared focus groups
                             plan.add(tid, f"{test_rel} names {hits[:4]}")
             else:
                 raise ValueError(f"unknown selection directive {directive} in area {area['area']}")
+        if plan.level == "focused" and rel in focus:
+            for gid in focus[rel]:
+                if gid in tests:
+                    plan.add(gid, f"{rel}: its declared focused check")
         if area.get("requires_build"):
             plan.build_required = True
         record["risk"] = risk
@@ -1096,6 +1140,18 @@ def narrow_failed(wanted: list[str], previous: dict, repo: pathlib.Path, registr
     results = {r["id"]: r for r in previous.get("results") or []}
     out, notes = [], []
     for tid in wanted:
+        # A browser module that tags its failures with a functional group ([cc-group:name]) retries just that group.
+        if tid in tests and tests[tid]["kind"] == "browser_mode":
+            try:
+                text = pathlib.Path((results.get(tid) or {}).get("log") or "").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            groups = sorted(set(re.findall(r"\[cc-group:([\w-]+)\]", text)))
+            picks = [f"browser_CONTROL_CENTER_GROUP_{g}" for g in groups]
+            if picks and all(p in tests for p in picks):
+                out.extend(picks)
+                notes.append(f"{tid}: retrying only its failed group(s) {', '.join(groups)}")
+                continue
         if tid not in tests or tests[tid]["kind"] != "browser_harness":
             out.append(tid)
             continue
@@ -1627,8 +1683,175 @@ def excerpt(output: str, lines: int = 12) -> str:
     return "\n".join(r[:300] for r in picked)
 
 
+# ------------------------------------------------------------------------------------------- result reuse (ledger)
+# A check that PASSED is remembered with the content hash of every scanned file at that moment. A later run reuses it
+# only when the existing change selection (the same dependency knowledge --affected uses: Python imports, harness
+# routes, which tests name which frontend files) says that none of the files changed since then affects the check, and
+# the check's own definition and the tool versions are unchanged. Anything uncertain (a fallback selection, a missing
+# snapshot, a changed definition, a tree that moved while the run was going) runs the check again. Release and full
+# runs never read the ledger. A failed, blocked or unverified result is never stored and removes an older entry.
+LEDGER_NAME = "ledger.json"
+NEVER_REUSED = {"internal", "build", "ci_only"}
+NO_REUSE_MODES = {"full", "release"}
+_ENV_CACHE: dict = {}
+
+
+def definition_hash(test: dict) -> str:
+    stable = {k: v for k, v in test.items() if k != "measured_ms"}
+    return hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def environment_key(repo: pathlib.Path, registry: dict) -> str:
+    """Python and Node versions and the platform: a different toolchain is a different experiment."""
+    if "key" not in _ENV_CACHE:
+        node = shutil.which("node")
+        try:
+            version = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=20).stdout.strip() if node else "none"
+        except (OSError, subprocess.SubprocessError):
+            version = "unknown"
+        _ENV_CACHE["key"] = f"py{sys.version.split()[0]}|node{version}|{sys.platform}"
+    return _ENV_CACHE["key"]
+
+
+def files_id(files: dict) -> str:
+    return hashlib.sha256(json.dumps(sorted(files.items())).encode()).hexdigest()[:20]
+
+
+def git_ignored(repo: pathlib.Path, paths: list) -> set:
+    """Which of these paths git ignores (empty when git cannot say)."""
+    if not paths:
+        return set()
+    try:
+        done = subprocess.run(["git", "check-ignore", "--no-index", "-z", "--stdin"], cwd=repo, input="\0".join(paths) + "\0",
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {p for p in done.stdout.split("\0") if p}
+
+
+def without_outputs(files: dict, ledger: dict) -> dict:
+    """The tree minus the files that tests themselves rewrite (git-ignored files seen changing during a run)."""
+    outputs = set(ledger.get("outputs") or ())
+    return {p: h for p, h in files.items() if p not in outputs} if outputs else dict(files)
+
+
+def load_ledger(output: pathlib.Path) -> dict:
+    try:
+        data = json.loads((output / LEDGER_NAME).read_text(encoding="utf-8"))
+        if data.get("version") == 1 and isinstance(data.get("passed"), dict) and isinstance(data.get("snapshots"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"version": 1, "snapshots": {}, "passed": {}, "outputs": []}
+
+
+def save_ledger(output: pathlib.Path, ledger: dict):
+    used = {r["snap"] for r in ledger["passed"].values()}
+    ledger["snapshots"] = {k: v for k, v in ledger["snapshots"].items() if k in used}
+    output.mkdir(parents=True, exist_ok=True)
+    tmp = output / f"{LEDGER_NAME}.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps(ledger), encoding="utf-8")
+    os.replace(tmp, output / LEDGER_NAME)
+
+
+def reusable_results(repo: pathlib.Path, registry: dict, entries: list[dict], ledger: dict, current: dict) -> tuple[dict, dict]:
+    """(reusable, why_not): ledger records of the entries whose earlier PASS still holds, and a reason for every other
+    entry that had one. `current` is the verified hash of every scanned file now."""
+    env, reusable, why = environment_key(repo, registry), {}, {}
+    suite, groups = registry.get("affected_python_suite"), {}
+    for test in entries:
+        if test["kind"] in NEVER_REUSED or test["scope"] != "local":
+            continue
+        rec = ledger["passed"].get(test["id"])
+        if not rec:
+            why[test["id"]] = "no earlier pass recorded"
+        elif rec.get("def") != definition_hash(test):
+            why[test["id"]] = "the check's definition changed"
+        elif rec.get("env") != env:
+            why[test["id"]] = "the toolchain changed"
+        elif rec["snap"] not in ledger["snapshots"]:
+            why[test["id"]] = "its file snapshot is gone"
+        else:
+            groups.setdefault(rec["snap"], []).append((test, rec))
+    current = without_outputs(current, ledger)
+    for snap_id, members in groups.items():
+        changes = _snapshot_changes(without_outputs(ledger["snapshots"][snap_id], ledger), current)
+        affected, reason = set(), None
+        if changes:
+            plan = Plan("affected")
+            try:
+                select(repo, registry, changes, plan)
+            except Exception as error:  # an unclear selection is never evidence
+                reason = f"the dependency check could not run ({error})"
+            else:
+                if plan.fallback:
+                    reason = f"the change selection fell back to a broad run ({plan.fallback})"
+                affected = set(plan.ids)
+        # A registry edit alone invalidates the checks that read the registry (tooling) and any entry whose own definition
+        # changed (the definition hash above); it must not cascade into the application suites.
+        cascade = any(c["path"] != REGISTRY_REL for c in changes)
+        for test, rec in members:
+            tid, kind = test["id"], test["kind"]
+            stale = reason or None
+            if not stale and changes:
+                if tid in affected or (test.get("covered_by") and test["covered_by"] in affected):
+                    stale = f"a changed file affects it ({len(changes)} file(s) changed since run {rec.get('run_id')})"
+                elif cascade and kind == "python_module" and suite in affected:
+                    stale = "the Python suite is affected by a changed file"
+                elif cascade and kind == "python_suite" and any(tests_kind(registry, a) in ("python_module", "python_suite") for a in affected):
+                    stale = "a Python test is affected by a changed file"
+                elif cascade and kind == "browser_harness" and any(tests_kind(registry, a).startswith("browser") for a in affected):
+                    stale = "a browser test is affected by a changed file"
+            if stale:
+                why[tid] = stale
+            else:
+                reusable[tid] = rec
+    return reusable, why
+
+
+def tests_kind(registry: dict, tid: str) -> str:
+    return by_id(registry).get(tid, {}).get("kind", "")
+
+
+def record_passes(repo: pathlib.Path, registry: dict, entries: list[dict], results: list[dict], ledger: dict,
+                  start: dict, end: dict, run_id: str) -> str | None:
+    """Store this run's real passes. Returns a note when nothing could be stored because the tree moved during the run."""
+    tests = by_id(registry)
+    for r in results:
+        if r["status"] not in ("PASSED", "PENDING_CI", "SKIPPED") and r["id"] in ledger["passed"]:
+            del ledger["passed"][r["id"]]  # a failure retires the old pass
+    start, end = without_outputs(start, ledger), without_outputs(end, ledger)
+    if start != end:
+        moved = sorted(p for p in set(start) | set(end) if start.get(p) != end.get(p))
+        # Files git ignores that a run rewrites (reports, validation output) are outputs, not inputs: they are left out of
+        # every fingerprint from now on. Anything else that moved means the evidence is not trustworthy.
+        ignored = git_ignored(repo, moved)
+        if ignored and ignored == set(moved):
+            ledger["outputs"] = sorted(set(ledger.get("outputs") or ()) | ignored)
+            start, end = without_outputs(start, ledger), without_outputs(end, ledger)
+        if start != end:
+            moved = sorted(p for p in set(start) | set(end) if start.get(p) != end.get(p))
+            return f"results were not stored for reuse: {len(moved)} scanned file(s) changed while the run was going (for example {moved[0]})"
+        outputs_note = f"{len(ignored)} git-ignored output file(s) written by the tests are left out of the fingerprints"
+    else:
+        outputs_note = None
+    sid, env = files_id(start), environment_key(repo, registry)
+    stored = 0
+    for r in results:
+        test = tests.get(r["id"])
+        if not test or r["status"] != "PASSED" or r.get("reused") or test["kind"] in NEVER_REUSED or test["scope"] != "local":
+            continue
+        ledger["snapshots"][sid] = start
+        ledger["passed"][r["id"]] = {"snap": sid, "def": definition_hash(test), "env": env, "run_id": run_id,
+                                    "duration_ms": r.get("duration_ms") or 0, "count": r.get("count"),
+                                    "at": _dt.datetime.now().isoformat(timespec="seconds")}
+        stored += 1
+    return outputs_note
+
+
+
 def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pathlib.Path, runner=subprocess_runner,
-            progress=None, prior_build: dict | None = None) -> list[dict]:
+            progress=None, prior_build: dict | None = None, reuse: dict | None = None) -> list[dict]:
     """Runs the selected checks in order. Prints one line when a check starts and one with its result (with the elapsed
     time and the time the rest of the run needs), and calls progress(results) after every check so the caller can keep a
     partial report. A build whose inputs and outputs are unchanged since a successful prior build (--failed) is reused."""
@@ -1657,6 +1880,12 @@ def execute(repo: pathlib.Path, registry: dict, entries: list[dict], run_dir: pa
             continue
         if test["requires_build"] and build_failed:
             rec.update(status="BLOCKED", detail="the frontend build failed, so this test did not run")
+            done()
+            continue
+        if reuse and tid in reuse:
+            old = reuse[tid]
+            rec.update(status="PASSED", reused=True, exit_code=0, count=old.get("count"), saved_ms=old.get("duration_ms") or 0,
+                       detail=f"reused: nothing it depends on changed since run {old.get('run_id')} ({old.get('at')})")
             done()
             continue
         if test["kind"] == "build":
@@ -1746,8 +1975,9 @@ def summarise(plan: Plan, entries: list[dict], results: list[dict] | None, repor
         "FALLBACK_REASON": plan.fallback or "none",
         "BUILD_REQUIRED": "yes" if any(e["id"] == "build" for e in entries) else "no",
         "BUILD_RESULT": next((r["status"] for r in results or [] if r["id"] == "build"), "not run"),
-        "TESTS_SELECTED": len(entries), "TESTS_EXECUTED": sum(1 for r in results or [] if r["status"] in ("PASSED", "FAILED", "UNVERIFIED")),
+        "TESTS_SELECTED": len(entries), "TESTS_EXECUTED": sum(1 for r in results or [] if r["status"] in ("PASSED", "FAILED", "UNVERIFIED") and not r.get("reused")),
         "REUSED": sum(1 for r in results or [] if r.get("reused")),
+        "REUSED_SAVED": f"{sum((r.get('saved_ms') or 0) for r in results or [] if r.get('reused')) / 1000:.0f} s of earlier run time",
         **{k: counts[k] for k in ("PASSED", "FAILED", "BLOCKED", "SKIPPED", "UNVERIFIED", "PENDING_CI")},
         "NOT_EXECUTED": counts["NOT_EXECUTED"],
         "TOTAL_DURATION": f"{time.perf_counter() - started:.1f} s" if results is not None else f"estimate {estimate / 1000:.0f} s (historical timings)",
@@ -1779,6 +2009,19 @@ def print_summary(summary: dict, plan: Plan, entries: list[dict], results: list[
                 print(f"  {r['status']}: {r['id']}" + (f"\n    {r['detail'].replace(chr(10), chr(10) + '    ')}" if r.get("detail") else ""))
 
 
+def print_preview(entries: list[dict], reuse: dict, plan: Plan):
+    """Before anything starts: what will run, what is reused and why, and the estimated time (historical measurements)."""
+    run = [e for e in entries if e["id"] not in reuse and e["scope"] == "local"]
+    estimate = sum((15000 if e.get("measured_ms") is None else e["measured_ms"]) for e in run) / 1000
+    saved = sum((rec.get("duration_ms") or 0) for rec in reuse.values()) / 1000
+    print(f"PLAN: {len(run)} to run (about {estimate:.0f} s by historical timings), {len(reuse)} reused (saves about {saved:.0f} s)"
+          + (f", level {plan.level}" if plan.level else ""), flush=True)
+    for e in run:
+        print(f"  RUN    {e['id']:38} ~{(e.get('measured_ms') or 15000) / 1000:5.0f} s  {'; '.join(plan.reasons.get(e['id'], [])[:1])[:110]}", flush=True)
+    for tid, rec in sorted(reuse.items()):
+        print(f"  REUSE  {tid:38} from run {rec.get('run_id')}", flush=True)
+
+
 def write_report(output: pathlib.Path, run_dir: pathlib.Path, report: dict) -> pathlib.Path:
     path = run_dir / "report.json"
     tmp = run_dir / "report.json.tmp"
@@ -1796,12 +2039,17 @@ def build_parser() -> argparse.ArgumentParser:
                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 2)[2])
     m = p.add_mutually_exclusive_group(required=True)
     m.add_argument("--affected", action="store_true", help="select tests for changed files (--files, --base, --since-snapshot or the working tree)")
+    m.add_argument("--fast", action="store_true", help="level 1, fast feedback: --affected without browser suites, the Python suite or any check over 60 s")
+    m.add_argument("--focused", action="store_true", help="level 2, focused regression: the smallest sufficient checks for the change (a high-risk backend module selects the Python tests that load it, a file with declared focus groups selects those, a registry edit selects its own entries). A selection that would grow into a broad run stops and asks for --escalate REASON; unchanged checks are reused")
+    m.add_argument("--integration", action="store_true", help="level 3, integration: --affected plus the whole backend and frontend suites; unchanged checks are reused")
+    m.add_argument("--group", metavar="NAME", help="run the checks of one registry group directly (for example preconditioning); a pass is stored for reuse like any other run")
+    m.add_argument("--status", action="store_true", help="print the latest report as a few lines (what ran, what was reused, what failed); runs nothing")
     m.add_argument("--backend", action="store_true", help="all Python tests")
     m.add_argument("--frontend", action="store_true", help="build checks and all JavaScript and browser tests")
     m.add_argument("--translations", action="store_true", help="language and translation checks")
     m.add_argument("--build", action="store_true", help="build pipeline checks and the build regression test")
     m.add_argument("--full", action="store_true", help="every mandatory local check")
-    m.add_argument("--release", action="store_true", help="--full plus CI-only checks reported as PENDING_CI (local validation only)")
+    m.add_argument("--release", action="store_true", help="level 4, release: --full plus CI-only checks reported as PENDING_CI (local validation only; never reuses a result)")
     m.add_argument("--failed", action="store_true", help="rerun tests that failed, were blocked or unverified in the latest report")
     m.add_argument("--tests", nargs="+", metavar="ID", help="run these registry ids")
     m.add_argument("--benchmark", action="store_true", help="show test counts and estimated durations per mode (no execution)")
@@ -1815,8 +2063,10 @@ def build_parser() -> argparse.ArgumentParser:
     scope.add_argument("--files", nargs="+", metavar="PATH", help="the files the task changed (with --affected)")
     scope.add_argument("--base", metavar="REF", help="git commit to compare with (with --affected)")
     scope.add_argument("--since-snapshot", metavar="NAME", help="compare with a task snapshot (with --affected)")
+    p.add_argument("--no-reuse", action="store_true", help="run every selected check even when an earlier pass is still valid")
     p.add_argument("--plan", action="store_true", help="show the plan only; runs no build and no test")
     p.add_argument("--report", metavar="PATH", help="report to rerun from (with --failed); default: latest")
+    p.add_argument("--escalate", metavar="REASON", help="allow a focused run to grow into the broad selection it was stopped at, and record this justification in the report")
     p.add_argument("--output-dir", metavar="DIR", help="where reports, logs and snapshots go (default: outside the repository)")
     p.add_argument("--json", action="store_true", help="print the machine-readable report")
     p.add_argument("--run-id", metavar="ID", help="name of this run and of its folder under runs/ (default: time stamp and mode)")
@@ -1827,6 +2077,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    level = "fast" if args.fast else "integration" if args.integration else None
+    if args.fast or args.focused or args.integration:
+        args.affected = True
     if (args.files or args.base or args.since_snapshot) and not args.affected:
         parser.error("--files, --base and --since-snapshot need --affected")
     if args.report and not args.failed:
@@ -1843,6 +2096,12 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             return lock_command(lock_dir(repo) / LOCK_NAME, args.reclaim_stale_lock)
         registry = load_registry(repo)
         tests = by_id(registry)
+        if args.group:
+            if args.group not in registry.get("groups", {}):
+                raise UsageError(f"unknown group {args.group}; groups: {', '.join(sorted(registry.get('groups', {})))}")
+            args.tests = list(registry["groups"][args.group])
+        if args.status:
+            return print_status(output)
         if args.list:
             for t in sorted(registry["tests"], key=lambda t: (t["order"], t["id"])):
                 print(f"{t['id']:34} {t['kind']:18} {'mandatory' if t['mandatory'] else t.get('covered_by') and 'covered by ' + t['covered_by'] or 'optional'}")
@@ -1897,6 +2156,7 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             prior, prior_build = None, None
             if args.affected:
                 plan = Plan("affected")
+                plan.level = "focused" if args.focused else None
                 if args.files:
                     changes = [{"path": normalise(repo, f), "change": "named by the task", "source": "task files"} for f in args.files]
                     for c in changes:
@@ -1917,6 +2177,21 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                     if not args.base:
                         plan.notes.append("no task scope given: using every outstanding change in the working tree")
                 select(repo, registry, changes, plan)
+                if plan.registry_changed:
+                    # per-entry invalidation: every check whose own registry entry differs from its last recorded pass runs again
+                    for tid, rec in sorted(load_ledger(output)["passed"].items()):
+                        if tid in tests and rec.get("def") != definition_hash(tests[tid]):
+                            plan.add(tid, "its registry entry changed since its last recorded pass")
+                if plan.level == "focused" and plan.escalations:
+                    if not args.escalate:
+                        print("STATUS: ESCALATION_REQUIRED\nREASON: this focused selection grows into a broad run; nothing was started.", file=sys.stderr)
+                        for item in plan.escalations[:8]:
+                            print(f"  - {item}", file=sys.stderr)
+                        print("Either narrow the files, declare the file in focus_groups, use --integration, or repeat with "
+                              "--escalate \"<why the broad run is needed>\".", file=sys.stderr)
+                        return 2
+                    plan.escalated_by = args.escalate
+                    plan.notes.append("ESCALATED by request: " + args.escalate + " | " + "; ".join(plan.escalations[:4]))
             else:
                 label = next(k for k in ("backend", "frontend", "translations", "build", "full", "release") if getattr(args, k)) if not args.tests else "tests"
                 plan = Plan(label)
@@ -1929,7 +2204,18 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                     for tid in mode_ids(registry, label):
                         plan.add(tid, f"part of --{label}")
                     plan.risk = "high" if label in ("full", "release") else "medium"
+        if level == "integration":
+            for tid in mode_ids(registry, "backend") + mode_ids(registry, "frontend"):
+                plan.add(tid, "integration level: the whole backend and frontend suites (unchanged ones are reused)")
+            plan.raise_risk("medium")
         entries = finalise(registry, plan)
+        if level == "fast":
+            slow = {"python_suite", "browser_harness", "browser_mode", "browser_standalone"}
+            kept = [e for e in entries if e["kind"] not in slow and (e.get("measured_ms") or 0) < 60000]
+            if len(kept) != len(entries):
+                plan.notes.append("fast level: left out " + ", ".join(e["id"] for e in entries if e not in kept)
+                                  + " (run --focused for them before finishing the task)")
+            entries = kept
         label = plan.mode
         if args.plan:
             summary = summarise(plan, entries, None, None, started, label)
@@ -1968,7 +2254,24 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
             print(f"RUN_ID: {run_id}", flush=True)
             run_dir.mkdir(parents=True, exist_ok=True)
             os.environ[CHILD_ENV] = str(child_file)
-            results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build)
+            ledger, reuse = load_ledger(output), {}
+            start_files = scanned_files(repo, registry, verify=True)
+            if plan.mode not in NO_REUSE_MODES and not args.no_reuse:
+                reuse, why = reusable_results(repo, registry, entries, ledger, start_files)
+                for tid, reason in sorted(why.items()):
+                    plan.notes.append(f"{tid} runs: {reason}")
+            elif plan.mode in NO_REUSE_MODES:
+                plan.notes.append("release and full runs never reuse an earlier result")
+            print_preview(entries, reuse, plan)
+            results = execute(repo, registry, entries, run_dir, runner, progress=persist, prior_build=prior_build, reuse=reuse)
+            try:
+                kept_note = record_passes(repo, registry, entries, results, ledger, start_files,
+                                          scanned_files(repo, registry, verify=True), run_id)
+                save_ledger(output, ledger)
+                if kept_note:
+                    plan.notes.append(kept_note)
+            except OSError as error:
+                plan.notes.append(f"the reuse ledger could not be saved: {error}")
             report_path = run_dir / "report.json"
             summary = summarise(plan, entries, results, str(report_path), started, label)
             report = {"run_id": run_id, "summary": summary, "results": results, "reasons": plan.reasons, "areas": plan.areas,
@@ -2003,6 +2306,27 @@ def main(argv: list[str] | None = None, runner=subprocess_runner) -> int:
                 "continue them with --failed" if lock_state.get("report") else "no report was written for this run")
         print(f"STATUS: INTERRUPTED\nREASON: stopped by Ctrl+C or a stop signal; {tail}; {kept}", file=sys.stderr)
         return 130
+
+
+def print_status(output: pathlib.Path) -> int:
+    """The latest report in a few lines: this is what an agent reads instead of a whole log."""
+    pointer = output / "latest.json"
+    if not pointer.exists():
+        print("STATUS: NO_REPORT")
+        return 2
+    report_path = pathlib.Path(json.loads(pointer.read_text(encoding="utf-8"))["report"])
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    summary, results = report["summary"], report["results"]
+    print(f"RUN_ID: {report.get('run_id')}  STATUS: {summary['STATUS']}  MODE: {summary['MODE']}  TOTAL: {summary['TOTAL_DURATION']}")
+    print(f"selected {summary['TESTS_SELECTED']}: newly executed {summary['TESTS_EXECUTED']}, reused {summary.get('REUSED', 0)}"
+          f" ({summary.get('REUSED_SAVED', '0 s')}), failed {summary['FAILED']}, blocked {summary['BLOCKED']}, pending CI {summary['PENDING_CI']}")
+    for r in results:
+        if r["status"] not in ("PASSED", "PENDING_CI"):
+            print(f"  {r['status']}: {r['id']}  log: {r.get('log')}")
+    slow = sorted((r for r in results if not r.get("reused")), key=lambda r: -(r.get("duration_ms") or 0))[:3]
+    print("slowest: " + ", ".join(f"{r['id']} {r['duration_ms'] / 1000:.0f}s" for r in slow))
+    print(f"report: {report_path}")
+    return 0 if summary["STATUS"].startswith(("PASS", "NO_")) else 1
 
 
 def lock_command(path: pathlib.Path, reclaim: bool) -> int:

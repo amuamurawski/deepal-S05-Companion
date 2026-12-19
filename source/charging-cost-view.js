@@ -1,9 +1,10 @@
 /* The costs tab, one timeline: a period navigator (one month, or the shared custom date range), one period total split
    Electricity · Fuel, one chart of the cost per bucket (charging and refuelling columns together) and one list of the
    period's charges and refuellings ("This month" for a month). Charging profiles stay on the Energy tab.
-   Every amount is the backend's: a session's pricing.cost and the refuel_list rows and summary. A missing price is counted
-   as unpriced and never as 0; the period total only adds those confirmed amounts. Fuel appears only when the backend
-   reports refuelling data (a plug-in hybrid); an electric car sees electricity alone.
+   Every amount is the backend's. The total, its electricity and fuel parts, the unpriced count and the cost per km are
+   expenses_get (tl.expenses), never added up here; without that answer they stay unknown. The columns of the chart place
+   each session's pricing.cost and each refuelling in its bucket. A missing price is never 0. Fuel appears only when the
+   backend reports refuelling data (a plug-in hybrid); an electric car sees electricity alone.
 
    The window is [start, end): one calendar month, or the range the shared calendar resolved. The chart resolution follows
    the length of the window (parts of a day, days, weeks or months), so a year never draws more than 62 columns, and every
@@ -27,54 +28,50 @@ function costSteps(s,e,unit,ctx){
   while(at<e&&out.length<62){const n=next(at);out.push({t:at,end:Math.min(n,e),next:n,el:0,fu:0,miss:0,elN:0,fuN:0,elFree:0,est:false});at=n;}
   return out;
 }
-/* the window's buckets with their confirmed electricity and fuel, the unpriced counts and the energy behind the cost */
+/* the chart's buckets with their confirmed electricity and fuel and their unpriced counts; `waiting` counts the charges only
+   Home Assistant's recorder knows, which the backend has not archived and so cannot have in its totals yet */
 function costTimelineData(charges,tl,ctx){
   const {s,e}=costBounds(tl),unit=costUnit(s,e),steps=costSteps(s,e,unit,ctx);
   const at=t=>{for(let i=steps.length-1;i>=0;i--)if(t>=steps[i].t)return steps[i];return null;};
-  const r={steps,unit,el:0,elPriced:0,elFree:0,elMissing:0,estimated:false,kwh:0,kwhEach:true,sessions:0,fuel:null,fuelMissing:0,fuelCount:0,foreign:false};
-  const cur=c=>String(c||"").toUpperCase(),home=cur(ctx.currency); /* a refuelling saved in another currency is never added to this currency's totals or bars */
+  const r={steps,unit,waiting:0,kwhEach:true};
+  const cur=c=>String(c||"").toUpperCase(),home=cur(ctx.currency); /* a refuelling saved in another currency is never drawn in this currency's bars */
   for(const g of charges){
     if(g.live||!(g.s>=s&&g.s<e))continue;
-    const step=at(g.s),cost=g.pricing?.cost,energy=Number.isFinite(g.pricing?.energy)?g.pricing.energy:Number.isFinite(g.kwh)&&g.kwh>0?g.kwh:null;
-    r.sessions++;
-    if(energy!==null){r.kwh+=energy;if(!Number.isFinite(g.pricing?.energy))r.kwhEach=false;}
-    if(Number.isFinite(cost)){
-      r.el+=cost;r.elPriced++;if(g.pricing.free===true)r.elFree++;
-      if(step){step.el+=cost;step.elN++;if(g.pricing.free===true)step.elFree++;}
-      if(g.pricing.cost_estimated){r.estimated=true;if(step)step.est=true;}
-    }else{r.elMissing++;if(step)step.miss++;}
+    const step=at(g.s),cost=g.pricing?.cost;
+    if(g.origin==="recorder"&&!g.pricing)r.waiting++;
+    if(!Number.isFinite(g.pricing?.energy))r.kwhEach=false;
+    if(!step)continue;
+    if(Number.isFinite(cost)){step.el+=cost;step.elN++;if(g.pricing.free===true)step.elFree++;if(g.pricing.cost_estimated)step.est=true;}
+    else step.miss++;
   }
-  if(tl.fuel){
-    const sum=tl.fuel.summary||{};r.fuelCount=sum.count||0;r.fuelMissing=sum.unpriced_count||0;
-    r.fuel=r.fuelCount&&Number.isFinite(sum.cost)?sum.cost:null;
-    for(const row of tl.fuel.rows||[]){const other=!!(home&&cur(row.currency)&&cur(row.currency)!==home);if(other)r.foreign=true;const step=at(row.t);if(!step||other)continue;if(Number.isFinite(row.total)){step.fu+=row.total;step.fuN++;}else step.miss++;}
-    if(r.foreign)r.fuel=null;
-  }
+  for(const row of tl.fuel?.rows||[]){const other=!!(home&&cur(row.currency)&&cur(row.currency)!==home),step=at(row.t);if(!step||other)continue;if(Number.isFinite(row.total)){step.fu+=row.total;step.fuN++;}else step.miss++;}
   return r;
 }
-/* Every recorded session is confirmed free and there is no other money in the window: no chart to draw, one compact summary
-   instead. A missing price, a paid refuelling or a refuelling in another currency is not this state and keeps the chart. */
-function costFreeOnly(s,fuelFailed){
-  return !fuelFailed&&!s.foreign&&!s.fuelMissing&&!(Number.isFinite(s.fuel)&&s.fuel>0)&&s.elPriced>0&&s.elMissing===0&&s.elFree===s.elPriced&&s.sessions===s.elPriced;
+/* What the backend says about the window, ready to word: an unknown or mixed-currency total is null, never 0. */
+function costTotals(tl,waiting){
+  const x=tl.expenses,total=x?.total,el=x?.electricity,failed=!!tl.fuel?.error,ok=!!total&&!failed;
+  return {failed,
+    total:ok&&Number.isFinite(total.amount)&&!["none","unknown"].includes(total.state)?total.amount:null,
+    el:el&&el.paid_sessions+el.free_sessions>0?el.cost:null,
+    fuel:ok&&!total.mixed&&Number.isFinite(x.fuel?.cost)?x.fuel.cost:null,
+    missing:(total?.unknown||0)+waiting,estimated:!!el?.cost_estimated,
+    perKm:ok&&!waiting&&Number.isFinite(total.cost_per_km)?total.cost_per_km:null,km:total?.distance_km,
+    /* every session is confirmed free and there is no other money: no chart to draw, one compact summary instead */
+    free:ok&&total.state==="free"&&!waiting,sessions:el?.sessions||0,kwh:el?.energy||0};
 }
 /* the part that depends on the charging prices: repainted alone after a profile save (the refuelling list keeps its editors) */
 function costTimelineTop(charges,tl,ctx){
-  const s=costTimelineData(charges,tl,ctx),fuelFailed=!!tl.fuel?.error,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money;
-  const sameCurrency=!s.foreign; /* per refuelling: row.currency is the currency it was saved in (the list's currency is only today's HA currency) */
-  const fuelKnown=fuelOn&&s.fuel!==null,known=s.elPriced>0||fuelKnown,missing=s.elMissing+s.fuelMissing;
-  const total=known&&sameCurrency&&!fuelFailed?s.el+(fuelKnown?s.fuel:0):null; /* a failed fuel read: no total and no cost per km, never the electricity alone */
-  /* cost per km: the window total above divided by the odometer distance of the window (shown only with a known, fully priced
-     total and at least 1 km: with unpriced items it would be understated; never 0) */
-  const km=tl.km,perKm=total!==null&&!missing&&Number.isFinite(km)&&km>=1?'<small class="cct-km">'+esc((s.estimated?"≈ ":"")+money(total/km)+" / km · "+new Intl.NumberFormat(ctx.lang||"en",{maximumFractionDigits:0}).format(km)+" km")+'</small>':"";
-  let html='<div class="cct-side"><div class="cct-sum"><div><small>'+esc(T("Total cost"))+'</small><b>'+(total!==null?(s.estimated?"≈ ":"")+esc(money(total)):"—")+'</b>'+perKm+'</div>'+(fuelFailed?'<span class="cct-pend">'+esc(T("Fuel costs could not be loaded."))+'</span>':missing?'<span class="cct-pend">'+esc(T("{0} unpriced",missing))+'</span>':"")+'</div>';
-  if(fuelOn&&total>0&&s.el+(fuelKnown?s.fuel:0)>0){const e=Math.round(s.el/(s.el+(fuelKnown?s.fuel:0))*1000)/10;html+='<div class="cct-split" aria-hidden="true"><i class="e" style="width:'+e+'%"></i><i class="f" style="width:'+(100-e)+'%"></i></div>';}
-  html+='<div class="cct-lg"><span class="e">'+esc(T("Electricity"))+'<em>'+(s.elPriced?(s.estimated?"≈ ":"")+esc(money(s.el)):"—")+'</em></span>'+(fuelOn?'<span class="f">'+esc(T("Fuel"))+'<em>'+(fuelKnown?esc(fm.money(s.fuel)):"—")+'</em></span>':"")+'</div>';
+  const s=costTimelineData(charges,tl,ctx),x=costTotals(tl,s.waiting),fuelFailed=x.failed,fuelOn=!!tl.fuel&&!fuelFailed,fm=tl.fm,money=tl.money,near=x.estimated?"≈ ":"";
+  const perKm=x.perKm===null?"":'<small class="cct-km">'+esc(near+money(x.perKm)+" / km · "+new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{maximumFractionDigits:0}).format(x.km)+" km")+'</small>';
+  let html='<div class="cct-side"><div class="cct-sum"><div><small>'+esc(T("Total cost"))+'</small><b>'+(x.total!==null?near+esc(money(x.total)):"—")+'</b>'+perKm+'</div>'+(fuelFailed?'<span class="cct-pend">'+esc(T("Fuel costs could not be loaded."))+'</span>':x.missing?'<span class="cct-pend">'+esc(T("{0} unpriced",x.missing))+'</span>':"")+'</div>';
+  if(fuelOn&&x.total>0){const e=Math.round((x.el||0)/x.total*1000)/10;html+='<div class="cct-split" aria-hidden="true"><i class="e" style="width:'+e+'%"></i><i class="f" style="width:'+(100-e)+'%"></i></div>';}
+  html+='<div class="cct-lg"><span class="e">'+esc(T("Electricity"))+'<em>'+(x.el!==null?near+esc(money(x.el)):"—")+'</em></span>'+(fuelOn?'<span class="f">'+esc(T("Fuel"))+'<em>'+(x.fuel!==null?esc(fm.money(x.fuel)):"—")+'</em></span>':"")+'</div>';
   const steps=s.steps,max=Math.max(0,...steps.map(w=>w.el+w.fu));
-  if(costFreeOnly(s,fuelFailed)){
-    const kwh=new Intl.NumberFormat(ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
+  if(x.free){
+    const kwh=new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
     return html+'</div><section class="cct-chart cct-free" aria-label="'+esc(T("Free charging"))+'"><div class="cct-chart-hd">'+esc(T("Free charging"))+'</div><dl class="cct-free-list">'
-      +'<div><dt>'+esc(T("Charging sessions"))+'</dt><dd>'+esc(String(s.sessions))+'</dd></div>'
-      +'<div><dt>'+esc(T("Energy"))+'</dt><dd>'+esc((s.kwhEach?"":"≈ ")+kwh.format(s.kwh)+" kWh")+'</dd></div>'
+      +'<div><dt>'+esc(T("Charging sessions"))+'</dt><dd>'+esc(String(x.sessions))+'</dd></div>'
+      +'<div><dt>'+esc(T("Energy"))+'</dt><dd>'+esc((s.kwhEach?"":"≈ ")+kwh.format(x.kwh)+" kWh")+'</dd></div>'
       +'<div><dt>'+esc(T("Total cost"))+'</dt><dd>'+esc(money(0))+'</dd></div></dl>'
       +'<p class="cct-free-note">'+esc(T("Every charging session in this period is free."))+'</p></section>';
   }
@@ -84,10 +81,10 @@ function costTimelineTop(charges,tl,ctx){
   const n=Math.max(1,steps.length),L=8,R=332,B=140,slot=(R-L)/n,w=Math.min(56,slot*.62),scale=max?104/max:0;
   const label=T(s.unit==="hour"?"Cost per hour":s.unit==="day"?"Cost per day":s.unit==="week"?"Cost per week":"Cost per month");
   const tall=v=>v>0?Math.max(3,v*scale):0,tz=ctx.fmt?.timeZone,dm=t=>ctx.fmt?.dm?ctx.fmt.dm(t):"";
-  const range=(a,b)=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",month:"short",...(tz?{timeZone:tz}:{})}).formatRange(new Date(a),new Date(b-1));}catch(_){return a===b?dm(a):dm(a)+"–"+dm(b);}};
-  const day=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
-  const hour=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{hour:"2-digit",minute:"2-digit",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
-  const month=t=>{try{return new Intl.DateTimeFormat(ctx.lang||"en",{month:"short",...(tz?{timeZone:tz}:{})}).format(new Date(t));}catch(_){return "";}};
+  const range=(a,b)=>{const f=ctx.fmt;if(f?.dm){const x=f.dm(a),y=f.dm(b-1);if(x&&y)return a===b||x===y?x:x+"–"+y;}try{return new Intl.DateTimeFormat(ctx.lang||"en",{day:"numeric",month:"short",...(tz?{timeZone:tz}:{})}).formatRange(new Date(a),new Date(b-1));}catch(_){return a===b?dm(a):dm(a)+"–"+dm(b);}};
+  const day=t=>ctx.fmt?.dayNumeric?.(t)||"";
+  const hour=t=>ctx.fmt?.hm?.(t)||"";
+  const month=t=>ctx.fmt?.monthShort?.(t)||"";
   const title=k=>s.unit==="hour"?hour(k.t)+"–"+hour(k.end):s.unit==="day"?day(k.t):s.unit==="week"?range(k.t,k.end):month(k.t);
   const axis=k=>s.unit==="hour"?hour(k.t):s.unit==="day"||s.unit==="week"?day(k.t):month(k.t);
   const tip=k=>[title(k),T("Electricity")+" "+(k.elN?(k.elFree===k.elN?T("Free"):(k.est?"≈ ":"")+money(k.el)):"—"),fuelOn?T("Fuel")+" "+(k.fuN?fm.money(k.fu):"—"):"",k.miss?T("{0} unpriced",k.miss):""].filter(Boolean).join(" · ");
@@ -106,7 +103,7 @@ function costTimelineTop(charges,tl,ctx){
 /* the period's charges as rows in the refuelling row layout (.fh-row), mixed with the refuellings by date, newest first.
    The cost is the backend's pricing.cost: Free only for a confirmed 0, Not priced when it is missing; never computed here. */
 function costTimelineCharges(charges,tl,ctx){
-  const {s,e}=costBounds(tl),F=ctx.fmt,money=tl.money,kwh=new Intl.NumberFormat(ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
+  const {s,e}=costBounds(tl),F=ctx.fmt,money=tl.money,kwh=new Intl.NumberFormat(ctx.fmt?.numberLocale||ctx.lang||"en",{minimumFractionDigits:1,maximumFractionDigits:1});
   return charges.filter(g=>!g.live&&g.s>=s&&g.s<e).map(g=>{
     const p=g.pricing||{},energy=Number.isFinite(p.energy)?p.energy:Number.isFinite(g.kwh)&&g.kwh>0?g.kwh:null,name=tl.name?.(g)||"";
     const when=(F?.dm?F.dm(g.s):"")+" · "+(F?.hm?F.hm(g.s).replace(/ /g,"\u00a0"):""),batteryOnly=!Number.isFinite(p.energy)&&energy!==null,sub=[energy!==null?(batteryOnly?T("{0} kWh added to battery (estimated)",kwh.format(energy)):(p.estimated===false?"":"≈ ")+kwh.format(energy)+" kWh"):"",name].filter(Boolean).join(" · ")||T("Charging");
@@ -127,8 +124,8 @@ function costTimelineList(items,tl){
    edit button. The editor itself is mounted by the caller in [data-dr-host]. */
 function costNav(tl,ctx){
   const M=window.__DEEPAL_COMPANION_DATE_RANGE,custom=tl.mode==="custom"&&!!tl.range,lang=ctx.lang,tz=ctx.fmt?.timeZone;
-  const monthLabel=new Intl.DateTimeFormat(lang||"en",{month:"long",year:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date((Number.isFinite(tl.month)?tl.month:0)+86400000));
-  const text=custom&&M?M.label(tl.range.from,tl.range.to,lang,tz,tl.range.from.slice(0,4)!==tl.range.to.slice(0,4)):custom?tl.range.from+" – "+tl.range.to:"";
+  const monthLabel=ctx.fmt?.monthYear?.((Number.isFinite(tl.month)?tl.month:0)+86400000)||new Intl.DateTimeFormat(lang||"en",{month:"long",year:"numeric",...(tz?{timeZone:tz}:{})}).format(new Date((Number.isFinite(tl.month)?tl.month:0)+86400000));
+  const text=custom&&M?M.label(tl.range.from,tl.range.to,lang,tz,tl.range.from.slice(0,4)!==tl.range.to.slice(0,4),ctx.fmt):custom?"—":"";
   const mode='<div class="cct-mode" role="group" aria-label="'+esc(T("Period"))+'"><button type="button" data-cct-mode="month" class="'+(custom?"":"on")+'" aria-pressed="'+!custom+'">'+esc(T("Monthly"))+'</button><button type="button" data-cct-mode="custom" class="'+(custom?"on":"")+'" aria-pressed="'+!!custom+'">'+(M?M.ICON:"")+'<span>'+esc(T("Custom"))+'</span></button></div>';
   const dates=custom
     ?'<div class="cct-dates">'+(M?M.row({t:T,text}):'<b>'+esc(text)+'</b>')+'</div><p class="hint cct-days">'+esc(T("{0} days selected",tl.range.days||(M?M.days(tl.range.from,tl.range.to):0)))+'</p>'
@@ -141,4 +138,4 @@ function renderCostTimeline(charges,tl,ctx){
     +(tl.canEdit?'<div class="cct-acts"><button type="button" class="cc-button" data-cc="profiles" data-cc-tab="energy">'+esc(T("Charging profiles & tariffs"))+'</button></div>':"")+'</div>';
 }
 EN.costTimelineTop=costTimelineTop;EN.costTimelineCharges=costTimelineCharges;EN.renderCostTimeline=renderCostTimeline; /* for tests */
-EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;EN.costFreeOnly=costFreeOnly;EN.costNav=costNav;
+EN.costBounds=costBounds;EN.costUnit=costUnit;EN.costSteps=costSteps;EN.costTimelineData=costTimelineData;EN.costNav=costNav;

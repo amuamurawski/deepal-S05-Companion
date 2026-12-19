@@ -4,6 +4,12 @@ Status: **hardware acceptance pending**. No BEV, charger or live Home Assistant 
 that can be checked without a car is covered by synthetic tests; the steps below are the part only an owner
 or an authorised BEV tester can do.
 
+Owner confirmation (recorded 2026-12-13): the Product Owner has confirmed the intended behaviour of a BEV
+start-only Charge Plan. With no end time configured, charging is **not** stopped by a scheduled end-time
+operation; the plan only starts the charge. The earlier recommendation to label the feature experimental is
+**not** approved, and the implementation is kept as it is. This confirms the intended behaviour; it is not a
+test on a real BEV, so the hardware acceptance below stays pending.
+
 Finding: R-08 (EV start-only plan, `end=None`, never checked on a real BEV). Related: R-09 (private Deepal
 Alternative module), R-12 (transport end), R-15 (invented end, intentional).
 
@@ -90,10 +96,15 @@ service contract). A refusal is a finding, not a defect of this build: report th
 | Two charges appear for one plan | a duplicate command; do not repeat the save |
 | `end_time` 09:00 shown as the owner's end | transport value leaked into the UI |
 
-## 9. What is already covered locally
+## 9. Home Assistant Date and Time Compliance (permanent acceptance rule)
+
+All user-visible dates and times in every future round, including acceptance screens, must follow the effective Home Assistant date format (`DMY`, `MDY`, `YMD`, `language`, `system`), time format (`12`, `24`, `language`, `system`), language/locale and time-zone preference (`server`/`local`). Use the shared `source/ui/formatters.js` helper through `window.__DEEPAL_COMPANION_UI`; never add a hard-coded ISO date, US or European order, AM/PM assumption, direct `toLocale*`/`Intl.DateTimeFormat` presentation path or UTC conversion that shifts a date-only day. Machine values, payloads, storage, date-only values and scheduling execution hours stay unchanged. Acceptance requires `node tests/test_formatters.cjs`, the `haCompliance` checks in `tests/test_preconditioning_ui.cjs`, and the affected chart/Control Center/card regressions to pass; a preference change must alter only what is shown. This compliance rule is part of every final release validation and is not waived for a hardware acceptance round.
+
+## 10. What is already covered locally
 
 - `tests/test_charge_plan_policy.py`: start-only disable sends the transport end and nothing else.
 - `tests/test_plan_until_full.py`: Until full needs no end, no duration rule, and no end is shown.
+- `tests/test_charge_plan_full.cjs`: owner Until full flow in the vehicle-card editor (start 14:00, no end, Save plan, mocked payload, authoritative state, reopened editor), HA 12/24-hour display with identical payload, and Car time zone; Control Center Until full save is covered by `tests/test_control_center.cjs`.
 - `tests/test_preconditioning.py`: overlapping and skipped runs (DR-14 rule).
 - `tests/test_charge_plan_policy.py::ClockText`: only `HH:MM` is a clock time (DR-10).
 

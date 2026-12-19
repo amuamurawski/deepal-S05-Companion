@@ -86,10 +86,10 @@ CompanionChargeCost.prototype.paint=function(state,demo){
   const row=state.row;
   if(!row){node?.remove();this.chip(null);return;}
   const admin=!!this.d.rawHass()?.user?.is_admin;
-  const lang=this.d.hass()?.locale?.language||'en',currency=this.d.hass()?.config?.currency||'EUR';
-  const money=value=>{try{return new Intl.NumberFormat(lang,{style:'currency',currency}).format(value);}catch(error){return new Intl.NumberFormat(lang,{style:'currency',currency:'EUR'}).format(value);}};
-  const sign=currencySymbol(currency,lang);
-  const number=new Intl.NumberFormat(lang,{maximumFractionDigits:1});
+  const F=window.__DEEPAL_COMPANION_UI.format(this.d.hass()),numLC=F.numberLocale||this.d.hass()?.locale?.language||'en',currency=this.d.hass()?.config?.currency||'EUR';
+  const money=value=>{try{return new Intl.NumberFormat(numLC,{style:'currency',currency}).format(value);}catch(error){return new Intl.NumberFormat(numLC,{style:'currency',currency:'EUR'}).format(value);}};
+  const sign=currencySymbol(currency,numLC);
+  const price=value=>{const s=String(value),d=(s.split('.')[1]||'').length;return F.num(value,d,0)||s;};
   const record=row.assignment,profile=record?.profile,pricing=row.pricing||{},assigned=!!profile?.id;
   const estimated=typeof pricing.cost_estimated==='boolean'?pricing.cost_estimated:pricing.estimated===true;
   let amount;
@@ -99,8 +99,8 @@ CompanionChargeCost.prototype.paint=function(state,demo){
   const parts=[];
   if(assigned){
     parts.push(profile.name||state.locations.find(item=>item.id===profile.id)?.name||profile.id);
-    if(!profile.free&&profile.price!=null)parts.push(String(profile.price)+' '+sign+'/kWh');
-    if(pricing.energy!=null)parts.push((pricing.estimated===true?'≈ ':'')+number.format(pricing.energy)+' kWh');
+    if(!profile.free&&profile.price!=null)parts.push(price(profile.price)+' '+sign+'/kWh');
+    if(pricing.energy!=null)parts.push((pricing.estimated===true?'≈ ':'')+F.num(pricing.energy,1,0)+' kWh');
   }
   const sub=assigned?parts.join(' · '):'';
   this.chip({amount,name:assigned?parts[0]:'',admin});
@@ -117,7 +117,7 @@ CompanionChargeCost.prototype.paint=function(state,demo){
   }
   if(node?.classList.contains('leaving')){node.classList.remove('leaving');clearTimeout(state.leaveTimer);}
   const profiles=demo?CC_DEMO_PROFILES:(state.profiles||state.locations);
-  const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+String(item.price)+' '+sign+'/kWh':'')}));
+  const options=profiles.map(item=>({id:item.id,label:(item.name||item.id)+(item.free?' · '+T('Free'):item.price!=null?' · '+price(item.price)+' '+sign+'/kWh':'')}));
   const currentId=assigned&&profile.id!=='manual'?profile.id:'';
   const structure=JSON.stringify([admin,assigned,showPicker,state.busy,options,currentId]);
   if(!node){

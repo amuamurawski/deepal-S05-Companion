@@ -1,0 +1,509 @@
+[
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 8,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 8,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 8,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17.5,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17.5,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "heat",
+   "reason": "heating_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 17.5,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 18,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "within_comfort_interval"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 18,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 18,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 22,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "within_comfort_interval"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 22,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 22,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "within_comfort_interval"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "cooling_not_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26.5,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26.5,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 26.5,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 27,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 27,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 27,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 35,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 35,
+  "status": "ok",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "heating_not_needed"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 35,
+  "status": "ok",
+  "expect": {
+   "activate": true,
+   "mode": "cool",
+   "reason": "cooling_needed"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "unavailable",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_unavailable"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": 21,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ },
+ {
+  "strategy": "auto",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ },
+ {
+  "strategy": "heat",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ },
+ {
+  "strategy": "cool",
+  "heat_below": 18,
+  "cool_above": 26,
+  "target": 22,
+  "cabin": null,
+  "status": "stale",
+  "expect": {
+   "activate": false,
+   "mode": null,
+   "reason": "temperature_stale"
+  }
+ }
+]

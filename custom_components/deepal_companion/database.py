@@ -731,7 +731,7 @@ class Database(RefuelStorage, HistoryStorage):
                 series[role] = [{"lu": t/1000, "s": value} for t, value in readings]
         mode = ("DC" if session["dc"] else "AC") if isinstance(session.get("dc"), bool) else None
         return {"series": series, "start": session["s"], "end": session["e"], "session_id": session["id"], "mode": mode,
-                **({"damaged": True} if damaged else {})}
+                **({"gap": True} if session.get("gap") else {}), **({"damaged": True} if damaged else {})}
 
     def reading_unit(self, vehicle, entity, end=None):
         with self.connect() as db:

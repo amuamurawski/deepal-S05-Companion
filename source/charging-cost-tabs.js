@@ -13,12 +13,12 @@
         if(status){status.hidden=false;status.textContent=costs.message;}return;
       }
       /* where to come back to: the same tab, the same period and the same place in the list */
-      costs.returnTo={scroll:d.scrollTop};
+      costs.returnTo={scroll:body()?.scrollTop||0};
       costView=false;
       tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="energy")));
       body().innerHTML=LOAD();
       await run(true,true);
-      if(costView||!d.isConnected)return;
+      if(costView||!d.isConnected||costs.disposed)return;
       costs.editor="profiles";costs.renderEditor();
     });
     tabs.addEventListener("click",event=>{
@@ -36,7 +36,7 @@
       costs.returnTo=null;costView=true;costs.editor=null;
       tabs.querySelectorAll("button").forEach(n=>n.setAttribute("aria-pressed",String(n.dataset.enMode==="costs")));
       body().innerHTML=LOAD();
-      run(true,true).then(()=>{if(d.isConnected)requestAnimationFrame(()=>{d.scrollTop=back.scroll||0;});});
+      run(true,true).then(()=>{if(d.isConnected&&!costs.disposed)requestAnimationFrame(()=>{const box=body();if(box&&!costs.disposed)box.scrollTop=back.scroll||0;});});
     };
   }
   /* costs tab timeline: month navigator and the tap/keyboard read-out of the cost-per-week chart */
@@ -56,18 +56,6 @@
     if(!["ArrowLeft","ArrowRight"].includes(event.key))return;event.preventDefault();
     const all=[...week.closest('svg').querySelectorAll('[data-cct-week]')],i=Math.max(0,Math.min(all.length-1,all.indexOf(week)+(event.key==="ArrowRight"?1:-1)));all[i].focus();cctShow(all[i]);
   });
-  /* the refuelling editor in the costs tab: a focused field is brought to the middle of the view, again when the on-screen
-     keyboard resizes the viewport, so the keyboard never covers it (the room below is the .cct padding in the CSS) */
-  const vv=window.visualViewport;let vvFit=null;
-  const fit=field=>{if(!field?.isConnected)return;field.scrollIntoView?.({block:"center",behavior:matchMedia?.("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});};
-  d.addEventListener("focusin",event=>{
-    const field=event.target;if(!field.matches?.('.cct .fh-edit input'))return;
-    requestAnimationFrame(()=>fit(field));
-    if(vv){if(vvFit)vv.removeEventListener("resize",vvFit);vvFit=()=>{vv.removeEventListener("resize",vvFit);vvFit=null;if(field.getRootNode()?.activeElement===field)fit(field);};vv.addEventListener("resize",vvFit);}
-  });
-  const vvStop=()=>{if(vvFit){vv.removeEventListener("resize",vvFit);vvFit=null;}};
-  d.addEventListener("focusout",event=>{if(!event.relatedTarget?.matches?.('.cct .fh-edit input'))vvStop();});
-  {const cleanup=d.energyCleanup;d.energyCleanup=()=>{vvStop();cleanup?.();};} /* the sheet's cleanup (energy.js) also drops a waiting keyboard listener */
   /* ── Costs tab: the shared custom date range (frontend/date-range.js) ──
      Custom opens the same calendar as the Energy popup. The applied window drives every number of the tab and is saved in
      its own place per user, vehicle and workspace (`cardcosts`), apart from the month of All sessions. */
@@ -85,11 +73,11 @@
     const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M){costs.drOpen=false;return false;}
     costDrCss();
     const cur=costs.range;
-    costs.drEditor=M.editor(host,{t:T,lang:costLang(),tz:K.haFmt(get()).timeZone,from:(cur||costs.lastRange)?.from||"",to:(cur||costs.lastRange)?.to||"",
+    costs.drEditor=M.editor(host,{t:T,lang:costLang(),tz:K.haFmt(get()).timeZone,fmt:K.haFmt(get()),from:(cur||costs.lastRange)?.from||"",to:(cur||costs.lastRange)?.to||"",
       onCancel:()=>{costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;costPaintNav();},
       onApply:async(from,to)=>{
         try{
-          const w=await M.resolve(get(),from,to);if(!d.isConnected)return false;
+          const w=await M.resolve(get(),from,to);if(!d.isConnected||costs.disposed)return false;
           costs.range={from:w.from,to:w.to,start:w.start*1000,end:w.end*1000,days:w.days};
           costs.lastRange={from:w.from,to:w.to}; /* Custom opens these dates again after Monthly */
           costs.drOpen=false;costs.drEditor=null;if(tl)tl.editor=false;
@@ -109,7 +97,7 @@
       const want=mode.dataset.cctMode;
       if(want==="custom"&&costs.drOpen)return;
       costDrReady().then(M=>{
-        if(!M||!d.isConnected)return;
+        if(!M||!d.isConnected||costs.disposed)return;
         if(want==="custom"){costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();return;}
         costs.drOpen=false;costs.drEditor?.destroy();costs.drEditor=null;if(costs.tl)costs.tl.editor=false;
         if(costs.range){costs.range=null;M.save(get(),costVehKey(),"cardcosts",M.withLast({mode:"month"},costs.lastRange));startPeriodLoading();run(true,true);}
@@ -119,6 +107,6 @@
     }
     if(event.target.closest?.("[data-dr-edit]")){
       event.stopImmediatePropagation();
-      costDrReady().then(()=>{costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();});
+      costDrReady().then(()=>{if(costs.disposed)return;costs.drOpen=true;if(costs.tl)costs.tl.editor=true;costPaintNav();});
     }
   });

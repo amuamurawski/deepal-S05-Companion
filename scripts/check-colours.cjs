@@ -37,7 +37,7 @@ const EXCEPTIONS = [
   { file: "source/styles/settings.css", values: ["#00dcff", "#ff28b9"], reason: "fixed neon loading effect" },
   { file: "custom_components/deepal_companion/frontend/companion-precondition.js", values: ["#38bdf8", "#ff6a4d", "#101512"], reason: "fixed icon artwork stroke defaults" },
   { file: "custom_components/deepal_companion/frontend/precondition-controls.js", values: ["#101512"], reason: "fixed icon/vehicle ink artwork" },
-  { file: "source/energy.js", values: ["#2457c5", "#82acff", "#8793a1", "#8693a5", "#6d3fd1", "#b79cff"], reason: "last-resort series fallback so the Energy sheet renders without the card/panel tokens; tests/test_colour_tokens.cjs checks each pair against the series tokens" },
+  { file: "source/energy.js", values: ["#2457c5", "#82acff", "#768391", "#8693a5", "#6d3fd1", "#b79cff"], reason: "last-resort series fallback so the Energy sheet renders without the card/panel tokens; tests/test_colour_tokens.cjs checks each pair against the series tokens" },
   { file: "source/styles/card-sheet-controls.css", values: ["rgba(10,11,14,.72)", "rgba(10,11,14,0)", "rgba(14,15,20,.62)"], reason: "photographic scrim over the Car View image" },
   { file: "custom_components/deepal_companion/frontend/companion-control-center.js", values: ["rgba(4,10,14,.18)", "rgba(4,10,14,.42)", "rgba(4,10,14,.78)"], reason: "charge-sheet artwork scrim over the car photograph" },
 ];

@@ -205,6 +205,9 @@ module.exports=async page=>{
     const list=await panel.evaluate(root=>[...root.sessionsHost.shadowRoot.querySelectorAll('.charge-session-list > article')].map(n=>n.classList.contains('fuel-session')?'fuel':'charge'));
     assert.ok(list.includes('charge')&&list.filter(x=>x==='fuel').length>=3,'charges and refuellings in one list: '+list.join(','));
     assert.equal(await panel.locator('.fuel-session ha-icon[icon="mdi:gas-station"]').count(),list.filter(x=>x==='fuel').length);
+    /* the fuel history's empty list uses the period-neutral wording, never the old month-only message */
+    const fuelEmpty=await page.evaluate(async()=>{const host=document.createElement('div');document.body.append(host);const card={_hass:window.testHass};await window.__DEEPAL_COMPANION_FUEL.mountHistory(host,card,{data:{available:true,currency:'EUR',rows:[],summary:{count:0},pending:0},host});const text=host.textContent;host.remove();return text;});
+    assert.ok(fuelEmpty.includes('No refuelling in this period')&&!fuelEmpty.includes('No refuellings this month.'),'generic empty message for every period: '+fuelEmpty);
   }finally{
     const host=page.locator('deepal-companion-panel');
     /* leave the panel on its dashboard: close whatever workspace sheet the test opened */

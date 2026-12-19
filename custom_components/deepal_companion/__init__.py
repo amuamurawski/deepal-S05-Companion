@@ -14,7 +14,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .api import register
-from .const import CARD_PANEL_URL, DOMAIN, FRONTEND_URL, PANEL_URL, SIGNAL, VERSION, FRONTEND_VERSION, FRONTEND_REVISION
+from .const import CARD_PANEL_URL, DOMAIN, FRONTEND_URL, PANEL_URL, SIGNAL, FRONTEND_QUERY
 from .database import Database
 from .runtime import VehicleRuntime
 
@@ -122,7 +122,7 @@ async def _register_card_panel(hass, hub):
         hass, frontend_url_path=CARD_PANEL_URL, webcomponent_name="deepal-companion-card-panel",
         sidebar_title="Deepal Card" if hub.card_panel_in_sidebar else None,
         sidebar_icon="mdi:car-electric-outline" if hub.card_panel_in_sidebar else None,
-        module_url=FRONTEND_URL + "/companion-card-panel.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION,
+        module_url=FRONTEND_URL + "/companion-card-panel.js" + FRONTEND_QUERY,
         require_admin=False,
     )
     hub._card_panel_registered = True
@@ -149,6 +149,33 @@ async def _import_old_settings(hass):
     return out, complete
 
 
+async def _update_lovelace_resources(hass):
+    """Keep Companion's own Lovelace resources on the current version and revision (storage mode only).
+
+    A resource that points at the bundled loader or card keeps its place but gets the current query, so an older URL
+    cannot keep an older bundle loading. Nothing is removed and no other resource is touched; a missing loader is added.
+    A YAML resource list is read-only here and stays as the owner wrote it. A failure never stops the setup."""
+    try:
+        from homeassistant.components.lovelace.const import LOVELACE_DATA
+        resources = getattr(hass.data.get(LOVELACE_DATA), "resources", None)
+        if resources is None or not hasattr(resources, "async_create_item"):
+            return
+        await resources.async_get_info()
+        base = FRONTEND_URL + "/"
+        has_loader = False
+        for item in list(resources.async_items()):
+            path = str(item.get("url", "")).split("?")[0]
+            if path not in (base + "loader.js", base + "companion-card.js"):
+                continue
+            has_loader = has_loader or path == base + "loader.js"
+            if item["url"] != path + FRONTEND_QUERY:
+                await resources.async_update_item(item["id"], {"url": path + FRONTEND_QUERY})
+        if not has_loader:
+            await resources.async_create_item({"res_type": "module", "url": base + "loader.js" + FRONTEND_QUERY})
+    except Exception:  # noqa: BLE001 - dashboard resources are best effort
+        _LOGGER.exception("Could not update the Companion dashboard resources")
+
+
 async def async_setup(hass, config):
     hub = Hub(hass)
     await hub.db("initialize")
@@ -162,11 +189,11 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig(FRONTEND_URL, str(Path(__file__).parent / "frontend"), True),
     ])
-    add_extra_js_url(hass, FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION)
+    add_extra_js_url(hass, FRONTEND_URL + "/loader.js" + FRONTEND_QUERY)
     await async_register_panel(
         hass, frontend_url_path=PANEL_URL, webcomponent_name="deepal-companion-panel",
         sidebar_title="Deepal Companion", sidebar_icon="mdi:car-electric",
-        module_url=FRONTEND_URL + "/companion-panel.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION,
+        module_url=FRONTEND_URL + "/companion-panel.js" + FRONTEND_QUERY,
         require_admin=False,
     )
     try:
@@ -187,18 +214,7 @@ async def async_setup(hass, config):
     except Exception:
         _LOGGER.exception("Could not read the saved Companion settings; using the defaults")
     await _register_card_panel(hass, hub)
-    # Register the bundled card in Lovelace's resource collection when using storage mode.
-    from homeassistant.components.lovelace.const import LOVELACE_DATA
-    lovelace = hass.data.get(LOVELACE_DATA)
-    resources = getattr(lovelace, "resources", None)
-    if resources is not None and hasattr(resources, "async_create_item"):
-        await resources.async_get_info()
-        url = FRONTEND_URL + "/loader.js?v=" + FRONTEND_VERSION + "&rev=" + FRONTEND_REVISION
-        existing = next((r for r in resources.async_items() if r.get("url", "").split("?")[0] == url.split("?")[0]), None)
-        if existing is None:
-            await resources.async_create_item({"res_type": "module", "url": url})
-        elif existing["url"] != url:
-            await resources.async_update_item(existing["id"], {"url": url})
+    await _update_lovelace_resources(hass)
     return True
 
 

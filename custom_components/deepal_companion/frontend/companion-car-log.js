@@ -98,20 +98,33 @@ function panelFormat(hass){
   const locale=(hass&&hass.locale&&hass.locale.language)||'en';
   /* hass.locale.time_zone is the "server"/"local" choice, never a zone name: resolve it, or Intl throws and every time is blank */
   const zone=window.__DEEPAL_COMPANION_UI?.displayZone?window.__DEEPAL_COMPANION_UI.displayZone(hass):((hass&&hass.config&&hass.config.time_zone)||undefined);
-  const intl=(opts,ms)=>{try{return new Intl.DateTimeFormat(locale,{...opts,...(zone?{timeZone:zone}:{})}).format(new Date(ms));}catch(_){return '';}};
+  /* Fallback only: follows the Home Assistant date format, time format, language and display zone. */
+  const df=(hass&&hass.locale&&hass.locale.date_format)||'language',tf=(hass&&hass.locale&&hass.locale.time_format)||'language';
+  const dLoc=df==='system'?undefined:locale,tLoc=tf==='system'?undefined:locale,z=zone?{timeZone:zone}:{};
+  const intl=(opts,ms,loc)=>+ms>0?(()=>{try{return new Intl.DateTimeFormat(loc,{...opts,...z}).format(new Date(+ms));}catch(_){return '';}})():'';
+  const timeOpts=(seconds)=>{const o={hour:tf==='12'?'numeric':'2-digit',minute:'2-digit'};if(seconds)o.second='2-digit';if(tf==='12')o.hourCycle='h12';else if(tf==='24')o.hourCycle='h23';return o;};
+  const dateOpts={day:'2-digit',month:'2-digit',year:'numeric',...z};
+  const dateFmt=ms=>{const raw=intl({...dateOpts,day:'2-digit',month:'2-digit',year:'numeric'},ms,dLoc);if(!raw)return '';if(df!=='DMY'&&df!=='MDY'&&df!=='YMD')return raw;try{const p=Object.fromEntries(new Intl.DateTimeFormat(dLoc,dateOpts).formatToParts(new Date(+ms)).map(x=>[x.type,x.value]));return df==='DMY'?`${p.day}/${p.month}/${p.year}`:df==='MDY'?`${p.month}/${p.day}/${p.year}`:`${p.year}/${p.month}/${p.day}`;}catch(_){return raw;}};
   const wrap=(fn,fallback)=>(value,...rest)=>{let out='';try{out=fn?fn(value,...rest)||'':'';}catch(_){out='';}return !out||out==='—'?fallback(value,...rest)||'':out;};
+  const numberLocale=f?.numberLocale||window.__DEEPAL_COMPANION_UI?.numberLocale?.(hass)||locale;
+  const num=(value,digits=0,min=0)=>{let out='';try{out=f?.num?.(value,digits,min)||'';}catch(_){out='';}if(out)return out;if(value===null||value===undefined||value==='')return '';const n=Number(value);if(!Number.isFinite(n))return '';try{return new Intl.NumberFormat(numberLocale,{minimumFractionDigits:min,maximumFractionDigits:digits}).format(n);}catch(_){return String(n);}};
+  /* An amount in an unknown currency keeps its code and two decimals; it is never relabelled. */
+  const money=(value,code)=>{const cur=String(code||hass?.config?.currency||''),n=value===null||value===undefined||value===''?NaN:Number(value);if(!Number.isFinite(n))return '';try{return new Intl.NumberFormat(numberLocale,{style:'currency',currency:cur}).format(n);}catch(_){return new Intl.NumberFormat(numberLocale,{minimumFractionDigits:2,maximumFractionDigits:2}).format(n)+(cur?' '+cur:'');}};
   /* the same names the shared formatter uses, so a caller never asks for a function this object does not have */
-  const wdm=wrap(f?.wdm,ms=>intl({weekday:'long',day:'numeric',month:'long'},ms));
-  const wdh=wrap(f?.wdh,ms=>intl({weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit'},ms));
-  const out={hm:wrap(f?.hm,(ms,r)=>intl({hour:'2-digit',minute:'2-digit',...(r?{second:'2-digit'}:{})},ms)),
-    date:wrap(f?.date,ms=>intl({day:'2-digit',month:'2-digit',year:'numeric'},ms)),
-    dm:wrap(f?.dm,ms=>intl({day:'numeric',month:'short'},ms)),wdm,wdh,wd:wdm,dt:wdh};
+  const wdm=wrap(f?.wdm,ms=>intl({weekday:'long',day:'numeric',month:'long'},ms,dLoc));
+  const wdh=wrap(f?.wdh,ms=>intl({weekday:'short',day:'numeric',month:'short',...timeOpts(false)},ms,dLoc));
+  const out={numberLocale,num,money,hm:wrap(f?.hm,(ms,r)=>intl(timeOpts(r),ms,tLoc)),
+    date:wrap(f?.date,dateFmt),
+    dm:wrap(f?.dm,ms=>intl({day:'numeric',month:'short'},ms,dLoc)),wdm,wdh,wd:wdm,dt:wdh};
   formatCache={hass,out};return out;
 }
 /* One grouped entry's wording, shared by the Car logs timeline and the Control Center preview: the preview must describe the
    same session the same way, so the grouping exists once. Rows of one session (a charge, a preconditioning run, a parking
    session) become one entry. Pure: no DOM, no state. */
 export function carLogGroup(rows,{t,format}){
+  const nl=format?.numberLocale||'en';
+  const num=(v,digits=0,min=0)=>{if(format?.num)return format.num(v,digits,min);if(v===null||v===undefined||v==='')return '';const n=Number(v);if(!Number.isFinite(n))return '';try{return new Intl.NumberFormat(nl,{minimumFractionDigits:min,maximumFractionDigits:digits}).format(n);}catch(_){return String(n);}};
+  const money=(v,code)=>{if(format?.money)return format.money(v,code);const cur=String(code||''),n=Number(v);if(!Number.isFinite(n))return '';try{return new Intl.NumberFormat(nl,{style:'currency',currency:cur}).format(n);}catch(_){return new Intl.NumberFormat(nl,{minimumFractionDigits:2,maximumFractionDigits:2}).format(n)+(cur?' '+cur:'');}};
   const byTime=[...rows].sort((a,b)=>a.time-b.time),first=byTime[0],last=byTime[byTime.length-1];
   const label=row=>{const m=/^(.*) (opened|closed|cleared)$/.exec(row.title);return m&&row.kind!=='precondition'?t('{0} '+m[2],t(m[1])):t(row.title);};
   const level=(a,b)=>(a!=null&&b!=null?Math.round(a)+'% → '+Math.round(b)+'%':b!=null?Math.round(b)+'%':a!=null?Math.round(a)+'%':'');
@@ -124,12 +137,12 @@ export function carLogGroup(rows,{t,format}){
   if(isCharge){
     const startLevel=d.start_level??byTime.find(r=>r.kind==='charging_start')?.detail?.level;
     head=end?(d.level!=null?t('Charging ended at {0}%',Math.round(d.level)):t('Charging ended')):t('Charging');
-    sub=end?[d.kwh?t('+{0} kWh',d.kwh):'',level(startLevel,d.level)].filter(Boolean).join(' · '):[level(null,first.detail?.level),t('in progress')].filter(Boolean).join(' · ');
+    sub=end?[d.kwh?t('+{0} kWh',num(d.kwh,1,0)):'',level(startLevel,d.level)].filter(Boolean).join(' · '):[level(null,first.detail?.level),t('in progress')].filter(Boolean).join(' · ');
     badge=end&&d.minutes!=null?span(d.minutes):'';
     when=end?format.hm(first.time*1000)+'–'+format.hm(last.time*1000):format.hm(first.time*1000);
   }else if(isPre){
     head=t('Preconditioning');
-    sub=end?[end.detail?.temperature!=null?end.detail.temperature+' °C':'',label(end)].filter(Boolean).join(' · '):t('in progress');
+    sub=end?[end.detail?.temperature!=null?num(end.detail.temperature,1,0)+' °C':'',label(end)].filter(Boolean).join(' · '):t('in progress');
     badge=end&&d.minutes!=null?span(d.minutes):'';
     when=end?format.hm(first.time*1000)+'–'+format.hm(last.time*1000):format.hm(first.time*1000);
   }else if(cat==='others'&&!lockRow){
@@ -173,15 +186,15 @@ export async function mountCarLog(panel,stage){
     else if(row.kind==='charging_end'){parts.push(levelText(d.start_level,d.level));if(d.minutes!=null)parts.push(span(d.minutes));}
     else if(row.kind==='locked'&&d.minutes!=null)parts.push(t('after {0} min',d.minutes));
     else if(row.kind==='refuel'){
-      const litres=d.litres!=null?new Intl.NumberFormat(panel._hass?.locale?.language||'en',{maximumFractionDigits:1}).format(d.litres):null;
+      const litres=d.litres!=null?f.num(d.litres,1,0):null;
       if(litres)parts.push(d.estimated?t('Approximately {0} L added',litres):t('{0} L added',litres));
-      if(d.total!=null){const code=d.currency||panel._hass?.config?.currency||'';try{parts.push(new Intl.NumberFormat(panel._hass?.locale?.language||'en',{style:'currency',currency:code}).format(d.total));}catch(_){parts.push(new Intl.NumberFormat(panel._hass?.locale?.language||'en',{minimumFractionDigits:2,maximumFractionDigits:2}).format(d.total)+(code?' '+code:''));}} /* an unknown or missing currency code is never replaced by another one; the amount keeps the locale format */
+      if(d.total!=null)parts.push(f.money(d.total,d.currency||panel._hass?.config?.currency||'')); /* an unknown or missing currency code is never replaced by another one; the amount keeps the locale format */
       else parts.push(t('Cost pending'));
     }
     else if(row.kind==='left_unlocked'&&d.since)parts.push(t('Unlocked since {0}',f.hm(d.since*1000)));
     else if(row.kind==='precondition'){
       if(d.minutes!=null)parts.push(span(d.minutes));
-      if(d.temperature!=null)parts.push(d.temperature+' °C');
+      if(d.temperature!=null)parts.push(f.num(d.temperature,1,0)+' °C');
       if(d.error)parts.push(String(d.error));
     }
     if(row.origin==='derived')parts.push(t('Worked out by Companion'));
@@ -288,7 +301,7 @@ export async function mountCarLog(panel,stage){
       const note=el('div','carlog-note');note.append(el('strong',null,t(CATS.find(c=>c[0]===filter)[2])),el('span',null,t(ABOUT[filter])));
       const sum=data.summary?.[filter];
       if(filter==='security'&&sum&&sum.locked!=null)note.append(el('span',null,(sum.locked?t('Doors locked now'):t('Doors unlocked now'))+(sum.since?' · '+t('last change {0}',f.hm(sum.since*1000)):'')));
-      if(filter==='charging'&&sum&&sum.count)note.append(el('span',null,t('{0} charges · {1} kWh in the last 30 days',sum.count,sum.kwh)));
+      if(filter==='charging'&&sum&&sum.count)note.append(el('span',null,t('{0} charges · {1} kWh in the last 30 days',sum.count,f.num(sum.kwh,1,0))));
       if(!rows.length&&data.since)note.append(el('span',null,t('Nothing recorded since {0}. Earlier charges come from the charging archive.',f.dm(data.since*1000))));
       body.append(note);
     }
@@ -300,8 +313,8 @@ export async function mountCarLog(panel,stage){
     for(const r of rows){
       const key=f.date(r.time*1000);
       if(!g||g.key!==key){g=groups.find(x=>x.key===key);if(!g){g={key,time:r.time,count:0,items:[]};groups.push(g);}}
-      g.count++;
       if(r.session&&done.has(r.session))continue;
+      g.count++;
       if(r.session){done.add(r.session);g.items.push(groupItem(r.session,sessions.get(r.session)));}
       else g.items.push(singleItem(r));
     }

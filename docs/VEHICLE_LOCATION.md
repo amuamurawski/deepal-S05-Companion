@@ -14,7 +14,7 @@ Settings live in **Card & appearance → Layout → Vehicle location**:
 | Enable Vehicle location | off | Adds the feature to the card. |
 | Location entity | empty | Empty = automatic discovery of the vehicle's own tracker. A tracker that is unknown or unavailable today can still be chosen. |
 | Display mode | Expandable | *Embedded*: a compact ambient map in the card. *Expandable*: a compact location strip that opens the map. *Popup*: one Quick Action that opens the window. *Hero map*: a button in the vehicle image switches that area between the vehicle and the map. |
-| Hide when the location is unavailable | on | On: no empty place and no map. Off: one short note stays. |
+| Hide when the location is unavailable | off | Off: the map stays, with the car at Home and a red mark. On: no empty place and no map. |
 
 Automatic discovery only looks at trackers of the same Home Assistant device as the car, or a tracker with the
 vehicle prefix. Phone, person and other cars' trackers are skipped; when two candidates are equally good the card
@@ -46,8 +46,8 @@ The selected view is kept during ordinary state updates. Two cards on the same p
 - **A map while the car has no position.** When the tracker reports nothing yet (`unknown`, `unavailable`), when the
   entity is gone or when its coordinates are unusable, the map is drawn at your own **Home** zone from Home Assistant
   (`zone.home`), with the caption **Map shows your home zone**. The words stay **Location not available** and the
-  home zone is never shown as the car's position: no marker is placed at home. A home zone without coordinates, or
-  a Home Assistant without a `zone.home`, keeps the short note with no map.
+  home zone is never presented as the car's position: the car is drawn there with a **red exclamation mark**. A home
+  zone without coordinates, or a Home Assistant without a `zone.home`, keeps the short note with no map.
 - GPS accuracy, the last update and the zone in the shared window, when they exist. Empty rows are not shown, and
   each time says what it measures (see below).
 - A reading is a position only when the coordinates are finite and inside -90…+90 / -180…+180. A `0, 0` pair is a
@@ -63,6 +63,17 @@ times apart, and the words say which one is shown:
   this row alone, so **Location not available** and **Last tracker update 2 min ago** never disagree.
 An earlier reading of the same session can be shown as **Last known location**; nothing is written to disk, so a
 restart never invents a position.
+
+## The car on the map
+
+The marker is a small top view of the car in the chosen paint colour (`frontend/images/marker/`). It points where the
+car goes: the tracker's `heading` when it has one (0 is ignored), otherwise the bearing between two positions at least
+25 m apart, otherwise the last direction. A car that was already parked when the page opened takes its direction from
+the last seven days of Home Assistant history (read once, only when there is no `heading`; kept in memory only). With
+no direction at all it points north.
+
+The marker uses the map element's `editableLocations` property with editing switched off. A Home Assistant release
+without that property shows the standard tracker marker instead.
 
 ## Zones
 
@@ -89,8 +100,8 @@ Home Assistant's own zone resolution is used, and nothing here disagrees with it
 The map is Home Assistant's own map element, **`ha-map`**, used directly. The Lovelace Map Card is only a frame
 around that element; the card uses the element itself, so the map is a surface and never a card inside the card. The
 element draws the tiles, the marker, the GPS accuracy circle, the zoom controls and the attribution, and it takes the
-theme from Home Assistant itself (`themeMode: "auto"`), so a theme change never rebuilds the map. History is off: no
-recorder query and no trail of past positions.
+theme from Home Assistant itself (`themeMode: "auto"`), so a theme change never rebuilds the map. No trail of past
+positions is drawn (the one history read for the car's direction is described above).
 
 The element is created on demand. Its properties are detected, not assumed: `entities` (the HaMapEntity list of
 2025.12 and later) or `nodes` (older releases), and `hass` only where the element still takes it. `zoom` is the
@@ -173,7 +184,8 @@ it on shows exactly the Overview it had before.
   in your Home Assistant (OpenStreetMap by default) for the map pictures around the visible area, so the browser
   contacts that server and the map provider can see the approximate area shown. No API key is involved. If you do not
   want that, keep the feature off.
-- The feature adds no polling, no vehicle command and no location history.
+- The feature adds no polling, no vehicle command and stores no location history (one in-memory read of the recorder
+  for the direction of a parked car).
 
 ## Known limitations
 

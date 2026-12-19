@@ -58,7 +58,7 @@
 .pk .pf.l { left:0; background: linear-gradient(to right, var(--pkbg), transparent); } .pk .pf.r { right:0; background: linear-gradient(to left, var(--pkbg), transparent); }
 .pk.cold .pc { background: rgb(var(--ds-info)); } .pk.hot .pc { background: rgb(var(--pc-heat)); }
 .vti { display:block; background:currentColor; -webkit-mask:var(--m) center / contain no-repeat; mask:var(--m) center / contain no-repeat; }
-.vti.iso { width:17px; height:9px; } .vti.top { width:8px; height:16px; }
+.vti.iso { width:22px; height:13px; opacity:.85; } .vti.top { width:9px; height:20px; opacity:.85; }
 #vgi { position:relative; }
 #vextra { position:absolute; left:0; right:0; bottom:0; z-index:6; pointer-events:none; padding:22px 14px 11px; border-radius:0 0 var(--ds-r) var(--ds-r); background: linear-gradient(to top, rgba(10,11,14,.72), rgba(10,11,14,0)); }
 #vextra[hidden] { display:none; }

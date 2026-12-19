@@ -1,6 +1,6 @@
 # Release Quality Gate
 
-Every release passes these 20 gates before publication. The Publisher runs them with the deterministic
+Every release passes these 22 gates before publication. The Publisher runs them with the deterministic
 `.claude/release.py` engine; this page says what each gate must show, and where its evidence lives. Nothing here is
 tied to one version: read the version from `const.py`, `manifest.json` and `package.json` when the time comes.
 
@@ -12,7 +12,7 @@ NOT APPLICABLE, and say why. Never describe a check you did not run as passed.
 | # | Gate | PASS requires | Evidence |
 |---|---|---|---|
 | 1 | Version consistency | One version in `manifest.json`, `const.py`, `package.json`, both `package-lock.json` fields, `CARD_VERSION`, the built bundles, `README.md`, the changelog and the release notes. Historical entries keep their own version | `python .claude/release.py plan` output; a grep of the version across the tree |
-| 2 | Frontend revision consistency | One revision in `const.py`, every served URL (built bundles, CSS, images, `loader.js`, both panels, the Lovelace resource) and `npm run test:assets` | `npm run test:assets` |
+| 2 | Frontend revision consistency | One revision in `const.py`, every served URL (built bundles, CSS, images, `loader.js`, both panels, the Lovelace resource) and `npm run test:assets`; every build that changed canonical frontend assets used a new unique revision, recorded in `DEVELOPMENT_CHANGELOG.md` | `npm run test:assets`; build and revision records |
 | 3 | Cache invalidation | Every cacheable bundled asset sits behind a URL that carries version and revision: static imports, dynamic imports, CSS, language files, images, `.gz` sidecars, the loader and the panel modules | `tests/test_asset_revision.cjs`, and a reload of the deployed page with the new revision |
 | 4 | Generated asset integrity | Every generated file matches its source; no stale bundle; no missing dependency | `npm run build` reports no unexpected writes; `npm run test:build` |
 | 5 | Gzip | Every `.js` has a `.gz` that decompresses to exactly the same bytes | `npm run build` and `npm run test:assets` |
@@ -25,12 +25,14 @@ NOT APPLICABLE, and say why. Never describe a check you did not run as passed.
 | 12 | Dependencies and licences | Every runtime import resolves inside the package or through a supported Home Assistant resource; third-party notices name every bundled library | import check, `THIRD_PARTY_NOTICES.md`, `licenses/` |
 | 13 | Security and permissions | Administrator-only writes, per-user and per-vehicle isolation, authorized WebSocket operations, no credentials or personal data in the package or the docs | security and permission tests; a scan of the package for secrets |
 | 14 | Real-device acceptance | The owner confirms the release on a real phone and a computer against the deployed build | the owner's acceptance, recorded as such. A synthetic browser run is not owner acceptance |
-| 15 | Recovery checkpoint | A backup exists of the tree and of the deployed files before the release starts | `.claude/backups/…`; the bundle or archive with its verification |
+| 15 | Recovery checkpoint | A complete recoverable pre-edit checkpoint exists under `.claude/backups/…` (`HEAD`, `files.txt`, full `tree.tar` including relevant untracked files, `worktree.patch`) and a backup of the deployed files exists before the release starts; checkpoints are preserved | `.claude/backups/…`; the bundle or archive with its verification |
 | 16 | Git inventory | Branch, HEAD, `origin`, ahead/behind, staged and untracked state are known; the exact files of the release are listed; no private file is included | `git status`, `git diff --stat`, the plan's file list |
 | 17 | Graphify freshness | The graph, the fingerprint, the operation links and `GRAPH_RECORD.md` match the released tree | `graphify update .`, `npm run graph:fingerprint`, `npm run graph:links` |
 | 18 | Consolidated release validation | `python scripts/validate.py --release` on the frozen tree, with the counts, the duration, the exit code, the log path and `--check-registry` COMPLETE | the validation report; CI-only checks stay PENDING CI |
 | 19 | GitHub CI | The Validate run of the released SHA succeeds: tests, generated-file diff, hassfest, HACS | the GitHub run of that SHA. A local pass is not a CI pass |
 | 20 | Publication approval | The owner approves the exact version, branch and PLAN_ID; tag and release do not already exist | `.claude/release.py plan` output and the owner's approval |
+| 21 | Home Assistant Date and Time Compliance | Every user-visible date/time follows the effective HA date format, time format, language/locale and server/local time zone through the shared `source/ui/formatters.js` helper; no hard-coded presentation formats or bypassing `toLocale*`/`Intl`; machine values, storage and scheduling semantics unchanged; preference regression coverage passes; Until full saves need only a start time with no invented end shown | `node tests/test_formatters.cjs`, `tests/test_preconditioning_ui.cjs` (`haCompliance`), affected chart/Control Center/card/charge-plan suites; `DEVELOPMENT_CHANGELOG.md` note on the round |
+| 22 | Home Assistant Number Format Compliance | Every user-visible number and money value follows the effective Home Assistant number-format preference through the shared `source/ui/formatters.js` helpers (`numberLocale`, `format().numberLocale`, `haNumber`, `haMoney`), independent of language; precision, rounding, units, currency identity, unknown-currency codes, zero and unknown/unavailable states are preserved; raw values, calculations and inputs stay unchanged; the backend notification limitation is documented | `node tests/test_formatters.cjs`; affected browser number-format checks; `DEVELOPMENT_CHANGELOG.md` note on the round |
 
 ## Before the gates: package
 

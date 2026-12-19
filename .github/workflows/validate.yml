@@ -53,7 +53,7 @@ jobs:
           python - <<'PY'
           import pathlib, re, sys
           root = pathlib.Path('custom_components/deepal_companion')
-          revision = re.search(r'FRONTEND_REVISION = "([^"]+)"', (root / 'const.py').read_text(encoding='utf-8')).group(1)
+          revision = re.search(r'^FRONTEND_REVISION\s*=\s*["\']([^"\']+)["\']', (root / 'const.py').read_text(encoding='utf-8'), re.M).group(1)
           stale = sorted({f"{path.name}: {found}" for path in [*(root / 'frontend').rglob('*.js'), *(root / 'frontend').rglob('*.css')]
                           for found in re.findall(r'rev=(\d{8}-\d+)', path.read_text(encoding='utf-8')) if found != revision})
           if stale:
@@ -66,6 +66,7 @@ jobs:
       - run: npm run test:tokens
       - run: npm run test:colours
       - run: npm run test:language
+      - run: npm run test:settings-search
       - run: npx playwright-core install --with-deps chromium
       - run: npm run test:plan
       - run: npm run test:neon

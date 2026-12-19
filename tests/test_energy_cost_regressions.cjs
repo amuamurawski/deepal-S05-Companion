@@ -168,30 +168,24 @@ module.exports=async page=>{
   assert.equal(header.estimated,'≈ 12.5 kWh');assert.equal(header.measured,'12.5 kWh');
   /* Costs tab total: electricity + confirmed fuel; unpriced only -> "—"; a refuelling saved in another currency -> "—" and no fuel column.
      Chart: one column per week of the month (1–7, 8–14, 15–21, 22–28, 29–end) with the week's total above it */
-  const costTop=await page.evaluate(()=>{
-    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:'en'},config:{time_zone:'UTC'}}),month=Date.UTC(2026,0,1),next=Date.UTC(2026,1,1);
-    const money=v=>new Intl.NumberFormat('en',{style:'currency',currency:'EUR'}).format(v),fm={money};
-    const ctx={fmt:F,lang:'en',currency:'EUR'},tl=(fuel,m=month,n=next)=>({month:m,next:n,fuel,fm,money});
-    const charge=(day,cost)=>({s:Date.UTC(2026,0,day,10),e:Date.UTC(2026,0,day,11),pricing:{cost,free:cost===0}});
-    const fuel=(rows)=>({currency:'EUR',rows,summary:{count:rows.length,cost:rows.some(r=>r.total!=null)?rows.reduce((n,r)=>n+(r.total||0),0):null,unpriced_count:rows.filter(r=>r.total==null).length}});
+  /* every case is a real backend answer (tests/test_ui_contracts.py): the rows and the totals belong together */
+  const COSTS=require('./fixtures/cost_timeline_contract.json');
+  const costTop=await page.evaluate(cases=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:'en'},config:{time_zone:'UTC'}});
+    const money=v=>new Intl.NumberFormat('en',{style:'currency',currency:'EUR'}).format(v),fm={money},ctx={fmt:F,lang:'en',currency:'EUR'};
+    const top=name=>{const c=cases[name];return EN.costTimelineTop(c.charges,{month:c.start,next:c.end,fuel:c.fuel,expenses:c.expenses,fm,money},ctx);};
     const read=html=>{const h=document.createElement('div');h.innerHTML=html;const weeks=[...h.querySelectorAll('[data-cct-week]')];return {total:h.querySelector('.cct-sum b').textContent,fuelBars:h.querySelectorAll('rect.f').length,elBars:h.querySelectorAll('rect.e').length,
       weeks:weeks.length,tips:weeks.map(n=>n.dataset.tip),heads:weeks.map(n=>n.querySelector('.tv')?.textContent||''),focusable:weeks.every(n=>n.getAttribute('tabindex')==='0'&&n.getAttribute('aria-label')),role:h.querySelector('.cct-chart svg')?.getAttribute('aria-label'),
       widths:[...h.querySelectorAll('rect.e')].map(r=>Number(r.getAttribute('width'))),heights:[...h.querySelectorAll('rect.e,rect.f')].map(r=>Number(r.getAttribute('height'))),split:!!h.querySelector('.cct-split'),fuelLegend:!!h.querySelector('.cct-lg .f'),km:h.querySelector('.cct-km')?.textContent||''};};
     return {
-      perKm:read(EN.costTimelineTop([charge(3,2.5),charge(4,1)],{...tl(fuel([{t:Date.UTC(2026,0,5,9),total:50,currency:'EUR',litres:30}])),km:500},ctx)),
-      perKmMissing:read(EN.costTimelineTop([charge(3,2.5),charge(4,null)],{...tl(null),km:500},ctx)),
-      perKmEst:read(EN.costTimelineTop([{...charge(3,2),pricing:{cost:2,cost_estimated:true}}],{...tl(null),km:100},ctx)),
-      perKmFree:read(EN.costTimelineTop([charge(3,0)],{...tl(null),km:100},ctx)),
-      perKmShort:read(EN.costTimelineTop([charge(3,2.5)],{...tl(null),km:0.4},ctx)),
-      both:read(EN.costTimelineTop([charge(3,2.5),charge(4,1),charge(10,0),charge(30,null)],tl(fuel([{t:Date.UTC(2026,0,5,9),total:50,currency:'EUR',litres:30}])),ctx)),
-      unpriced:read(EN.costTimelineTop([charge(3,null)],tl(fuel([{t:Date.UTC(2026,0,5,9),total:null,currency:'',litres:30}])),ctx)),
-      foreign:read(EN.costTimelineTop([charge(3,2.5)],tl(fuel([{t:Date.UTC(2026,0,5,9),total:50,currency:'GBP',litres:30}])),ctx)),
-      ev:read(EN.costTimelineTop([charge(3,2.5)],tl(null),ctx)),
-      february:read(EN.costTimelineTop([{s:Date.UTC(2026,1,3,10),pricing:{cost:1}}],tl(null,Date.UTC(2026,1,1),Date.UTC(2026,2,1)),ctx)),
+      perKm:read(top('per_km')),perKmMissing:read(top('per_km_unpriced')),perKmEst:read(top('per_km_estimated')),perKmFree:read(top('per_km_free')),perKmShort:read(top('per_km_short')),
+      both:read(top('both')),unpriced:read(top('unpriced')),foreign:read(top('foreign')),ev:read(top('ev')),february:read(top('february')),
+      noAnswer:read(EN.costTimelineTop(cases.both.charges,{month:cases.both.start,next:cases.both.end,fuel:cases.both.fuel,expenses:null,fm,money},ctx)),
     };
-  });
+  },COSTS);
   assert.equal(costTop.perKm.km,'€0.11 / km · 500 km','cost per km = month total / month km');assert.equal(costTop.perKmMissing.km,'','unpriced items: no cost per km (it would be understated)');assert.equal(costTop.perKmEst.km,'≈ €0.02 / km · 100 km','an estimated total gives an estimated cost per km');assert.equal(costTop.perKmFree.km,'€0.00 / km · 100 km','a confirmed free month is shown, not hidden');assert.equal(costTop.both.km,'','no km known: no cost per km');assert.equal(costTop.perKmShort.km,'','under 1 km: no cost per km');assert.equal(costTop.unpriced.km,'','unknown total: no cost per km');
   assert.equal(costTop.both.total,'€53.50','month total adds electricity and confirmed fuel');
+  assert.equal(costTop.noAnswer.total,'—','without the backend totals nothing is added up in the browser');assert.equal(costTop.noAnswer.km,'');assert.equal(costTop.noAnswer.weeks,5,'the chart of the known rows stays');
   assert.equal(costTop.unpriced.total,'—','only unpriced costs: no total, never 0');
   assert.equal(costTop.foreign.total,'—','a refuelling saved in another currency is not added to the HA currency total');
   assert.equal(costTop.foreign.fuelBars,0,'nor drawn in its columns');
@@ -208,6 +202,19 @@ module.exports=async page=>{
   assert.ok(costTop.both.widths.every(w=>w>=30),'week columns are wide: '+costTop.both.widths);
   assert.ok(costTop.both.heights.every(h=>h>=3),'a small cost beside a full tank stays visible');
   assert.equal(costTop.ev.split||costTop.ev.fuelLegend||costTop.ev.fuelBars>0,false,'an electric car: no split bar, no Fuel legend, no fuel column');
+  /* Home Assistant Date and Time Compliance on chart columns and tooltips: the same rows under three HA preference profiles. */
+  const costAxis=await page.evaluate(cases=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,money=v=>new Intl.NumberFormat('en',{style:'currency',currency:'EUR'}).format(v);
+    const run=locale=>{const F=window.__DEEPAL_COMPANION_UI.format({locale:{...locale,time_zone:'server'},config:{time_zone:'UTC'}}),h=document.createElement('div');
+      h.innerHTML=EN.costTimelineTop(cases.both.charges,{month:cases.both.start,next:cases.both.end,fuel:cases.both.fuel,expenses:cases.both.expenses,fm:{money},money},{fmt:F,lang:locale.language,currency:'EUR'});
+      const w=h.querySelector('[data-cct-week]');return {tip:w?.dataset.tip||'',label:w?.getAttribute('aria-label')||'',dm:F.dm(cases.both.start)};};
+    return {us:run({language:'en-US',date_format:'MDY',time_format:'12'}),el:run({language:'el',date_format:'DMY',time_format:'24'}),de:run({language:'de',date_format:'YMD',time_format:'24'})};
+  },COSTS);
+  assert.ok(costAxis.us.tip.startsWith('Jan 1–Jan 7'),'US chart tip uses MDY day range: '+costAxis.us.tip);
+  assert.ok(costAxis.el.tip.startsWith('1 Ιαν–7 Ιαν'),'Greek chart tip uses localised DMY day range: '+costAxis.el.tip);
+  assert.ok(costAxis.de.tip.startsWith('2026 Jan 1–2026 Jan 7'),'German YMD chart tip keeps the year first: '+costAxis.de.tip);
+  assert.ok(costAxis.us.label===costAxis.us.tip&&costAxis.el.label===costAxis.el.tip,'the chart column label and tooltip share one HA date format');
+  assert.ok(costAxis.el.tip.includes('Ηλεκτρισμός')||costAxis.el.tip.includes('Electricity')||costAxis.el.tip.includes('€'),'the chart tip keeps its amounts: '+costAxis.el.tip);
   /* "This month" list: charges as .fh-row rows with the backend cost; Free only for a confirmed 0, Not priced when missing (never €0);
      an electric car lists the charges alone, newest first; the costs tab has no Charging profiles button */
   const costList=await page.evaluate(()=>{
@@ -406,10 +413,10 @@ module.exports=async page=>{
   assert(autosave.conflict.includes('Changed elsewhere')&&!autosave.conflict.includes('this device'),'conflict message: '+autosave.conflict);assert.equal(autosave.conflictLocal,0.2,'the local copy returns to the last saved one');
   assert.equal(autosave.cleanup,true,'repeated cleanup is safe and writes nothing after it');
   assert.deepEqual(autosave.disposeSets,[0.31,0.42],'an edit typed during a save is sent once after dispose');
-  const sides=await page.evaluate(async()=>{
+  const sides=await page.evaluate(async cases=>{
     const EN=window.__DEEPAL_COMPANION_ENERGY,out={},T0=Date.UTC(2026,0,1),MONTH=T0,NEXT=Date.UTC(2026,1,1);
     const money=v=>'€'+v.toFixed(2),ctx={lang:'en',currency:'EUR'},day=n=>T0+n*864e5+36e5;
-    const tl=fuel=>({month:MONTH,next:NEXT,prev:T0-864e5,now:NEXT+1,fuel,km:100,fm:null,money});
+    const tl=fuel=>({month:MONTH,next:NEXT,prev:T0-864e5,now:NEXT+1,fuel,expenses:cases.per_km_estimated.expenses,fm:null,money});
     const priced=[{s:day(1),e:day(1)+36e5,pricing:{cost:2,free:false,energy:10,estimated:false}}];
     out.evKm=/cct-km/.test(EN.costTimelineTop(priced,tl(null),ctx));
     out.phevErr=EN.costTimelineTop(priced,tl({error:true}),ctx);
@@ -428,7 +435,7 @@ module.exports=async page=>{
     const pd=chg=>{const h=document.createElement('div');h.innerHTML=EN.perDayTable({days:[{t,key:t,km:0,kwh:5,n:1}],chg,drv:[],batt:[],timezone:'UTC',fuelUsed:false},{lang:'en',fmt,now,hasFuel:false},f,()=>'d');const pill=h.querySelector('.en-dx-cost');return [pill.dataset.dur,pill.dataset.durKind,pill.title];};
     out.held=pd([{s:T0,e:now,live:true,dc:false,active_ms:600000}]);out.plain=pd([{s:T0,e:T0+36e5,dc:false}]);
     return out;
-  });
+  },COSTS);
   assert.equal(sides.evKm,true,'an electric car shows its cost per km');assert(!/cct-km/.test(sides.phevErr)&&sides.phevErr.includes('<b>—</b>'),'a failed fuel read hides the total and the cost per km');
   assert.deepEqual(sides.load,{error:true});assert.equal(sides.loadEv,null,'an electric car just has no fuel data');
   assert.equal(sides.free,true);assert.equal(sides.zero,true,'a price of 0 on a paid tariff is money, not Free');assert.equal(sides.waiting,true,'recorder-only: Waiting to be archived');assert.equal(sides.batteryOnly,true);
@@ -465,20 +472,17 @@ module.exports=async page=>{
   assert.deepEqual(chart.gaps,[4],'missing and zero energy add nothing and never become a number');
   console.log('PASS: the daily charging chart keeps one energy basis per chart.');
   /* An amount that includes an estimated cost is marked in the chart tooltips too; receipts, measured and free ones are not. */
-  const marks=await page.evaluate(()=>{
-    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:'en'},config:{time_zone:'UTC'}}),month=Date.UTC(2026,0,1),next=Date.UTC(2026,1,1);
-    const money=v=>new Intl.NumberFormat('en',{style:'currency',currency:'EUR'}).format(v),ctx={fmt:F,lang:'en',currency:'EUR'};
-    const row=(day,cost,estimated,free=false)=>({s:Date.UTC(2026,0,day,10),e:Date.UTC(2026,0,day,11),kwh:5,pricing:{energy:6,cost,free,estimated:true,cost_estimated:estimated}});
-    const rows=[row(2,2,true),row(3,1,false),row(9,4,false),row(16,0,false,true),row(23,null,false),row(24,3,true),row(30,0,false)];
-    const fuel={currency:'GBP',rows:[{t:Date.UTC(2026,0,2,9),total:50,currency:'GBP',litres:30}],summary:{count:1,cost:50,unpriced_count:0}};
-    const weeks=tl=>{const h=document.createElement('div');h.innerHTML=EN.costTimelineTop(rows,{month,next,fuel:tl,fm:{money},money},ctx);const g=[...h.querySelectorAll('[data-cct-week]')];
+  const marks=await page.evaluate(cases=>{
+    const EN=window.__DEEPAL_COMPANION_ENERGY,F=window.__DEEPAL_COMPANION_UI.format({locale:{language:'en'},config:{time_zone:'UTC'}});
+    const money=v=>new Intl.NumberFormat('en',{style:'currency',currency:'EUR'}).format(v),ctx={fmt:F,lang:'en',currency:'EUR'},rows=cases.marks_ev.charges;
+    const weeks=c=>{const h=document.createElement('div');h.innerHTML=EN.costTimelineTop(c.charges,{month:c.start,next:c.end,fuel:c.fuel,expenses:c.expenses,fm:{money},money},ctx);const g=[...h.querySelectorAll('[data-cct-week]')];
       return {tips:g.map(n=>n.dataset.tip.replace(/^[^·]*· /,'')),heads:g.map(n=>n.querySelector('.tv')?.textContent||''),legend:h.querySelector('.cct-lg .e em').textContent};};
     const now=Date.UTC(2026,0,31,12),d=document.createElement('div');document.body.append(d);
     d.innerHTML=EN.renderChargingChart(rows,'en',now,{fmt:F,currency:'EUR'});
     const titles=[...d.querySelectorAll('rect title')].map(n=>n.textContent).filter(t=>t.includes('€')&&!t.endsWith(': 0 €'));
     d.remove();
-    return {ev:weeks(null),phev:weeks(fuel),titles};
-  });
+    return {ev:weeks(cases.marks_ev),phev:weeks(cases.marks_phev),titles};
+  },COSTS);
   assert.deepEqual(marks.ev.tips,['Electricity ≈ €3.00','Electricity €4.00','Electricity Free','Electricity ≈ €3.00 · 1 unpriced','Electricity €0.00']);
   assert.deepEqual(marks.ev.heads,['≈ €3.00','€4.00','Free','≈ €3.00','€0.00']);
   assert.equal(marks.ev.legend,'≈ €10.00');
@@ -487,4 +491,11 @@ module.exports=async page=>{
   assert.equal(marks.titles.filter(t=>t.includes('≈')).length,2,'the two days with an estimated cost: '+marks.titles.join(' | '));
   assert.ok(marks.titles.some(t=>t.endsWith(': 4 €')),'a measured day stays unmarked');
   console.log('PASS: cost chart tooltips mark estimated amounts only.');
+  /* the harness's own expenses_get double must give the backend's answer for the same rows, or it would hide a wrong figure */
+  const twin=await page.evaluate(cases=>Object.entries(cases).filter(([name])=>name!=='note').map(([name,c])=>{
+    const kept=c.charges.filter(r=>r.s>=c.start&&r.s<c.end),e=c.expenses.electricity,period={sessions:e.sessions,paid_sessions:e.paid_sessions,free_sessions:e.free_sessions,unpriced:e.unpriced,energy:e.energy,paid_energy:e.paid_energy,free_energy:e.free_energy,cost:e.cost,cost_estimated:e.cost_estimated};
+    const got=window.__fakeExpenses({start_time:new Date(c.start).toISOString(),end_time:new Date(c.end-1).toISOString()},{period,chart_rows:kept},c.fuel||{available:false},null),pick=x=>[x.total.amount,x.total.unknown,x.total.state,x.total.mixed,x.total.complete,x.fuel?.cost??null];
+    return {name,got:pick(got),want:pick(c.expenses)};}),COSTS);
+  for(const x of twin)assert.deepEqual(x.got,x.want,'the expenses_get double agrees with the backend: '+x.name);
+  console.log('PASS: the expenses_get test double agrees with the backend on '+twin.length+' periods.');
 };

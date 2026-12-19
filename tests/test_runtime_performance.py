@@ -79,6 +79,30 @@ class RuntimePerformanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(result["chart_rows"]), 31)
         self.assertNotIn("rows", result)
 
+    async def test_odometer_distance_joins_the_recorder_and_the_archive(self):
+        """Either source alone is enough, an odometer in miles is converted, and no reading at all is unknown, never 0."""
+        def car(recorder, archive, unit="km", entity="sensor.odo"):
+            async def recorded(*_):
+                if recorder is None:
+                    raise RuntimeError("no recorder")
+                return recorder
+
+            async def read_history(load):
+                if archive is None:
+                    raise RuntimeError("damaged")
+                return load(types.SimpleNamespace(history=lambda vehicle, ids, start, end: {ids[0]: archive}))
+            state = types.SimpleNamespace(attributes={"unit_of_measurement": unit})
+            return types.SimpleNamespace(vehicle="car", entities={"odo": entity} if entity else {}, _recorder_states=recorded,
+                                         hub=types.SimpleNamespace(read_history=read_history), hass=types.SimpleNamespace(states=types.SimpleNamespace(get=lambda _: state)))
+        points = lambda *rows: [{"lu": t, "s": s} for t, s in rows]
+        distance = lambda runtime: Runtime.odometer_distance(runtime, 100, 200)
+        self.assertEqual(await distance(car([(90, "1000"), (110, "unknown")], points((150, "1030"), (190, "1080")))), 80)
+        self.assertEqual(await distance(car(None, points((90, "1000"), (190, "1080")))), 80)
+        self.assertEqual(await distance(car([(90, "1000"), (190, "1080")], None)), 80)
+        self.assertAlmostEqual(await distance(car([(90, "1000"), (190, "1010")], [], "mi")), 16.093, places=3)
+        self.assertIsNone(await distance(car(None, None)))
+        self.assertIsNone(await distance(car([(90, "1000"), (190, "1080")], [], entity=None)))
+
     async def test_dashboard_respects_zero_entered_energy(self):
         runtime = self.runtime(0)
         async def sessions():

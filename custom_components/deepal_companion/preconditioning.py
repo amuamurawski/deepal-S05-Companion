@@ -33,6 +33,13 @@ VERIFY_POKE_EVERY = 25    # then again at this interval while the answer is stil
 REPORT_TOLERANCE = 2      # vehicle report times are whole seconds: a report in the same second as the command counts
 MANUAL_REFRESH_GAP = 15   # seconds between two refreshes asked for with the card's button
 REFRESH_WAIT = 45         # seconds to wait for a fresh vehicle report after "Refresh vehicle data"
+# After a refresh the car's report time (sensor.last_updated) can advance on a partial report first: a live report carries
+# only some fields and Deepal Alternative keeps the previous cabin temperature / SOC for the rest. In the owner's Full
+# Diagnostics the report carrying the cabin and the SOC followed the first newer report time within 0-11.6 s in every
+# observed wake (9 of 9, incl. 2026-12-17 07:22: +4.8 s), and the condition answers a refresh requests always carry both
+# (MQTT 371/371, REST 252/252). So a value that did not change counts as refreshed only once this settling time has
+# passed after the first newer car report, inside the same REFRESH_WAIT; a value that changes earlier is used at once.
+REFRESH_SETTLE = 15
 HISTORY_LIMIT = 500
 HISTORY_DAYS = 30  # session history rotation
 UNKNOWN_STATES = {"unknown", "unavailable", "none", ""}
@@ -63,6 +70,25 @@ COMFORT_SEATS = {"driver_seat": ("number.front_left_seat_heating_level", "number
 COMFORT_SEAT_VALUE = re.compile(r"off|(heat|vent)[1-3]")
 COMFORT_ATTEMPTS = 2
 COMFORT_RETRY = 5  # seconds a seat or wheel retry waits: retry_delay is the climate's, and a seat must not hold the plan
+# Intelligent Climate: an optional per-schedule condition on the cabin temperature at the moment a run is due.
+# The vehicle's climate entity (Deepal Alternative) accepts one command, "set temperature" 18-32 degrees C in 0.5 steps (it
+# turns the climate on towards that target and chooses heating or cooling itself), so Heat and Cool only decide WHETHER to
+# start; the command is always the same. Thresholds are readings of the cabin sensor, not commands: 5-40 degrees C.
+INTEL_STRATEGIES = ("auto", "heat", "cool")
+INTEL_DEFAULT = {"enabled": False, "strategy": "auto", "target": 22.0, "heat_below": 18.0, "cool_above": 26.0}
+INTEL_TARGET = (18.0, 32.0)
+INTEL_THRESHOLD = (5.0, 40.0)
+# A cabin reading is current when the car's own report (sensor.last_updated, which advances even when the temperature
+# is unchanged) is at most this old. 30 minutes is the battery reading's default age too: the cabin of a parked car
+# changes slowly, and an older report is refreshed once (bounded) and otherwise the occurrence is skipped.
+CABIN_MAX_AGE = 1800
+CABIN_VALID = (-40.0, 85.0)  # physically plausible cabin readings in degrees C; anything else is invalid
+INTEL_REASONS = {"heating_needed": "Heating needed", "cooling_needed": "Cooling needed",
+                 "within_comfort_interval": "Skipped: cabin temperature within comfort interval",
+                 "heating_not_needed": "Skipped: heating condition not met",
+                 "cooling_not_needed": "Skipped: cooling condition not met",
+                 "temperature_unavailable": "Skipped: cabin temperature unavailable",
+                 "temperature_stale": "Skipped: cabin temperature stale"}
 DEVICE = re.compile(r"(?:notify\.[a-z0-9_]+|mobile_app_[a-z0-9_]+)")
 ACTION_STOP = "DEEPAL_COMPANION_PRECONDITION_STOP"
 # Events that also appear in Notifications → Recent activity: (title, severity, icon)
@@ -124,6 +150,85 @@ def _temp(value, field="temperature"):
     return float(value)
 
 
+def _half(value, field, low, high):
+    """A finite number in [low, high] in 0.5 steps (booleans and non-numbers never count)."""
+    if type(value) not in (int, float) or value != value or value in (float("inf"), float("-inf")) or not low <= value <= high or round(value * 2) != value * 2:
+        raise ValueError(f"Invalid {field}: use {low:g}\u2013{high:g} \u00b0C in 0.5 steps")
+    return float(value)
+
+
+def validate_intelligent(value):
+    """{"enabled", "strategy": auto|heat|cool, "target", "heat_below", "cool_above"} in degrees C; absent keys take the defaults.
+    The cross rules apply to an enabled configuration (a disabled one only keeps its values, in range, for later)."""
+    if not isinstance(value, dict) or set(value) - set(INTEL_DEFAULT):
+        raise ValueError("Invalid Intelligent Climate setting")
+    out = {**INTEL_DEFAULT, **value}
+    if type(out["enabled"]) is not bool:
+        raise ValueError("Invalid Intelligent Climate switch")
+    if out["strategy"] not in INTEL_STRATEGIES:
+        raise ValueError("Invalid climate strategy")
+    out["target"] = _half(out["target"], "cabin target", *INTEL_TARGET)
+    out["heat_below"] = _half(out["heat_below"], "heating threshold", *INTEL_THRESHOLD)
+    out["cool_above"] = _half(out["cool_above"], "cooling threshold", *INTEL_THRESHOLD)
+    if out["enabled"]:
+        heat, cool, target = out["heat_below"], out["cool_above"], out["target"]
+        if out["strategy"] == "auto":
+            if heat >= cool:
+                raise ValueError("The heating threshold must be lower than the cooling threshold")
+            if not heat <= target <= cool:
+                raise ValueError("The cabin target must lie between the heating and cooling thresholds")
+        elif out["strategy"] == "heat" and target < heat:
+            raise ValueError("The cabin target must be at or above the heating threshold")
+        elif out["strategy"] == "cool" and target > cool:
+            raise ValueError("The cabin target must be at or below the cooling threshold")
+    return out
+
+
+def to_celsius(value, unit):
+    """A temperature reading in degrees C. Returns None for anything that is not a finite number in a known unit."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    unit = str(unit or "\u00b0C").strip().upper().replace("\u00b0", "").replace(" ", "")
+    if unit == "C":
+        return number
+    if unit == "F":
+        return (number - 32) * 5 / 9
+    if unit == "K":
+        return number - 273.15
+    return None
+
+
+def system_temperature(celsius, unit):
+    """A physical temperature in degrees C as the number Home Assistant's climate service expects. The service reads the value
+    in the Home Assistant system unit (a Fahrenheit installation sends 71.6 for 22 degrees C) and converts it to the
+    entity's own unit, so sending 22 there would mean 22 degrees F, about -5.6 degrees C."""
+    return round(celsius * 9 / 5 + 32, 2) if "F" in str(unit or "").upper() else float(celsius)
+
+
+def decide_intelligent(config, cabin, status="ok"):
+    """THE decision (the card's preview mirrors it; tests/intelligent_cases.json holds the shared cases).
+
+    config: a validated Intelligent Climate setting. cabin: degrees C or None. status: "ok" | "unavailable" | "stale".
+    Returns {"activate": bool, "mode": "heat"|"cool"|None, "reason": code (INTEL_REASONS), "threshold": the one that mattered}.
+    Auto starts strictly below the heating or strictly above the cooling threshold; both boundaries are comfortable.
+    A missing or old reading never starts anything."""
+    heat, cool, strategy = config["heat_below"], config["cool_above"], config["strategy"]
+    if status == "stale":
+        return {"activate": False, "mode": None, "reason": "temperature_stale", "threshold": None}
+    if status != "ok" or type(cabin) not in (int, float) or cabin != cabin or cabin in (float("inf"), float("-inf")):
+        return {"activate": False, "mode": None, "reason": "temperature_unavailable", "threshold": None}
+    if strategy in ("auto", "heat") and cabin < heat:
+        return {"activate": True, "mode": "heat", "reason": "heating_needed", "threshold": heat}
+    if strategy in ("auto", "cool") and cabin > cool:
+        return {"activate": True, "mode": "cool", "reason": "cooling_needed", "threshold": cool}
+    reason = {"auto": "within_comfort_interval", "heat": "heating_not_needed", "cool": "cooling_not_needed"}[strategy]
+    return {"activate": False, "mode": None, "reason": reason, "threshold": {"auto": None, "heat": heat, "cool": cool}[strategy]}
+
+
 def validate_comfort(value):
     """{"steering_wheel": "on"|"off", "driver_seat"/"passenger_seat": "off"|"heat1-3"|"vent1-3"}; absent = no change."""
     if value is None:
@@ -145,7 +250,7 @@ def validate_comfort(value):
 def validate_schedule(item):
     if not isinstance(item, dict):
         raise ValueError("Invalid schedule")
-    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "comfort", "created", "updated"}
+    allowed = {"id", "name", "enabled", "repeat", "date", "days", "time", "mode", "duration", "temperature", "comfort", "intelligent", "created", "updated"}
     if set(item) - allowed:
         raise ValueError("Unknown schedule field")
     out = {"id": item.get("id") or uuid.uuid4().hex[:12], "name": str(item.get("name", ""))[:60],
@@ -154,6 +259,8 @@ def validate_schedule(item):
            "duration": item.get("duration", MAX_SESSION_MIN), "temperature": _temp(item.get("temperature", 22.0)),
            "comfort": validate_comfort(item.get("comfort")),
            "created": item.get("created") or time.time(), "updated": item.get("updated") or time.time()}
+    if "intelligent" in item:  # absent stays absent: a schedule without it runs exactly as before
+        out["intelligent"] = validate_intelligent(item["intelligent"])
     if not isinstance(out["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", out["id"]):
         raise ValueError("Invalid schedule id")
     if type(out["enabled"]) is not bool:
@@ -290,6 +397,7 @@ class Preconditioning:
         self._activity = []  # waiting to be written to Recent activity at the next persist
         self._last_logged = None  # the activity entry the next notify() belongs to
         self._manual_refresh_at = -1e9
+        self._measured = {}  # logical id -> (state, last_changed, measured time) last seen by measured_at (F-02), memory only
         self._background = set()  # recover and refresh tasks, cancelled by stop()
 
     @staticmethod
@@ -353,6 +461,8 @@ class Preconditioning:
             if isinstance(item, dict) and item.get("id") in old:
                 item.setdefault("created", old[item["id"]]["created"])
                 item.setdefault("comfort", old[item["id"]].get("comfort", {}))  # a page without this option keeps it
+                if "intelligent" in old[item["id"]]:
+                    item.setdefault("intelligent", old[item["id"]]["intelligent"])  # so does a page without Intelligent Climate
                 if {k: v for k, v in item.items() if k != "updated"} != {k: v for k, v in old[item["id"]].items() if k != "updated"}:
                     item["updated"] = self.clock()  # edited: runs before this moment are never reported missed
         merged = validate({**self.config, **value})
@@ -473,6 +583,74 @@ class Preconditioning:
         return {"on": on, "report": self.report_time(), "car_report": self.car_report_time(), "current": current, "target": target,
                 "available": available}
 
+    def measured_at(self, logical, state=None):
+        """When the car measured this entity's current value, as far as Home Assistant can show it (F-02), or None.
+
+        The car's report time (sensor.last_updated) is not enough: a report that does not carry a field keeps that field's
+        previous value (Deepal Alternative carries it forward), and Alternative rewrites every entity with its cached value,
+        so last_reported moves too. A value that CHANGED was measured no later than both its change time and the car's
+        report time; the earlier of the two also rejects a value restored by a reload (a fresh last_changed, an old car
+        report). An unchanged value is not shown to be new by a newer report alone: nothing Home Assistant receives from
+        the integration tells a re-measured identical value from one carried forward because the report omitted the field
+        (the sensor's last_reported moves for both, and mqtt_data lists only fields no entity reads). It becomes new only
+        through a completed refresh (_refresh: a newer car report after the press plus REFRESH_SETTLE), which records the
+        value with the first newer report time (owner decision 2026-12-18: an unchanged refreshed value is accepted)."""
+        state = self.get(logical) if state is None else state
+        if state is None or str(state.state).lower() in UNKNOWN_STATES:
+            return None
+        changed = getattr(state, "last_changed", None)
+        changed = changed.timestamp() if isinstance(changed, datetime) else None
+        text, seen = str(state.state), self._measured.get(logical)
+        if seen and seen[0] == text and seen[1] == changed:
+            return seen[2]
+        if seen and seen[0] == text:
+            # The same value with a new change time went through unknown/unavailable: a reload or restart restored it.
+            # That is not a measurement, so it keeps the time it had (a later report cannot make it new either).
+            measured = seen[2]
+        else:
+            report = self.car_report_time()
+            measured = None if changed is None else changed if report is None else min(changed, report)
+        self._measured[logical] = (text, changed, measured)
+        return measured
+
+    def cabin(self):
+        """The cabin temperature the intelligent condition may use: {"temperature": degrees C or None, "status":
+        "ok"|"unavailable"|"stale", "report": ts, "age": seconds}. Only the cabin sensor counts, never the outside
+        temperature. "report" is when the car measured the value (measured_at): the car's general report time alone
+        never makes an old cabin value current, because a report may not contain the cabin temperature at all."""
+        state = self.get("sensor.inside_temperature")
+        value = None
+        if state is not None and str(state.state).lower() not in UNKNOWN_STATES:
+            value = to_celsius(state.state, (getattr(state, "attributes", None) or {}).get("unit_of_measurement"))
+        if value is not None and not CABIN_VALID[0] <= value <= CABIN_VALID[1]:
+            value = None
+        report = self.measured_at("sensor.inside_temperature", state) if value is not None else None
+        age = None if report is None else max(0.0, self.clock() - report)
+        if value is None:
+            return {"temperature": None, "status": "unavailable", "report": report, "age": age}
+        fresh = age is not None and age <= CABIN_MAX_AGE
+        return {"temperature": round(value, 1), "status": "ok" if fresh else "stale", "report": report, "age": age}
+
+    async def _intelligent_verdict(self, schedule, key, config):
+        """Decide once for one due run. A reading that is not current is refreshed once with the existing bounded
+        "Refresh vehicle data" (the same one every START already uses); nothing is polled again, and a skipped run is
+        final: it is never retried and never starts later because the temperature changed."""
+        reading = self.cabin()
+        refreshed = False
+        if reading["status"] != "ok" and self.hass.states.get(self.entity("button.refresh_vehicle_data")) is not None:
+            refreshed = True
+            # the cabin value itself must be measured after the refresh, not just any newer report (F-02)
+            await self._refresh(self.gen, wait_for=("sensor.inside_temperature",))
+            reading = self.cabin()
+        verdict = decide_intelligent(config, reading["temperature"], reading["status"])
+        details = dict(schedule_id=schedule["id"], run_key=key, strategy=config["strategy"], cabin=reading["temperature"],
+                       cabin_status=reading["status"], cabin_age=None if reading["age"] is None else round(reading["age"]),
+                       heat_below=config["heat_below"], cool_above=config["cool_above"], threshold=verdict["threshold"],
+                       target=config["target"], mode=verdict["mode"], reason=verdict["reason"], refreshed=refreshed)
+        self.log("intelligent_activated" if verdict["activate"] else "intelligent_skipped", **details)
+        await self.persist()
+        return verdict
+
     def battery(self):
         """Traction battery SOC (sensor.battery_level; not fuel, not 12 V). Fresh only if the vehicle reported
         recently: the SOC entity is not rewritten when its value is unchanged, so the report time is used."""
@@ -485,7 +663,12 @@ class Preconditioning:
         charging = self.get("binary_sensor.charging")
         is_charging = charging is not None and charging.state == "on"
         fresh = soc is not None and report is not None and 0 <= self.clock() - report <= opts["max_age"]
-        return {"soc": soc, "report": report, "fresh": fresh, "charging": is_charging, "threshold": opts["min_soc"]}
+        # START gating needs the SOC itself to be measured recently (F-02); the automatic stop keeps the report time,
+        # so a flat low SOC the car keeps reporting still stops the climate (the protective direction).
+        measured = self.measured_at("sensor.battery_level", soc_state) if soc is not None else None
+        measured_fresh = measured is not None and 0 <= self.clock() - measured <= opts["max_age"]
+        return {"soc": soc, "report": report, "fresh": fresh, "measured": measured, "measured_fresh": measured_fresh,
+                "charging": is_charging, "threshold": opts["min_soc"]}
 
     def battery_blocks(self, reading=None):
         """None if START may proceed, else a reason. Unknown or stale SOC blocks (conservative)."""
@@ -493,11 +676,12 @@ class Preconditioning:
         if not opts["enabled"] or not opts["block_start"]:
             return None
         b = reading or self.battery()
-        if b["charging"] and not opts["while_charging"] and b["fresh"]:
+        fresh = b.get("measured_fresh", b["fresh"])
+        if b["charging"] and not opts["while_charging"] and fresh:
             return None
         if b["soc"] is None:
             return "battery_unavailable"
-        if not b["fresh"]:
+        if not fresh:
             return "battery_stale"
         if b["soc"] <= opts["min_soc"]:
             return "battery_low"
@@ -618,13 +802,23 @@ class Preconditioning:
                 message = f"{self.tx(message)} (Deepal: {text[:160]})"
             raise CommandError(message, retry=retry, in_use=in_use) from error
 
-    async def _refresh(self, gen):
+    async def _refresh(self, gen, wait_for=()):
         """Press "Refresh vehicle data" and wait briefly for a newer report, so START decisions use fresh data.
-        A refresh that fails or times out never blocks the START: the usual checks still run on what is known."""
+        A refresh that fails or times out never blocks the START: the usual checks still run on what is known.
+
+        wait_for: logical ids whose own value a decision needs (F-02). The first newer report may not carry them (the
+        car's report time can move on a partial report before the one with every field), so the wait goes on, within
+        the same REFRESH_WAIT, until each has changed, or until REFRESH_SETTLE has passed since the first newer car
+        report: then the refresh is complete and an unchanged value is recorded as measured at that report (_settled).
+        A refresh whose newer report or settling time does not fall inside REFRESH_WAIT verifies nothing.
+        Returns whether a newer report arrived, as before."""
         button = self.entity("button.refresh_vehicle_data")
         if self.hass.states.get(button) is None:
             return False
         before = self.report_time() or 0
+        car_before = self.car_report_time()
+        start = self.clock()
+        values = {logical: self._state_text(logical) for logical in wait_for}
         try:
             await asyncio.wait_for(self.call("button", "press", {"entity_id": button}), 30)
         except asyncio.CancelledError:
@@ -633,11 +827,45 @@ class Preconditioning:
             self.log("refresh_error", error=str(error)[:200])
             return False
         deadline = self.clock() + REFRESH_WAIT
+        answered = False
+        newer = None  # (when Companion first saw a newer car report, that report's time): only the car's own report counts
         while self.current(gen) and self.clock() < deadline:
-            if (self.report_time() or 0) > before:
+            answered = answered or (self.report_time() or 0) > before
+            car = self.car_report_time()
+            if newer is None and car is not None and (car_before is None or car > car_before):
+                newer = (self.clock(), car)
+            if answered and all(self._changed_since(logical, values[logical], start) for logical in wait_for):
+                return True
+            if newer is not None and self.clock() - newer[0] >= REFRESH_SETTLE:
+                self._settled(wait_for, values, start, min(newer[1], self.clock()))
                 return True
             await self.sleep(POLL)
-        return False
+        return answered or (self.report_time() or 0) > before
+
+    def _settled(self, wait_for, values, since, report):
+        """A completed refresh: record each needed value that is available and did not change as measured at the first
+        newer car report. A value that changed is shown by its own change (measured_at); an unknown or unavailable
+        value stays unverified."""
+        for logical in wait_for:
+            state = self.get(logical)
+            if self._state_text(logical) is None or self._changed_since(logical, values[logical], since):
+                continue
+            changed = getattr(state, "last_changed", None)
+            changed = changed.timestamp() if isinstance(changed, datetime) else None
+            self._measured[logical] = (str(state.state), changed, report)
+
+    def _state_text(self, logical):
+        state = self.get(logical)
+        return None if state is None or str(state.state).lower() in UNKNOWN_STATES else str(state.state)
+
+    def _changed_since(self, logical, value, since):
+        """True once the entity shows a value written after `since` that differs from `value` (a new measurement)."""
+        state = self.get(logical)
+        now_value = self._state_text(logical)
+        if now_value is None or now_value == value:
+            return False
+        changed = getattr(state, "last_changed", None)
+        return not isinstance(changed, datetime) or changed.timestamp() >= since - 1
 
     async def refresh_now(self, user=None):
         """The card's refresh button: ask the car for fresh data and wait for the new report. Never changes the climate."""
@@ -708,7 +936,10 @@ class Preconditioning:
                 return
             self.state["status"] = "STARTING"
             await self.persist()
-            fresh = await self._refresh(gen)
+            # with the battery gate on, the SOC itself must be measured recently, not only the car's report (F-02)
+            opts = self.config["battery"]
+            need = ("sensor.battery_level",) if opts["enabled"] and opts["block_start"] and not self.battery()["measured_fresh"] else ()
+            fresh = await self._refresh(gen, wait_for=need)
             self.log("refreshed" if fresh else "refresh_no_new_report", op_id=op)
             if not self.current(gen):
                 return
@@ -755,7 +986,7 @@ class Preconditioning:
                 await self.persist()
                 sent = self.state["last_command"]
                 try:
-                    await self._send("set_temperature", {"temperature": temperature}, context)  # Deepal: sets target AND turns on
+                    await self._send("set_temperature", {"temperature": system_temperature(temperature, self.system_unit())}, context)  # Deepal: sets target AND turns on
                 except CommandError as error:
                     if not self.current(gen):
                         return
@@ -1253,8 +1484,14 @@ class Preconditioning:
                     self.log("schedule_skipped", schedule_id=schedule["id"], run_key=key, reason=blocked)
                     await self.notify("battery", "Scheduled preconditioning skipped", self.reason_text(blocked), key="battery_block")
                     continue
+                temperature = schedule["temperature"]
+                intel = schedule.get("intelligent")
+                if intel and intel["enabled"]:
+                    if not (await self._intelligent_verdict(schedule, key, intel))["activate"]:
+                        continue  # an expected, successful evaluation: not a failure, and the schedule stays on for its next run
+                    temperature, now = intel["target"], self.clock()
                 remaining = max(1, min(schedule["duration"], int((begin + schedule["duration"] * 60 - now) // 60) or 1))
-                await self.request_start(schedule["temperature"], remaining, source="schedule", schedule_id=schedule["id"], run_key=key,
+                await self.request_start(temperature, remaining, source="schedule", schedule_id=schedule["id"], run_key=key,
                                          comfort=schedule.get("comfort"))
             if schedule["repeat"] == "once" and any(k.startswith(schedule["id"] + "@") for k in fired):
                 schedule["enabled"] = False
@@ -1378,6 +1615,10 @@ class Preconditioning:
         await self.request_stop(source="notification", user=user, context=event.context)
 
     # -- helpers
+    def system_unit(self):
+        """The Home Assistant temperature unit the climate service reads (degrees C when unknown)."""
+        return getattr(getattr(getattr(self.hass, "config", None), "units", None), "temperature_unit", "\u00b0C")
+
     def tz(self):
         from zoneinfo import ZoneInfo
         try:
@@ -1403,7 +1644,7 @@ class Preconditioning:
                         "already_active": "A preconditioning session is already running.",
                         "duration": "Planned duration reached.", "battery": "Stopped by battery protection.", "manual": "Stopped by you.",
                         "schedule": "Stopped by the schedule.", "recovery": "Recovered after a Home Assistant restart.",
-                        "busy": "Another session was running."}.get(reason, reason))
+                        "busy": "Another session was running.", **INTEL_REASONS}.get(reason, reason))
 
     def snapshot(self):
         now, tz = self.clock(), self.tz()
@@ -1411,7 +1652,7 @@ class Preconditioning:
         for schedule in self.config["schedules"]:
             nxt = next_run(schedule, tz, now) if self.config["scheduling_enabled"] else None
             last = next((h for h in self.history if h.get("schedule_id") == schedule["id"] and h["kind"] in
-                         ("start_confirmed", "start_failed", "start_unknown", "schedule_missed", "schedule_skipped", "start_blocked")), None)
+                         ("start_confirmed", "start_failed", "start_unknown", "schedule_missed", "schedule_skipped", "start_blocked", "intelligent_skipped")), None)
             comfort = None
             if last and last["kind"] == "start_confirmed" and last.get("session_id"):
                 comfort = next((h for h in self.history if h.get("kind") == "comfort_result" and h.get("session_id") == last["session_id"]), None)
@@ -1426,4 +1667,5 @@ class Preconditioning:
         config["notify"]["devices"] = self.devices()
         live = getattr(getattr(self.runtime, "notifications", None), "config", {}).get("live_climate", {})
         return {"config": config, "live_climate": bool(live.get("enabled")), "global_notifications": bool(getattr(getattr(self.runtime, "notifications", None), "config", {}).get("enabled", True)), "state": state, "climate": reading, "battery": {**self.battery(), "blocked": self.battery_blocks()},
-                "upcoming": upcoming, "comfort_options": self.comfort_options(), "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}
+                "upcoming": upcoming, "comfort_options": self.comfort_options(),
+                "cabin": self.cabin(), "intelligent_limits": {"target": list(INTEL_TARGET), "threshold": list(INTEL_THRESHOLD), "step": 0.5, "max_age": CABIN_MAX_AGE}, "history": self.history[:HISTORY_LIMIT], "estimated_remaining": remaining, "max_minutes": MAX_SESSION_MIN, "now": now}
