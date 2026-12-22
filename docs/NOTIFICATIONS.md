@@ -196,11 +196,11 @@ A test uses a separate notification from a real one, and ending it leaves your r
 
 ## Language
 
-Alert titles and messages, button names and everything in the Live notifications use the Home Assistant language: English, Italian, Spanish, German or Greek. Other languages stay English. An alert keeps the language it had when you saved it, so choose **Reset alert** or re-save it after changing the Home Assistant language. Titles and messages you wrote yourself are sent as written. Times use the Home Assistant time zone.
+Alert titles and messages, button names and everything in the Live notifications use the Home Assistant language: English, Italian, Spanish, German, Greek or Polish. Other languages stay English. An alert keeps the language it had when you saved it, so choose **Reset alert** or re-save it after changing the Home Assistant language. Titles and messages you wrote yourself are sent as written. Times use the Home Assistant time zone.
 
 ### Notification language
 
-Under **Alert Center → Delivery**, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish or Italian. Only administrators can change it. Texts you wrote yourself are sent as written.
+Under **Alert Center → Delivery**, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish, Italian or Polish. Only administrators can change it. Texts you wrote yourself are sent as written.
 
 
 ## Recent activity

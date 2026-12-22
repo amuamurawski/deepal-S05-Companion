@@ -352,7 +352,7 @@ assert.ok(/case "location": return this\.locationMarkup\(\)/.test(cc), "the Cont
 assert.ok(/widgetShown\(id\)/.test(cc) && cc.includes('id !== "location"'), "the widget is gated on the saved configuration");
 assert.ok(!/locZoneAt|locMapBuild|locRead\(/.test(cc), "the Control Center holds no second location model or map");
 assert.ok(/this\.UI\?\.location\?\.mount/.test(cc), "the Control Center shows the card's own window");
-for (const code of ["de", "el", "es", "it"]) {
+for (const code of ["de", "el", "es", "it", "pl"]) {
   const dict = front("lang/" + code + ".js");
   for (const key of ["Map preview", "From your Home Assistant zones", "Location: Custom zone", "Location: Unknown", "Map shows your home zone", "Last GPS fix", "Last tracker update", "Hero map", "GPS available", "Show vehicle location"]) assert.ok(dict.includes('"' + key + '"'), code + " translates " + key);
 }

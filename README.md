@@ -160,7 +160,7 @@ A change in either place is saved once and seen in the other, per Home Assistant
 - Interactive preview with live data and simulated vehicle states, including a charging-detected reminder demo.
 - Settings updates shared between Companion and cards using the same profile.
 - Add to dashboard button and visual Home Assistant card editor.
-- English interface with Greek, Spanish, German and Italian translations on supported screens.
+- English interface with Greek, Spanish, German, Italian and Polish translations on supported screens.
 
 ### Charging, energy and costs
 
@@ -225,7 +225,7 @@ If something does not work, see [Preconditioning troubleshooting](docs/TROUBLESH
 - A red unread counter on the card’s notifications button, saved per Home Assistant user.
 - Information, Important and Critical severity.
 - Editable titles, messages and icons, with vehicle-value tags and message previews.
-- Alert text, buttons and Live notifications follow the Home Assistant language (English, Italian, Spanish, German, Greek).
+- Alert text, buttons and Live notifications follow the Home Assistant language (English, Italian, Spanish, German, Greek, Polish).
 - Supported action buttons, including Lock vehicle and Dismiss.
 - Test notifications and recent activity with Load more, Delete and Delete all.
 - Live charging, Live climate and Left open or unlocked as Live Activities on iPhone and Live Updates on supported Android devices, each in a Red, Orange, Yellow or Green you choose in Card & appearance → Advanced → Look.

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "custom_components" / "deepal_companion"
 FILES = ["api.py", "database.py", "notifications.py", "charger_limit.py", "health.py", "preconditioning.py"]
 EXCEPTIONS = {"ValueError", "PermissionError", "RuntimeError", "HomeAssistantError"}
-LANGS = ["de", "el", "es", "it"]
+LANGS = ["de", "el", "es", "it", "pl"]
 DEFAULT_OUT = Path(r"C:\Users\Lefteris\AppData\Local\Temp\claude\aef150f4ca32a101\42d95658-520b-478f-8988-6c7381c99a43\scratchpad\backend_messages.json")
 
 
@@ -48,10 +48,10 @@ def scan(path):
 
 
 def lang_keys():
-    """Load the four dictionaries the same way the audit does (vm, window global)."""
+    """Load the five dictionaries the same way the audit does (vm, window global)."""
     script = (
         "const vm=require('vm');const fs=require('fs');const dir=process.argv[1];"
-        "const out={};for(const code of ['de','el','es','it']){"
+        "const out={};for(const code of ['de','el','es','it','pl']){"
         "const ctx={window:{}};vm.createContext(ctx);"
         "vm.runInContext(fs.readFileSync(dir+'/'+code+'.js','utf8'),ctx);"
         "out[code]=Object.keys(ctx.window.__DEEPAL_COMPANION_LANGS[code].dict);}"

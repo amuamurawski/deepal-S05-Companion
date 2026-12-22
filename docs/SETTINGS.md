@@ -378,11 +378,11 @@ The choice only changes what is shown. A hybrid set to Electric still records fu
 
 ### Language of phone notifications
 
-Alert titles and messages, the Live charging, Live climate and Left open or unlocked notifications, their buttons and the dates in them use the Home Assistant language (**Settings → System → General**): English, Italian, Spanish, German or Greek. Other languages stay English. An alert is stored in the language that was active when it was saved; edited titles and messages are sent exactly as you typed them. Times use the Home Assistant time zone.
+Alert titles and messages, the Live charging, Live climate and Left open or unlocked notifications, their buttons and the dates in them use the Home Assistant language (**Settings → System → General**): English, Italian, Spanish, German, Greek or Polish. Other languages stay English. An alert is stored in the language that was active when it was saved; edited titles and messages are sent exactly as you typed them. Times use the Home Assistant time zone.
 
 ### Notification language
 
-Under **Alert Center → Delivery**, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish or Italian. Only administrators can change it. Texts you wrote yourself are sent as written.
+Under **Alert Center → Delivery**, **Notification language** sets the language of every notification Companion writes: alerts, charging and live updates, and preconditioning. **Automatic** (the default) follows the Home Assistant language; you can also pick English, Greek, German, Spanish, Italian or Polish. Only administrators can change it. Texts you wrote yourself are sent as written.
 
 
 ### Data update rate

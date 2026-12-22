@@ -906,7 +906,7 @@ class TranslationTests(Base):
         source = (folder / "preconditioning.py").read_text(encoding="utf-8")
         keys = set(re.findall(r'(?:notify\("[a-z_]+", |_unknown\(gen, |_fail\(gen, |self\.tx\()"([^"]+)"', source))
         keys |= {title for title, _, _ in ast.literal_eval(re.search(r"ACTIVITY = (\{.*?\n\})", source, re.S).group(1)).values()}
-        for lang in ("de", "el", "es", "it"):
+        for lang in ("de", "el", "es", "it", "pl"):
             texts = json.loads((folder / "phone_text" / (lang + ".json")).read_text(encoding="utf-8"))
             self.assertEqual([k for k in sorted(keys) if k not in texts], [], lang)
 

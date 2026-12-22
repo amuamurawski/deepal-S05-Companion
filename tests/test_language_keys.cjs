@@ -1,6 +1,6 @@
 // Static language guardrails (plain node, no browser). Run: node tests/test_language_keys.cjs
 // Pass: node tests/test_language_keys.cjs --update-known   (rewrites tests/language_known_missing.json; review the diff)
-// 1) The four card dictionaries (de, el, es, it) have identical key sets.
+// 1) The five card dictionaries (de, el, es, it, pl) have identical key sets.
 // 2) Every literal key used with T('...'), this.t('...') or panel.t('...') in source/*.js and frontend/*.js exists in at
 //    least one dictionary. Known misses (English-only text such as units or brand names) are a ratchet stored in
 //    tests/language_known_missing.json: only NEW misses fail the test.
@@ -12,7 +12,7 @@ const LANG_DIR = path.join(COMP, "frontend", "lang");
 const FRONT = path.join(COMP, "frontend");
 const SOURCE = path.join(ROOT, "source");
 const KNOWN_FILE = path.join(__dirname, "language_known_missing.json");
-const CODES = ["de", "el", "es", "it"];
+const CODES = ["de", "el", "es", "it", "pl"];
 const PRINT_LIMIT = 30, PARITY_LIMIT = 20;
 const updateKnown = process.argv.includes("--update-known");
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -44,7 +44,7 @@ for (const code of CODES) {
   for (const key of missing.slice(0, PARITY_LIMIT)) console.log(`   ${JSON.stringify(key)}`);
   if (missing.length > PARITY_LIMIT) console.log(`   ... ${missing.length - PARITY_LIMIT} more`);
 }
-if (!parityFailed) console.log("PASS parity: the four dictionaries have identical key sets");
+if (!parityFailed) console.log("PASS parity: the five dictionaries have identical key sets");
 
 // 2) Literal keys used in code and missing from every dictionary
 const files = [
@@ -80,7 +80,7 @@ if (misses.length > PRINT_LIMIT) console.log(`   ... ${misses.length - PRINT_LIM
 if (fixedSince.length) console.log(`note: ${fixedSince.length} known miss(es) now have a translation; rerun with --update-known to shrink the list`);
 if (!updateKnown && newMisses.length) {
   failed = true;
-  console.log(`FAIL misses: ${newMisses.length} new key(s) without a translation in de/el/es/it (add them to the lang files)`);
+  console.log(`FAIL misses: ${newMisses.length} new key(s) without a translation in de/el/es/it/pl (add them to the lang files)`);
   for (const key of newMisses.slice(0, PARITY_LIMIT)) console.log(`   NEW ${JSON.stringify(key)}  ${firstSeen.get(key)}`);
 } else if (!updateKnown) console.log("PASS misses: no new literal key lacks a translation");
 

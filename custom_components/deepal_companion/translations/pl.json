@@ -1,0 +1,112 @@
+{
+  "title": "Deepal Companion",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Wybierz pojazd",
+        "description": "Wybierz pojazd udostępniany przez Deepal Alternative. Jego sensory zostaną wykryte automatycznie.",
+        "data": {
+          "vehicle": "Pojazd"
+        }
+      },
+      "confirm": {
+        "title": "Potwierdź pojazd",
+        "description": "Znaleziono **{vehicle}**. Sprawdź wykryty typ pojazdu i potwierdź go poniżej. Wybierz kolor lakieru i koła; możesz je później zmienić w Zaawansowane → Pojazd. Sensory są konfigurowane automatycznie.",
+        "data": {
+          "name": "Nazwa pojazdu",
+          "powertrain": "Typ pojazdu",
+          "car_color": "Kolor lakieru",
+          "iso_wheels": "Koła",
+          "drive": "Napęd"
+        }
+      }
+    },
+    "error": {
+      "entity_missing": "Nie znaleziono sensora.",
+      "battery_percent": "Wybierz sensor baterii z jednostką %.",
+      "invalid_prefix": "Użyj małych liter, cyfr i znaków podkreślenia.",
+      "name_required": "Wpisz nazwę pojazdu.",
+      "not_deepal_battery": "Wybierz sensor baterii pojazdu udostępniany przez Deepal Alternative.",
+      "vehicle_missing": "Wybierz dostępny pojazd.",
+      "invalid_selection": "Wybierz jedną z dostępnych opcji."
+    },
+    "abort": {
+      "already_configured": "Ten pojazd jest już skonfigurowany.",
+      "no_deepal_vehicle": "Nie znaleziono obsługiwanego pojazdu Deepal. Najpierw skonfiguruj Deepal Alternative i upewnij się, że pojazd jest włączony.",
+      "vehicle_unavailable": "Ten pojazd nie jest już dostępny. Sprawdź Deepal Alternative i spróbuj ponownie."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Deepal Companion",
+        "description": "Wygląd, sterowanie i profile ładowania skonfigurujesz w [Deepal Companion]({panel_url}).",
+        "data": {
+          "name": "Nazwa pojazdu"
+        }
+      }
+    },
+    "error": {
+      "entity_missing": "Nie znaleziono sensora.",
+      "battery_percent": "Wybierz sensor baterii z jednostką %.",
+      "invalid_prefix": "Użyj małych liter, cyfr i znaków podkreślenia.",
+      "name_required": "Wpisz nazwę pojazdu.",
+      "not_deepal_battery": "Wybierz sensor baterii pojazdu udostępniany przez Deepal Alternative."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "sessions": {
+        "name": "Ukończone ładowania"
+      },
+      "battery_kwh": {
+        "name": "Energia dodana do baterii"
+      },
+      "cost": {
+        "name": "Zarejestrowany koszt ładowania"
+      },
+      "unpriced": {
+        "name": "Ładowania bez ceny"
+      },
+      "archive_status": {
+        "name": "Stan archiwum",
+        "state": {
+          "ok": "OK",
+          "degraded": "Ograniczone",
+          "stopped": "Zatrzymane"
+        }
+      }
+    }
+  },
+  "selector": {
+    "powertrain": {
+      "options": {
+        "auto": "Automatycznie (sprawdź sensory)",
+        "phev": "Hybryda plug-in",
+        "ev": "Elektryczny"
+      }
+    },
+    "car_color": {
+      "options": {
+        "black": "Czarny",
+        "blue": "Niebieski",
+        "grey": "Szary",
+        "silver": "Srebrny",
+        "white": "Biały"
+      }
+    },
+    "iso_wheels": {
+      "options": {
+        "cover": "20″ z kołpakami",
+        "open": "20″ bez kołpaków",
+        "pro": "18″ Pro"
+      }
+    },
+    "drive": {
+      "options": {
+        "2wd": "Napęd na dwa koła",
+        "awd": "Napęd na cztery koła (AWD)"
+      }
+    }
+  }
+}

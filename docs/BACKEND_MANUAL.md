@@ -29,7 +29,7 @@ A card profile holds the look and the behaviour of one card. The integration set
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Data update rate** | Live | How often Companion saves the car's readings and refreshes live notifications. **Live**: every change the car reports. **5 min** or **10 min**: a reading is saved at most once in that time, so storage grows slower and charts are coarser. A change that arrives sooner is saved later, not lost. |
-| **Notification language** | Automatic | The language of every notification Companion writes. **Automatic** follows the Home Assistant language. You can pick English, Greek, German, Spanish or Italian. Texts you write yourself are sent as written. |
+| **Notification language** | Automatic | The language of every notification Companion writes. **Automatic** follows the Home Assistant language. You can pick English, Greek, German, Spanish, Italian or Polish. Texts you write yourself are sent as written. |
 | **Card page in the sidebar** | Off | Shows the card-only page in the Home Assistant sidebar. The page always stays reachable by its address. |
 | **Update rate of the car itself** | — | Not a Companion setting. It belongs to the Deepal Alternative integration (300 seconds by default, faster with its live connection). |
 

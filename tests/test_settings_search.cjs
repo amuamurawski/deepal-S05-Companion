@@ -3,12 +3,12 @@
 // tests/test_control_center.cjs (CONTROL_CENTER_ONLY).
 // 1) Ranking: an exact name beats a description match ("Location" puts Vehicle location before Charging profiles & tariffs),
 //    partial words, case, accents and synonyms all match, every query word must match.
-// 2) Every nested setting names a workspace that opens, and a label that exists in the app and in all four languages.
+// 2) Every nested setting names a workspace that opens, and a label that exists in the app and in all five languages.
 // 3) Every destination of the Settings page (and the ones added to the search) is searchable.
 const assert = require("assert"), fs = require("fs"), path = require("path"), vm = require("vm"), { pathToFileURL } = require("url");
 const ROOT = path.join(__dirname, "..");
 const FRONT = path.join(ROOT, "custom_components", "deepal_companion", "frontend");
-const CODES = ["de", "el", "es", "it"];
+const CODES = ["de", "el", "es", "it", "pl"];
 
 function dictionaries() {
   const out = {};

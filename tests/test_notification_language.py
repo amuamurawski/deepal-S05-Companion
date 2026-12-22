@@ -53,7 +53,7 @@ class NotificationLanguageApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("notification_language_get", admin=False)).results, [{"language": "el"}])
 
     async def test_admin_can_set_each_supported_language_and_it_is_stored(self):
-        for choice in ("de", "es", "it", "el", "en", "auto"):
+        for choice in ("de", "es", "it", "el", "pl", "en", "auto"):
             c = await self.call("notification_language_set", {"language": choice})
             self.assertEqual(c.results, [{"language": choice}])
             self.assertEqual(self.store.saved, {"language": choice})

@@ -119,7 +119,7 @@ module.exports = async page => {
     const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))), base = window.testHass, states = structuredClone(base.states), out = [];
     for (const [id, v] of [['sensor.s05_battery_level', '100'], ['sensor.s05_fuel_level', '100'], ['sensor.s05_remaining_range', '1288'], ['sensor.s05_fuel_range', '1499'], ['sensor.s05_ac_charge_current', '12'], ['binary_sensor.s05_charging', 'on']]) states[id] = { ...(states[id] || { entity_id: id, attributes: {} }), state: v };
     states['sensor.s05_battery_level'] = { ...states['sensor.s05_battery_level'], state: '68' };
-    for (const language of ['en', 'el', 'de', 'es', 'it']) for (const [width, kind] of [[296, 'phev'], [304, 'phev'], [320, 'phev'], [343, 'phev'], [359, 'phev'], [374, 'phev'], [414, 'phev'], [500, 'phev'], [768, 'phev'], [304, 'ev'], [430, 'ev']]) {
+    for (const language of ['en', 'el', 'de', 'es', 'it', 'pl']) for (const [width, kind] of [[296, 'phev'], [304, 'phev'], [320, 'phev'], [343, 'phev'], [359, 'phev'], [374, 'phev'], [414, 'phev'], [500, 'phev'], [768, 'phev'], [304, 'ev'], [430, 'ev']]) {
       const card = window.__DEEPAL_COMPANION_UI.preview({ ...base, states, language, locale: { ...base.locale, language } }, { vehicle_id: 'car', view_id: 'mobile' }, { prefix: 's05', energy_ui: 'liquid', charge_target: 97, ...(kind === 'ev' ? { powertrain: 'ev' } : {}) });
       card._previewMode = 'live'; card.inert = false; card.style.width = width + 'px';
       const charging = card._charging(); charging.clCurrent = () => ({ mode: 'live', phase: 'charging', target: 97 }); charging.planHas = () => true; charging.planOn = () => false;

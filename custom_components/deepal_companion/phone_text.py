@@ -8,7 +8,7 @@ from functools import lru_cache
 from json import loads
 from pathlib import Path
 
-LANGUAGES = ("it", "es", "de", "el")  # every other language falls back to English
+LANGUAGES = ("it", "es", "de", "el", "pl")  # every other language falls back to English
 _FOLDER = Path(__file__).parent / "phone_text"
 
 

@@ -137,7 +137,7 @@ export async function mountAlertCenter(cc,body,sheet,options={}){
   const panel=cc.page,UI=window.__DEEPAL_COMPANION_UI,t=(...a)=>cc.t(...a);
   const clockOf=v=>{if(!v)return '—';try{const F=UI.format(panel._hass);return F?.clock?.(v)||v;}catch(_){return v;}};
   const only=options.only==='quiet'?'quiet':'';
-  const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano']];
+  const LANGS=[['auto','Automatic (Home Assistant language)'],['en','English'],['el','Ελληνικά'],['de','Deutsch'],['es','Español'],['it','Italiano'],['pl','Polski']];
   let lang=null,dead=false,busy=false,notice='',tab=only||(options.focus==='live'?'rules':options.tab||'overview'),editing=null,draft=null,footer=null,advOpen=false,result=null,why=null,checking=false,picker=null,liveKind='',lastField='text',hintDismissed=true;
   const handle={get dirty(){return !!draft&&JSON.stringify(draft.value)!==JSON.stringify(draft.start);},busy:false,destroy};
   if(!cc.admin()){body.innerHTML='<p class="note">'+esc(t('Only administrators can change notifications.'))+'</p>';return handle;}

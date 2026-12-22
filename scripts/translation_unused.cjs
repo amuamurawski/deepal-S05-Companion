@@ -9,7 +9,7 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 const COMP = path.join(ROOT, "custom_components", "deepal_companion");
 const LANG = path.join(COMP, "frontend", "lang");
-const CODES = ["de", "el", "es", "it"];
+const CODES = ["de", "el", "es", "it", "pl"];
 
 function dict(code) {
   const ctx = { window: {} };

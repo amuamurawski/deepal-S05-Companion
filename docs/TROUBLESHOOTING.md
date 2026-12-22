@@ -144,7 +144,7 @@ Battery-based figures are marked as estimates. **Not priced** sessions do not co
 
 ## Phone notification text or times are not what I expect
 
-1. Texts follow the Home Assistant language (**Settings → System → General**): English, Italian, Spanish, German or Greek. Other languages stay English.
+1. Texts follow the Home Assistant language (**Settings → System → General**): English, Italian, Spanish, German, Greek or Polish. Other languages stay English.
 2. Alerts you saved earlier keep the language they had when saved. Re-save or reset the alert to use the new language.
 3. Titles and messages you wrote yourself are sent exactly as typed.
 4. Times use the Home Assistant time zone. Restart Home Assistant after an update, because the notification code runs in the backend.
