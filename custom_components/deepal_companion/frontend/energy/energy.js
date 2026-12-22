@@ -849,7 +849,7 @@ class ChargingCosts {
       const g=this.model?.chg.find(row=>String(row.s)===button.dataset.start);if(!g)return;
       button.disabled=true;
       try{
-        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261219-02');if(!this.host.isConnected)return;
+        const module=await import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261222-01');if(!this.host.isConnected)return;
         this.curveDialog?.remove();
         this.curveDialog=module.openCurveDialog(this.host.getRootNode(),this.card._hass,async()=>{
           if(g.id&&!String(g.id).startsWith('recorder_')){const data=await this.card._hass.companionRequest('session_curve',{session_id:g.id});return {...data,mode:data.mode||(typeof g.dc==='boolean'?(g.dc?'DC':'AC'):null)};}
@@ -1380,7 +1380,7 @@ EN.panel = (d, card, options = {}) => {
   const vehKey = card._c?.prefix || "s05";
   const DR = () => window.__DEEPAL_COMPANION_DATE_RANGE;
   const customActive = () => !!custom && !drOpen;
-  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261219-02").catch(() => null);
+  const drReady = window.__DEEPAL_COMPANION_DATE_RANGE ? Promise.resolve() : import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261222-01").catch(() => null);
   drReady.then(() => { const M = DR(); if (!stop && M && d.isConnected && !d.querySelector("style[data-dr]")) { const s = document.createElement("style"); s.dataset.dr = "1"; s.textContent = M.CSS; d.append(s); } });
   /* 7-day windows ending today (not Monday–Sunday): always full days; offset -1 = the 7 days before */
   const zone=()=>K.haFmt(get()).timeZone;
@@ -1619,7 +1619,7 @@ m.curveRaw=raw;
      Custom opens the same calendar as the Energy popup. The applied window drives every number of the tab and is saved in
      its own place per user, vehicle and workspace (`cardcosts`), apart from the month of All sessions. */
   const costVehKey=()=>card._c?.prefix||"s05";
-  const costDrReady=()=>window.__DEEPAL_COMPANION_DATE_RANGE?Promise.resolve(window.__DEEPAL_COMPANION_DATE_RANGE):import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261219-02").then(()=>window.__DEEPAL_COMPANION_DATE_RANGE).catch(()=>null);
+  const costDrReady=()=>window.__DEEPAL_COMPANION_DATE_RANGE?Promise.resolve(window.__DEEPAL_COMPANION_DATE_RANGE):import("/deepal_companion/frontend/date-range.js?v=2.1.3&rev=20261222-01").then(()=>window.__DEEPAL_COMPANION_DATE_RANGE).catch(()=>null);
   const costDrCss=()=>{const M=window.__DEEPAL_COMPANION_DATE_RANGE;if(!M||d.querySelector("style[data-dr]"))return;const s=document.createElement("style");s.dataset.dr="1";s.textContent=M.CSS;d.append(s);};
   const costLang=()=>get()?.locale?.language||get()?.language||"en";
   const costSay=text=>{const status=d.querySelector(".cc-editor [role=status]")||d.querySelector("[data-cct-status]");if(status){status.hidden=false;status.textContent=text;}};

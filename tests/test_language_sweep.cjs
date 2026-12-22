@@ -3,7 +3,7 @@
  * like English and has no dictionary entry. Run: LANG_ONLY=1 node tests/test_browser.cjs */
 const assert=require('assert');
 module.exports=async page=>{
-  const langs=(process.env.LANGS||'el,de,es,it').split(',');
+  const langs=(process.env.LANGS||'el,de,es,it,pl').split(',');
   const collect=()=>page.evaluate(()=>{
     const out=[];
     const walk=root=>{

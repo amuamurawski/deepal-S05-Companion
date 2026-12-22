@@ -26,7 +26,7 @@ const CLIMATE_TURN_ON = 256; // ClimateEntityFeature.TURN_ON
 const SCRIPT_BASE = "/deepal_companion/frontend/";
 /* Bundled artwork takes the same version and revision query as the scripts: the frontend path is cached for 31 days,
    so a replaced photo must get a new URL. A user's image_path is used exactly as configured and never gets this query. */
-const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261219-02`;
+const assetUrl = (url) => `${url.replace(/\?.*$/, "")}?v=${CARD_VERSION}&rev=20261222-01`;
 /* Car layers, neon scene, turn masks and seat layers are built from a folder base (see _layerBase), so the query cannot
    go into the base. Every finished bundled URL goes through this helper instead: same version and revision as the
    scripts. A user photo (a folder or file you set) never starts with SCRIPT_BASE, so it is used as it is. */
@@ -1219,7 +1219,7 @@ const I18N = {
     return new Promise((res) => {
       if (LANGS[code]) return res(true);
       const s = document.createElement("script");
-      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261219-02`; s.async = true;
+      s.src = `${SCRIPT_BASE}lang/${code}.js?v=${CARD_VERSION}&rev=20261222-01`; s.async = true;
       s.onload = () => res(!!LANGS[code]); s.onerror = () => res(false);
       document.head.appendChild(s);
     });
@@ -3465,7 +3465,7 @@ class DeepalS05Card extends HTMLElement {
       hass: () => this._hass, preview: () => this._isCompanionPreview, previewMode: () => this._previewMode, fmtNum: (v, d) => this._fmtNum(v, d),
       toast: (m, t) => this._toast(m, t), failToast: (e) => this._failToast(e), closeSheet: () => this._closeSheet(), force: () => this._force(),
       style: () => this._pcStyle, /* the preconditioning panel stylesheet is shared with that sheet, so the card loads and keeps it */
-      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261219-02`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
+      loadStyle: async () => { try { this._pcStyle = (await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261222-01`)).PC_STYLE || ""; } catch (_) { this._pcStyle = ""; } } });
   }
   _planHas() { return this._charging().planHas(); }
   _planOn() { return this._charging().planOn(); }
@@ -3592,7 +3592,7 @@ class DeepalS05Card extends HTMLElement {
     const card = this, UI = window.__DEEPAL_COMPANION_UI;
     this._ctWin = { loading: true }; this._ctGone = false;
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261219-02`);
+      const mod = await import(`${SCRIPT_BASE}companion-control-center.js?v=${CARD_VERSION}&rev=20261222-01`);
       const host = {
         get _hass() { return card._hass; }, get config() { return card._c || {}; }, get selected() { return card._companion || {}; }, vehicles: [], queue: Promise.resolve(),
         t: (en, ...a) => UI.t(en, ...a), request: (op, data) => card._hass.companionRequest(op, data || {}),
@@ -3613,7 +3613,7 @@ class DeepalS05Card extends HTMLElement {
     if (h && h.user && h.user.is_admin === false) return fail("Notifications are only available to administrators.");
     try {
       const request = (op, data) => h.companionRequest(op, data);
-      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261219-02`), request("notifications_history", { limit: 5 })]);
+      const [mod, page] = await Promise.all([import(`${SCRIPT_BASE}notification-activity.js?v=${CARD_VERSION}&rev=20261222-01`), request("notifications_history", { limit: 5 })]);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._nfAct = mod.mountActivity(host, request, { loaderHtml, loaderCss:LOADER_CSS, format:haFmt, t: T, compact: true, unread: this._nfOpenUnread || 0 }, (m, err) => this._toast(m, err ? "error" : undefined),()=>this._hass);
@@ -3630,7 +3630,7 @@ class DeepalS05Card extends HTMLElement {
     const gone = () => this._pcEl !== d, h = this._hass;
     if (!h || !h.companionRequest) { d.innerHTML = `<p class="hint">${esc(T("Preconditioning needs the Deepal Companion integration."))}</p>`; return; }
     try {
-      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261219-02`);
+      const mod = await import(`${SCRIPT_BASE}companion-precondition.js?v=${CARD_VERSION}&rev=20261222-01`);
       if (gone()) return;
       d.innerHTML = ""; const host = document.createElement("div"); d.appendChild(host);
       this._pcAct = mod.mountPrecondition(host, { request: (op, data) => h.companionRequest(op, data), t: T, loaderHtml, loaderCss: LOADER_CSS, mode: "quick", onMore: (section) => this._openPreconditionSettings(section),
@@ -4823,7 +4823,7 @@ function loadEnergy() {
     const bad = () => { _enP = null; res(false); };
     if (Eg() && Eg().init) return ok();
     const sc = document.createElement("script");
-    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261219-02`; sc.async = true; sc.onload = ok; sc.onerror = bad;
+    sc.src = `${SCRIPT_BASE}energy/energy.js?v=${CARD_VERSION}&rev=20261222-01`; sc.async = true; sc.onload = ok; sc.onerror = bad;
     document.head.appendChild(sc);
   }));
 }
@@ -7247,7 +7247,7 @@ function energyTileCss() {
 .lq[data-on="1"] .lq-gh { animation:lq-d1 5.6s linear infinite reverse; }
 .lq[data-on="1"] .lq-b { animation:lq-rise var(--bd,2.4s) linear infinite; animation-delay:var(--bl,0s); }
 .lq .c { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; font-size:calc(var(--lqd) * .23); font-weight:700; letter-spacing:-.03em; color:var(--ds-fg); font-variant-numeric:tabular-nums; }
-.lq .c small { font-size:.43em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:.01em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(8.5px, calc(var(--lqd) * .115), 15px); font-weight:700; margin-top:1px; }
+.lq .c small { font-size:.43em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:-.02em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(8.5px, calc(var(--lqd) * .115), 15px); font-weight:700; margin-top:1px; }
 .lq .c .gf i { display:inline-flex; margin-right:2px; font-style:normal; } .lq .c .gf svg.i { width:1em; height:1em; transform:none; overflow:visible; }
 /* very narrow tiles (circle under 80 px): "Charging" is left to the status line above */
 @container (max-width: 121.9px) { .lq .c .lc { display:none; } }
@@ -7632,7 +7632,7 @@ function companionCurveUpdate(){
   if(this._chargingCurve){this._chargingCurve.update();return;}
   if(!this._curveLoad){
     const token={};this._curveLoad=token;
-    import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261219-02').then(module=>{
+    import('/deepal_companion/frontend/charging-curve.js?v=2.1.3&rev=20261222-01').then(module=>{
       if(this._curveLoad!==token||!this.isConnected)return;
       this._curveLoad=null;this._chargingCurve=module.mountCurve(this);this._chargingCurve.update();
     }).catch(()=>{if(this._curveLoad===token){this._curveLoad=null;this._toast('Charging curve could not be loaded.','error');}});

@@ -41,7 +41,7 @@ function energyTileCss() {
 .lq[data-on="1"] .lq-gh { animation:lq-d1 5.6s linear infinite reverse; }
 .lq[data-on="1"] .lq-b { animation:lq-rise var(--bd,2.4s) linear infinite; animation-delay:var(--bl,0s); }
 .lq .c { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; line-height:1.05; font-size:calc(var(--lqd) * .23); font-weight:700; letter-spacing:-.03em; color:var(--ds-fg); font-variant-numeric:tabular-nums; }
-.lq .c small { font-size:.43em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:.01em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(8.5px, calc(var(--lqd) * .115), 15px); font-weight:700; margin-top:1px; }
+.lq .c small { font-size:.43em; font-weight:600; margin-left:1px; } .lq .c .lc { font-size:clamp(10px, calc(var(--lqd) * .095), 13px); font-weight:700; letter-spacing:-.02em; opacity:1; margin-bottom:1px; max-width:100%; white-space:nowrap; } .lq .c .gf { display:inline-flex; align-items:center; font-size:clamp(8.5px, calc(var(--lqd) * .115), 15px); font-weight:700; margin-top:1px; }
 .lq .c .gf i { display:inline-flex; margin-right:2px; font-style:normal; } .lq .c .gf svg.i { width:1em; height:1em; transform:none; overflow:visible; }
 /* very narrow tiles (circle under 80 px): "Charging" is left to the status line above */
 @container (max-width: 121.9px) { .lq .c .lc { display:none; } }
