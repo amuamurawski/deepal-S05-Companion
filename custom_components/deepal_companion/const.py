@@ -1,7 +1,7 @@
 """Constants for Deepal Companion."""
 DOMAIN = "deepal_companion"
 VERSION = "2.1.3"
-FRONTEND_REVISION = "20261222-01"
+FRONTEND_REVISION = "20261222-02"
 # The single query every served frontend URL carries (loader, panels, Lovelace resources). The build writes the same
 # version and revision into the bundled files, so a revision change always produces new URLs.
 FRONTEND_QUERY = f"?v={VERSION}&rev={FRONTEND_REVISION}"
