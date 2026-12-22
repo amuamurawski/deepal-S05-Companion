@@ -1512,7 +1512,7 @@
     "Some sessions of this period are not loaded yet.": "Niektóre sesje z tego okresu nie zostały jeszcze wczytane.",
     "Start and stop the climate, and see what the car reports, under Climate.": "Włączaj i wyłączaj klimatyzację oraz sprawdzaj, co zgłasza samochód, w sekcji Klimatyzacja.",
     "Start, stop, retries and failures of remote climate": "Start, zatrzymanie, ponowienia i błędy zdalnej klimatyzacji",
-    "Temperature, duration, seats and steering wheel": "Temperatura, czas działania, podgrzewanie foteli i kierownicy",
+    "Temperature, duration, seats and steering wheel": "Temperatura, czas, fotele, kierownica",
     "The Charge Plan details and the sensor list are in the reports below.": "Szczegóły planu ładowania i lista sensorów są w raportach poniżej.",
     "The conditions must hold this long.": "Warunki muszą być spełnione przez ten czas.",
     "They replace “Only while parked”. The wait before the first alert is added on top.": "Zastępują “Tylko gdy zaparkowany”. Czas oczekiwania przed pierwszym alertem jest doliczany.",
